@@ -13,10 +13,12 @@
 //     applied first, so the line's effective MRP is already discounted
 //     before anything else happens.
 //   - Each line has a base = effective MRP * quantity (still tax-inclusive).
-//   - An order-level manual discount (from the POS discount field) is
-//     applied to the inclusive subtotal, then prorated across lines by
-//     their share of the subtotal — same proration design as before, just
-//     operating on inclusive amounts throughout instead of exclusive ones.
+//   - A per-line manual discount (cashier-applied at POS, percent of the
+//     line base or a flat amount capped at the line base) comes next.
+//   - An order-level manual discount (from the POS discount field) is then
+//     applied to the post-item-discount subtotal, prorated across lines by
+//     their share of that subtotal. `discountAmount` is the item + cart
+//     manual total (the permission cap applies to the sum).
 //   - GST (CGST/SGST) shown on the receipt is backed out of each line's
 //     post-discount inclusive amount using that line's own rate, purely
 //     for the legally-required tax breakup — it does NOT get added to
@@ -56,28 +58,45 @@ function computeSale(lines, opts) {
 
   const effectivePrices = lines.map((l) => effectivePrice(l.product));
   // MRP-inclusive line totals — this IS what the customer pays before any
-  // order-level discount, not a pre-tax figure to add GST onto.
+  // manual discount, not a pre-tax figure to add GST onto.
   const bases = lines.map((l, i) => round2(effectivePrices[i] * l.quantity));
   const subtotal = round2(bases.reduce((a, b) => a + b, 0));
 
-  // Manual order-level discount, taken off the inclusive subtotal — this
-  // way both "% off" and a flat "amount off" mean exactly what a cashier
-  // and customer expect: a discount off the ticket price, not off some
-  // internal tax-exclusive figure the customer never sees.
-  let discountAmount = 0;
-  if (discountType === 'percent') {
-    discountAmount = round2(subtotal * (Math.min(discountValue, 100) / 100));
-  } else if (discountType === 'amount') {
-    discountAmount = round2(Math.min(discountValue, subtotal));
-  }
-  discountAmount = Math.max(0, Math.min(discountAmount, subtotal));
+  // Per-line manual discount (percent of the line base, or a flat amount
+  // capped at the line base). Lines without one contribute 0, so carts
+  // that never use item discounts compute exactly as before.
+  const itemDiscounts = lines.map((l, i) => {
+    const type = l.discountType ?? l.itemDiscountType ?? null;
+    const value = Math.max(0, l.discountValue ?? l.itemDiscountValue ?? 0);
+    if (!type || !value) return 0;
+    if (type === 'percent') return round2(bases[i] * (Math.min(value, 100) / 100));
+    if (type === 'amount') return round2(Math.min(value, bases[i]));
+    return 0;
+  });
+  const itemDiscountAmount = round2(itemDiscounts.reduce((a, b) => a + b, 0));
+  const postItemBases = bases.map((base, i) => round2(base - itemDiscounts[i]));
+  const postItemSubtotal = round2(postItemBases.reduce((a, b) => a + b, 0));
 
-  // Prorate the discount, then back GST out of each line's post-discount
-  // inclusive amount (informational — it's a component, not an addition).
+  // Manual order-level discount, taken off the post-item-discount
+  // subtotal — this way both "% off" and a flat "amount off" mean exactly
+  // what a cashier and customer expect: a discount off the ticket price,
+  // not off some internal tax-exclusive figure the customer never sees.
+  let cartDiscountAmount = 0;
+  if (discountType === 'percent') {
+    cartDiscountAmount = round2(postItemSubtotal * (Math.min(discountValue, 100) / 100));
+  } else if (discountType === 'amount') {
+    cartDiscountAmount = round2(Math.min(discountValue, postItemSubtotal));
+  }
+  cartDiscountAmount = Math.max(0, Math.min(cartDiscountAmount, postItemSubtotal));
+  const discountAmount = round2(itemDiscountAmount + cartDiscountAmount);
+
+  // Prorate the cart discount over post-item-discount bases, then back GST
+  // out of each line's post-discount inclusive amount (informational —
+  // it's a component, not an addition).
   const items = lines.map((l, i) => {
     const base = bases[i];
-    const share = subtotal > 0 ? base / subtotal : 0;
-    const lineDiscount = round2(discountAmount * share);
+    const share = postItemSubtotal > 0 ? postItemBases[i] / postItemSubtotal : 0;
+    const lineDiscount = round2(itemDiscounts[i] + cartDiscountAmount * share);
     const discountedBase = round2(base - lineDiscount); // still inclusive — the actual line charge
     const rate = gstEnabled ? l.product.taxRate || 0 : 0;
     const taxAmount = rate > 0 ? round2(discountedBase - discountedBase / (1 + rate / 100)) : 0;
@@ -113,6 +132,8 @@ function computeSale(lines, opts) {
     discountType: discountType || null,
     discountValue: discountType ? discountValue : 0,
     discountAmount,
+    itemDiscountAmount,
+    cartDiscountAmount,
     taxAmount,
     loyaltyDiscount,
     totalAmount,

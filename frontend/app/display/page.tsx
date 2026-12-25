@@ -142,6 +142,15 @@ export default function CustomerDisplay() {
                 <span>{money(s!.tax)}</span>
               </p>
             )}
+            {s!.paymentStatus && (
+              <p className="mb-2 text-lg font-medium text-amber-300" aria-live="polite">
+                {s!.paymentStatus === "processing"
+                  ? t("pos.processing")
+                  : s!.paymentStatus === "done"
+                    ? t("pos.done")
+                    : t("pos.reviewTitle")}
+              </p>
+            )}
             <p className="tabular mt-1 flex justify-between text-5xl font-semibold tracking-[-0.03em]">
               <span>{t("display.total")}</span>
               <span>{money(s!.total)}</span>

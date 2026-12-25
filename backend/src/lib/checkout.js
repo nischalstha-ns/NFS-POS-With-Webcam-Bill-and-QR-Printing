@@ -11,7 +11,7 @@ const verifactu = require('./verifactu/service');
 
 const { getSettings } = require('./settings');
 const { lacksStock, quantityByProduct } = require('./stock');
-const { netOfSale, allocateTender } = require('./settlement');
+const { netOfSale, allocateTender, normalizePayments } = require('./settlement');
 const { variantLabel } = require('./variants');
 const { httpError } = require('./http');
 const checkoutSchema = z
@@ -29,6 +29,10 @@ const checkoutSchema = z
           // IMEI / serial numbers for serial-tracked products — exactly
           // `quantity` of them, each an in-stock unit of that product.
           serials: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
+          // Per-line manual discount (percent of line base / flat amount
+          // capped at line base). Counts toward the cashier discount cap.
+          discountType: z.enum(['percent', 'amount']).nullish(),
+          discountValue: z.number().min(0).default(0),
         })
       )
       .default([]),
@@ -37,6 +41,15 @@ const checkoutSchema = z
     pointsRedeemed: z.number().int().min(0).default(0),
     paymentMethod: z.enum(['CASH', 'UPI', 'CARD']).default('CASH'),
     amountPaid: z.number().min(0).default(0),
+    // POS idempotency key: retrying with the same key returns the original
+    // invoice (no second stock deduction / terminal re-verification).
+    checkoutKey: z.string().trim().min(8).max(120).optional(),
+    // Split tender allocations. When present (non-zero after dedupe) these
+    // replace paymentMethod/amountPaid; repeated methods are summed.
+    payments: z
+      .array(z.object({ method: z.enum(['CASH', 'UPI', 'CARD']), amount: z.number().min(0) }))
+      .max(3)
+      .optional(),
     // Old outstanding due the customer chooses to clear as part of this bill.
     // Added on top of the goods total for what the cashier collects.
     duePaid: z.number().min(0).default(0),
@@ -111,10 +124,17 @@ async function performCheckout(body, ctx = {}) {
       return await performCheckoutOnce(body, ctx);
     } catch (e) {
       if (e?.code !== 'P2002') throw e;
+      if (body.checkoutKey) {
+        const prior = await prisma.invoice.findUnique({
+          where: { checkoutKey: body.checkoutKey },
+          include: { items: true, payments: true },
+        });
+        if (prior) return { invoice: prior, deduplicated: true };
+      }
       if (ctx.apiKeyId && body.externalRef && /externalRef/.test(JSON.stringify(e.meta ?? {}))) {
         const prior = await prisma.invoice.findUnique({
           where: { apiKeyId_externalRef: { apiKeyId: ctx.apiKeyId, externalRef: body.externalRef } },
-          include: { items: true },
+          include: { items: true, payments: true },
         });
         if (prior) return { invoice: prior, deduplicated: true };
       }
@@ -223,7 +243,7 @@ async function loadSaleLines(tx, settings, items) {
     // price; everything else (tax, discount, cost) stays the product's.
     const priced =
       variant && variant.sellingPrice != null ? { ...product, sellingPrice: variant.sellingPrice } : product;
-    lines.push({ product: priced, quantity: item.quantity, variant });
+    lines.push({ product: priced, quantity: item.quantity, variant, discountType: item.discountType ?? null, discountValue: item.discountValue ?? 0 });
   }
   return lines;
 }
@@ -388,12 +408,22 @@ async function updateCustomerBalances(tx, { customer, computed, dueAmount, previ
 }
 
 async function performCheckoutOnce(body, ctx = {}) {
+  // POS idempotency: a retry with the same checkoutKey returns the original
+  // invoice BEFORE terminal verification, so a retry never re-verifies or
+  // re-charges a card payment and never deducts stock twice.
+  if (body.checkoutKey) {
+    const prior = await prisma.invoice.findUnique({
+      where: { checkoutKey: body.checkoutKey },
+      include: { items: true, payments: true },
+    });
+    if (prior) return { invoice: prior, deduplicated: true };
+  }
   // Idempotent API bills: a retry with the same (apiKey, externalRef)
   // returns the invoice already created instead of billing twice.
   if (ctx.apiKeyId && body.externalRef) {
     const prior = await prisma.invoice.findUnique({
       where: { apiKeyId_externalRef: { apiKeyId: ctx.apiKeyId, externalRef: body.externalRef } },
-      include: { items: true },
+      include: { items: true, payments: true },
     });
     if (prior) return { invoice: prior, deduplicated: true };
   }
@@ -466,12 +496,40 @@ async function performCheckoutOnce(body, ctx = {}) {
         duePaidIntent = round2(Math.min(body.duePaid, customer.totalDue));
       }
 
-      if (verifiedTerminal && verifiedTerminal.amount + 0.005 < payable) {
-        throw httpError(`Card payment (${verifiedTerminal.amount}) is less than the bill (${payable})`, 402);
+      // Split tender: allocations replace paymentMethod/amountPaid when at
+      // least one non-zero row survives dedupe; an empty/zero-only array
+      // falls back to the ordinary single-method fields. allocateTender
+      // enforces the non-cash cap and rejects split-on-refund (400).
+      const allocations = normalizePayments(body.payments);
+      const splitMode = allocations.length > 0;
+      if (verifiedTerminal) {
+        // With split tender the terminal only has to cover the CARD
+        // allocation; otherwise it must cover the whole payable as before.
+        const cardAllocation = allocations.find((a) => a.method === 'CARD')?.amount;
+        const required = splitMode && cardAllocation != null ? cardAllocation : payable;
+        if (verifiedTerminal.amount + 0.005 < required) {
+          throw httpError(`Card payment (${verifiedTerminal.amount}) is less than the bill (${required})`, 402);
+        }
       }
-      const paymentMethod = verifiedTerminal ? 'CARD' : body.paymentMethod;
+      const paymentMethod = splitMode
+        ? allocations.length === 1
+          ? allocations[0].method
+          : 'SPLIT'
+        : verifiedTerminal
+          ? 'CARD'
+          : body.paymentMethod;
       const tenderedCash = paymentMethod === 'CASH' ? body.amountPaid : payable + duePaidIntent;
-      const { amountPaid, previousDuePaid, changeDue, refundValue, dueAmount } = allocateTender({ payable, grossRefund, duePaidIntent, tenderedCash });
+      const settled = allocateTender({ payable, grossRefund, duePaidIntent, tenderedCash, payments: splitMode ? allocations : undefined });
+      const { amountPaid, previousDuePaid, changeDue, refundValue, dueAmount } = settled;
+      // InvoicePayment rows: split records per-method applied amounts (cash
+      // net of change); a single-method sale records one row for the applied
+      // total (goods + old due cleared), skipped when nothing was applied.
+      const appliedTotal = round2(amountPaid + previousDuePaid);
+      const paymentRows = splitMode
+        ? settled.appliedPayments
+        : appliedTotal > 0
+          ? [{ method: paymentMethod, amount: appliedTotal }]
+          : [];
 
       // Foreign-currency tender: record what the customer handed over in
       // their currency at the server's own rate.
@@ -519,6 +577,7 @@ async function performCheckoutOnce(body, ctx = {}) {
           pointsRedeemed: computed.pointsRedeemed,
           pointsEarned: computed.pointsEarned,
           source: ctx.source || 'POS',
+          checkoutKey: body.checkoutKey ?? null,
           externalRef: body.externalRef ?? null,
           apiKeyId: ctx.apiKeyId ?? null,
           cashierName: ctx.cashierName ?? null,
@@ -527,6 +586,12 @@ async function performCheckoutOnce(body, ctx = {}) {
         },
         include: { items: true },
       });
+      if (paymentRows.length > 0) {
+        await tx.invoicePayment.createMany({
+          data: paymentRows.map((r) => ({ invoiceId: created.id, method: r.method, amount: r.amount })),
+        });
+      }
+      created.payments = await tx.invoicePayment.findMany({ where: { invoiceId: created.id }, orderBy: { id: 'asc' } });
 
       // Spain VERI*FACTU: the sale's fiscal record is written in this same transaction, so a bill is never issued
       // without it (and a failure to produce it rolls the whole bill back).

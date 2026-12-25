@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
 import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX } from "lucide-react";
@@ -11,7 +11,6 @@ import { ReceiptActions } from "@/components/ReceiptActions";
 import { ReturnPanel, type ReturnDraftLine } from "@/components/ReturnPanel";
 import { CameraScannerModal } from "@/components/CameraScannerModal";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
-import { useProducts } from "@/hooks/useProducts";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useToast } from "@/components/Toast";
 import { useTranslation } from "@/components/I18nProvider";
@@ -21,7 +20,12 @@ import { formatMoney, round2, currencySymbolOf } from "@/lib/format";
 import { openReceiptPrint } from "@/lib/print";
 import { effectivePrice, quoteSale } from "@/lib/quote";
 import { postDisplay } from "@/lib/display";
-import { paymentSoundEnabled, playPaymentConfirmation, setPaymentSoundEnabled } from "@/lib/paymentSound";
+import { paymentSoundEnabled, playPaymentConfirmation, playScanFeedback, scanBeepEnabled, setPaymentSoundEnabled, setScanBeepEnabled } from "@/lib/paymentSound";
+import { transition, isReviewState, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
+import { clearCartDraft, hasDraftContent, loadCartDraft, saveCartDraft } from "@/lib/cartDraft";
+import { shouldIgnoreDuplicateScan, type LastScan } from "@/lib/scanDetector";
+import { productImageSrc } from "@/lib/productImage";
+import { PaymentReview } from "@/components/pos/PaymentReview";
 import { resolveScan } from "@/lib/scanResolve";
 import { readScaleKg, scaleSupported } from "@/lib/scale";
 import { SerialPrompt } from "@/components/pos/SerialPrompt";
@@ -42,6 +46,7 @@ const isFractional = (p: Product) => !p.trackSerial && !!p.unit && FRACTIONAL_UN
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 // Cart line identity: same product in two sizes/colors is two lines.
 const cartKey = (i: CartItem) => `${i.product.id}:${i.variant?.id ?? 0}`;
+type PosSearchResult = Product & { matchKind?: string; variantId?: number };
 
 export default function PosPage() {
   const { data: shop } = useShopSettings();
@@ -66,6 +71,33 @@ export default function PosPage() {
   const [displayLinkOpen, setDisplayLinkOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   useEffect(() => setSoundOn(paymentSoundEnabled()), []);
+  const [beepOn, setBeepOn] = useState(true);
+  useEffect(() => { queueMicrotask(() => setBeepOn(scanBeepEnabled())); }, []);
+  // Explicit checkout state machine (lib/checkoutMachine.ts): scanner/search
+  // Enter adds, cashier Enter opens PAYMENT_REVIEW, Backspace cancels review
+  // preserving the cart, final Enter submits exactly once.
+  const [checkoutState, setCheckoutState] = useState<CheckoutState>("IDLE");
+  const checkoutStateRef = useRef<CheckoutState>("IDLE");
+  const dispatch = useCallback((event: CheckoutEvent) => {
+    const next = transition(checkoutStateRef.current, event);
+    checkoutStateRef.current = next.state;
+    setCheckoutState(next.state);
+    return next;
+  }, []);
+  const reviewVisible = isReviewState(checkoutState) || checkoutState === "PAYMENT_PROCESSING";
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewEntryActive, setReviewEntryActive] = useState(false);
+  const [lastScan, setLastScan] = useState<{ product: Product; variant?: ProductVariant; quantity: number } | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const lastScanRef = useRef<LastScan | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const focusSearch = useCallback(() => {
+    requestAnimationFrame(() => searchInputRef.current?.focus());
+  }, []);
+  const [splitAmounts, setSplitAmounts] = useState<Record<"CASH" | "UPI" | "CARD", string>>({ CASH: "", UPI: "", CARD: "" });
+  const [draftRestored, setDraftRestored] = useState(false);
+  const draftReadyRef = useRef(false);
+  const checkoutKeyRef = useRef<{ key: string; fingerprint: string } | null>(null);
   const [amountPaid, setAmountPaid] = useState("");
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [completedSale, setCompletedSale] = useState<{ id: number; invoiceNumber: string; totalAmount: number } | null>(
@@ -88,7 +120,21 @@ export default function PosPage() {
   // the effect body) to satisfy the React Compiler lint rules.
   const [manualQuery, setManualQuery] = useState("");
   const committedQuery = useDebouncedValue(manualQuery.trim(), 200);
-  const { data: manualResults } = useProducts(committedQuery);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  // Smart POS search: ranked exact barcode > SKU > NFS > ID > name > partial
+  // > category/variant > typo; empty query returns frequent/recent picks.
+  const { data: manualData } = useQuery({
+    queryKey: ["pos-search", committedQuery],
+    queryFn: () =>
+      api.get<{ results: PosSearchResult[] }>(
+        `/products/pos-search?q=${encodeURIComponent(committedQuery)}&limit=12`
+      ),
+    enabled: searchFocused || committedQuery.length > 0,
+    staleTime: 15_000,
+  });
+  const manualResults = manualData?.results;
+  useEffect(() => { focusSearch(); }, [focusSearch]);
 
   const sym = currencySymbolOf(shop);
   const money = (n: number) => formatMoney(n, sym);
@@ -104,7 +150,13 @@ export default function PosPage() {
   // Returns queued on this bill and their refund value.
   const returnTotal = round2(returnLines.reduce((s, l) => s + l.refundAmount, 0));
   const creditAvail = customer?.creditBalance ?? 0;
-  const { creditUse, duePaidFinal, changeDue, refundValue, collectTotal, shortNow } = settleBill({
+  const splitPayments =
+    paymentMethod === "SPLIT"
+      ? (["CASH", "UPI", "CARD"] as const)
+          .map((m) => ({ method: m, amount: Number(splitAmounts[m]) || 0 }))
+          .filter((x) => x.amount > 0)
+      : undefined;
+  const { creditUse, duePaidFinal, changeDue, refundValue, collectTotal, shortNow, splitValid, splitRemaining } = settleBill({
     saleTotal: quote.total,
     returnTotal,
     creditAvail,
@@ -112,6 +164,7 @@ export default function PosPage() {
     dueToClear,
     paymentMethod,
     amountPaid,
+    payments: splitPayments,
   });
 
   const addToCart = useCallback(
@@ -155,12 +208,26 @@ export default function PosPage() {
         }
         return prev.map((item) => (cartKey(item) === key ? { ...item, quantity: r3(item.quantity + 1) } : item));
       });
+      setScanError(null);
+      setLastScan((prev) => ({
+        product,
+        variant,
+        quantity:
+          prev && prev.product.id === product.id && (prev.variant?.id ?? 0) === (variant?.id ?? 0)
+            ? prev.quantity + 1
+            : 1,
+      }));
+      playScanFeedback(true);
+      dispatch({ type: "PRODUCT_ADDED" });
     },
-    [show, shop?.allowNegativeStock, shop?.serialTracking, t]
+    [show, shop?.allowNegativeStock, shop?.serialTracking, t, dispatch]
   );
 
   const handleScan = useCallback(
     async (code: string) => {
+      const now = performance.now();
+      if (shouldIgnoreDuplicateScan(code, now, lastScanRef.current)) return;
+      lastScanRef.current = { code, time: now };
       // One lookup resolves a barcode or an external SKU.
       let scannedVariant: ProductVariant | undefined;
       const r = await resolveScan<Product, Customer>(code, {
@@ -179,7 +246,13 @@ export default function PosPage() {
         setCustomerName(r.customer.name);
         setCustomerPhone(r.customer.phone);
         show(t("pos.pointsToast", { name: r.customer.name, points: r.customer.loyaltyPoints }), "success");
-      } else show(r.type === "unmatched" ? t("pos.nothingMatches") : t("pos.lookupFailed"), "error");
+      } else {
+        // Invalid code: clear error, cart untouched.
+        const msg = r.type === "unmatched" ? t("pos.nothingMatches") : t("pos.lookupFailed");
+        setScanError(msg);
+        playScanFeedback(false);
+        show(msg, "error");
+      }
     },
     [addToCart, show, t]
   );
@@ -231,6 +304,14 @@ export default function PosPage() {
     setGstin("");
     setPayCurrency("");
     setTerminalPaymentId(null);
+    setSplitAmounts({ CASH: "", UPI: "", CARD: "" });
+    setLastScan(null);
+    setScanError(null);
+    setReviewError(null);
+    setReviewEntryActive(false);
+    checkoutKeyRef.current = null;
+    clearCartDraft();
+    setDraftRestored(false);
   };
 
   // A bill is submittable if it sells something, returns something, or
@@ -257,16 +338,37 @@ export default function PosPage() {
         )
       );
 
+      // Idempotency: one key per bill content. A retry after a lost
+      // response reuses it (server returns the original invoice, stock
+      // deducted once); editing the bill mints a fresh key.
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, splitPayments, dueToClear, creditUse });
+      if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
+        checkoutKeyRef.current = {
+          key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
+          fingerprint,
+        };
+      }
       const submitCheckout = (confirmPassword?: string) =>
         api.post<Invoice>("/invoices", {
+          checkoutKey: checkoutKeyRef.current!.key,
+          ...(splitPayments ? { payments: splitPayments } : {}),
           customerName,
           customerPhone,
-          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, ...(item.variant ? { variantId: item.variant.id } : {}), ...(item.serials?.length ? { serials: item.serials } : {}) })),
+          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, ...(item.variant ? { variantId: item.variant.id } : {}), ...(item.serials?.length ? { serials: item.serials } : {}), ...(item.discountType && item.discountValue ? { discountType: item.discountType, discountValue: item.discountValue } : {}) })),
           discountType,
           discountValue: Number(discountValue) || 0,
           pointsRedeemed: Number(pointsRedeemed) || 0,
-          paymentMethod,
-          amountPaid: paymentMethod === "CASH" ? (payCurrency && fxRate ? round2((Number(amountPaid) || 0) * fxRate) : Number(amountPaid) || 0) : 0,
+          // Split allocations replace paymentMethod server-side (stored as
+          // SPLIT); the enum itself only accepts single methods.
+          paymentMethod: paymentMethod === "SPLIT" ? "CASH" : paymentMethod,
+          amountPaid:
+            paymentMethod === "SPLIT"
+              ? Number(splitAmounts.CASH) || 0
+              : paymentMethod === "CASH"
+                ? payCurrency && fxRate
+                  ? round2((Number(amountPaid) || 0) * fxRate)
+                  : Number(amountPaid) || 0
+                : 0,
           ...(gstin.trim() ? { customerGstin: gstin.trim().toUpperCase() } : {}),
           ...(payCurrency && fxRate ? { payCurrency } : {}),
           ...(terminalPaymentId ? { terminalPaymentId } : {}),
@@ -284,7 +386,10 @@ export default function PosPage() {
         returnsPayload.length > 0
           ? await withPasswordConfirm(t("pos.passwordPrompt"), (confirmPassword) => submitCheckout(confirmPassword))
           : await submitCheckout();
-      if (!invoice) return; // cancelled the password prompt
+      if (!invoice) {
+        dispatch({ type: "PASSWORD_CANCELLED" }); // back to review, cart intact
+        return;
+      }
 
       const parts = [`${invoice.invoiceNumber} · ${money(invoice.totalAmount)}`];
       if (invoice.previousDuePaid > 0) parts.push(t("pos.dueClearedPart", { amount: money(invoice.previousDuePaid) }));
@@ -295,10 +400,12 @@ export default function PosPage() {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.customers });
       setCompletedSale({ id: invoice.id, invoiceNumber: invoice.invoiceNumber, totalAmount: invoice.totalAmount });
-      const paidCash = invoice.paymentMethod === "CASH";
+      const paidCash = invoice.paymentMethod === "CASH" || (invoice.payments ?? []).some((x) => x.method === "CASH" && x.amount > 0);
+      dispatch({ type: "SUBMIT_SUCCEEDED" });
       // Soundbox-style confirmation: chime for every sale, spoken for UPI/card.
       playPaymentConfirmation(`${money(invoice.totalAmount)}`, !paidCash);
       resetSale();
+      focusSearch();
       // Cash sale + a drawer on the receipt printer: kick it open (best effort).
       if (paidCash && shop?.cashDrawer && shop.autoPrintMethod !== "usb") api.post("/print/drawer").catch(() => {});
       if (shop?.autoPrintReceipt) {
@@ -323,21 +430,160 @@ export default function PosPage() {
         }
       }
     } catch (err) {
-      show(describeApiError(err, t("pos.checkoutFailed")), "error");
+      // Failure preserves cart + review so the cashier can retry safely
+      // (same checkoutKey: a lost-response retry cannot double-bill).
+      const msg = describeApiError(err, t("pos.checkoutFailed"));
+      setReviewError(msg);
+      dispatch({ type: "SUBMIT_FAILED" });
+      show(msg, "error");
     } finally {
       setIsCheckingOut(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gstin, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t]);
+  }, [gstin, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
 
+  const openReview = useCallback(() => {
+    if (!canFinalize) return;
+    if (paymentMethod === "SPLIT" && !splitValid) {
+      show(t("pos.splitInvalid"), "error");
+      return;
+    }
+    setReviewError(null);
+    setReviewEntryActive(false);
+    dispatch({ type: "OPEN_REVIEW", canFinalize });
+  }, [canFinalize, paymentMethod, splitValid, show, t, dispatch]);
+
+  const cancelReview = useCallback(() => {
+    const next = dispatch({ type: "BACKSPACE", editable: false, reviewEntryActive: false });
+    if (next.action === "close-review") focusSearch();
+  }, [dispatch, focusSearch]);
+
+  const confirmPayment = useCallback(
+    (repeat = false) => {
+      const next = dispatch({ type: "CONFIRM", repeat });
+      if (next.action === "submit") void finalizeSale();
+    },
+    [dispatch, finalizeSale]
+  );
+
+  // Hardware scanner: disabled while review/modals own the keyboard, so a
+  // scan can never add items to a bill being paid. Cashier Enter (deliberate,
+  // non-editable, detector-approved) opens review — it never submits.
   useBarcodeScanner({
     onScan: handleScan,
+    enabled: !reviewVisible && !cameraScannerOpen && !variantFor && !serialFor && !displayLinkOpen,
     onManualEnter: (event) => {
       const target = event.target as HTMLElement | null;
-      const editable = target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+      const editable =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
       if (editable) return;
-      finalizeSale();
+      openReview();
     },
+  });
+
+  // Review keyboard: ENTER confirm once, BACKSPACE cancel (or edit review
+  // cash-entry digits first), ESC cancel, F2/F3/F4 method, digits set cash
+  // received. Capture phase + preventDefault so Backspace/Enter can never
+  // navigate the browser or activate a focused button behind the overlay.
+  useEffect(() => {
+    if (!reviewVisible) return;
+    function onKey(event: KeyboardEvent) {
+      const state = checkoutStateRef.current;
+      if (state === "PAYMENT_PROCESSING") return; // password prompt / submit owns keys
+      const target = event.target as HTMLElement | null;
+      const editable =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (state === "PAYMENT_FAILED") {
+          setReviewError(null);
+          dispatch({ type: "OPEN_REVIEW", canFinalize });
+        } else confirmPayment(event.repeat);
+      } else if (event.key === "Backspace") {
+        event.preventDefault();
+        event.stopPropagation();
+        const next = dispatch({ type: "BACKSPACE", editable, reviewEntryActive });
+        if (next.action === "edit-entry") {
+          setAmountPaid((v) => {
+            const trimmed = v.slice(0, -1);
+            if (!trimmed) setReviewEntryActive(false);
+            return trimmed;
+          });
+        } else if (next.action === "close-review") focusSearch();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        const next = dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
+        if (next.action === "close-review") focusSearch();
+      } else if (event.key === "F2" || event.key === "F3" || event.key === "F4") {
+        event.preventDefault();
+        if (paymentMethod !== "SPLIT")
+          setPaymentMethod(event.key === "F2" ? "CASH" : event.key === "F3" ? "UPI" : "CARD");
+      } else if (/^[0-9.]$/.test(event.key) && paymentMethod === "CASH" && !editable) {
+        event.preventDefault();
+        setReviewEntryActive(true);
+        setAmountPaid((v) => {
+          const base = reviewEntryActive ? v : "";
+          if (event.key === "." && base.includes(".")) return base;
+          return (base + event.key).slice(0, 12);
+        });
+      }
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [reviewVisible, reviewEntryActive, paymentMethod, cart.length, canFinalize, confirmPayment, dispatch, focusSearch]);
+
+  // Cart draft: restore once on load, then persist every change (24h TTL in
+  // lib/cartDraft). Cleared on successful sale via resetSale.
+  useEffect(() => {
+    queueMicrotask(() => {
+    const draft = loadCartDraft();
+    if (hasDraftContent(draft) && draft) {
+      setCart(draft.cart);
+      setCustomerName(draft.customerName);
+      setCustomerPhone(draft.customerPhone);
+      setGstin(draft.gstin);
+      setDiscountType(draft.discountType);
+      setDiscountValue(draft.discountValue);
+      setPaymentMethod(draft.paymentMethod);
+      setAmountPaid(draft.amountPaid);
+      if (draft.payments.length)
+        setSplitAmounts({
+          CASH: String(draft.payments.find((x) => x.method === "CASH")?.amount ?? ""),
+          UPI: String(draft.payments.find((x) => x.method === "UPI")?.amount ?? ""),
+          CARD: String(draft.payments.find((x) => x.method === "CARD")?.amount ?? ""),
+        });
+      setReturnLines(draft.returnLines as ReturnDraftLine[]);
+      setPointsRedeemed(draft.pointsRedeemed);
+      setUseCredit(draft.useCredit);
+      if (draft.refundMode) setRefundMode(draft.refundMode);
+      setDraftRestored(true);
+      dispatch({ type: "CART_CHANGED", hasItems: draft.cart.length > 0 });
+      show(t("pos.draftRestored"), "info");
+      if (draft.customerPhone) void lookupCustomer(draft.customerPhone);
+    }
+    draftReadyRef.current = true;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (!draftReadyRef.current || checkoutStateRef.current === "PAYMENT_PROCESSING") return;
+    const input = {
+      cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin,
+      discountType, discountValue, paymentMethod, amountPaid,
+      payments: splitPayments ?? [], returnLines, pointsRedeemed, useCredit, refundMode,
+    };
+    if (hasDraftContent({ ...input, version: 1, savedAt: Date.now() } as never)) saveCartDraft(input);
+    else clearCartDraft();
+  }, [cart, customer, customerName, customerPhone, gstin, discountType, discountValue, paymentMethod, amountPaid, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode]);
+
+  // Customer search by name or phone (autofill; walk-in stays the default).
+  const customerQuery = useDebouncedValue((customerPhone || customerName).trim(), 250);
+  const { data: customerMatches } = useQuery({
+    queryKey: ["pos-customers", customerQuery],
+    queryFn: () => api.get<Customer[]>(`/customers?q=${encodeURIComponent(customerQuery)}`),
+    enabled: customerQuery.length >= 2 && !customer,
+    staleTime: 15_000,
   });
 
   function setQuantity(key: string, qty: number) {
@@ -384,8 +630,16 @@ export default function PosPage() {
       total: quote.total,
       upiUri: paymentMethod === "UPI" && collectTotal > 0 ? upiUri : null,
       thankYou: cart.length === 0 && !!completedSale,
+      paymentStatus:
+        checkoutState === "PAYMENT_PROCESSING"
+          ? "processing"
+          : isReviewState(checkoutState)
+            ? "review"
+            : completedSale
+              ? "done"
+              : null,
     });
-  }, [cart, quote, shop?.shopName, sym, completedSale, paymentMethod, collectTotal, upiUri]);
+  }, [cart, quote, shop?.shopName, sym, completedSale, paymentMethod, collectTotal, upiUri, checkoutState]);
 
   const maxRedeemable = customer && shop?.loyaltyEnabled ? customer.loyaltyPoints : 0;
 
@@ -419,6 +673,20 @@ export default function PosPage() {
             {soundOn ? <Volume2 className="h-4 w-4" aria-hidden="true" /> : <VolumeX className="h-4 w-4" aria-hidden="true" />}
             {soundOn ? t("pos.paymentSoundOn") : t("pos.paymentSoundOff")}
           </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            aria-pressed={beepOn}
+            onClick={() => {
+              const next = !beepOn;
+              setBeepOn(next);
+              setScanBeepEnabled(next);
+              if (next) playScanFeedback(true);
+            }}
+          >
+            <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+            {beepOn ? t("pos.scanBeepOn") : t("pos.scanBeepOff")}
+          </Button>
           <Button type="button" variant="secondary" onClick={() => setCameraScannerOpen(true)}>
             <Camera className="h-4 w-4" aria-hidden="true" />
             {t("pos.scanWithCamera")}
@@ -426,6 +694,39 @@ export default function PosPage() {
         </div>
       </div>
 
+      {reviewVisible && (
+        <PaymentReview
+          shopName={shop?.shopName ?? ""}
+          money={money}
+          collectTotal={collectTotal}
+          refundValue={refundValue}
+          refundMode={refundMode}
+          subtotal={quote.subtotal}
+          discountAmount={quote.discountAmount}
+          taxAmount={quote.taxAmount}
+          showTax={!!shop?.gstEnabled}
+          returnTotal={returnTotal}
+          creditUse={creditUse}
+          dueToClear={dueToClear}
+          itemCount={cart.reduce((n, i) => n + i.quantity, 0)}
+          customerName={customerName}
+          paymentMethod={paymentMethod}
+          onPaymentMethod={(m) => { setPaymentMethod(m); if (m !== "CARD") setTerminalPaymentId(null); }}
+          amountPaid={amountPaid}
+          changeDue={changeDue}
+          shortNow={shortNow}
+          split={splitPayments && splitPayments.length > 0 ? splitPayments : null}
+          processing={isCheckingOut || checkoutState === "PAYMENT_PROCESSING"}
+          error={reviewError}
+          onConfirm={() => {
+            if (checkoutStateRef.current === "PAYMENT_FAILED") {
+              setReviewError(null);
+              dispatch({ type: "OPEN_REVIEW", canFinalize });
+            } else confirmPayment(false);
+          }}
+          onCancel={cancelReview}
+        />
+      )}
       {displayLinkOpen && <CustomerDisplayLink onClose={() => setDisplayLinkOpen(false)} />}
       {cameraScannerOpen && (
         <CameraScannerModal
@@ -490,64 +791,155 @@ export default function PosPage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
-          <h2 className="mb-4 text-base font-semibold text-foreground">{t("pos.cart")}</h2>
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-foreground">{t("pos.cart")}</h2>
+            {(draftRestored || cart.length > 0) && (
+              <Button type="button" variant="ghost" onClick={() => { resetSale(); dispatch({ type: "RESET" }); focusSearch(); }}>
+                {t("pos.clearDraft")}
+              </Button>
+            )}
+          </div>
+          {(lastScan || scanError) && (
+            <div
+              aria-live="polite"
+              className={`mb-4 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${scanError ? "bg-danger/10 text-danger" : "bg-success/10 text-foreground"}`}
+            >
+              {lastScan && !scanError && productImageSrc(lastScan.product.imageFile) && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={productImageSrc(lastScan.product.imageFile)!} alt="" className="h-10 w-10 rounded-md object-cover" />
+              )}
+              <span className="min-w-0 flex-1 truncate">
+                {scanError ? (
+                  scanError
+                ) : lastScan ? (
+                  <>
+                    <span className="font-medium">{t("pos.lastScanned")}: {lastScan.product.name}</span>
+                    {lastScan.variant && <span className="ml-1.5 text-foreground/60">({variantLabel(lastScan.variant)})</span>}
+                    <span className="ml-2 text-foreground/60">
+                      {money(effectivePrice(lastScan.product, lastScan.variant))} · {t("pos.inStock", { count: r3(lastScan.variant ? lastScan.variant.stock : lastScan.product.stock) })} · ×{lastScan.quantity}
+                    </span>
+                  </>
+                ) : null}
+              </span>
+            </div>
+          )}
 
-          {/* Manual add — the scanner fallback. Always visible so a cashier can
-              still bill by typing a product name or barcode when the barcode
-              scanner is unplugged, dead, or the code won't scan. */}
+          {/* Smart search + scanner field. Auto-focused; scanner bursts are
+              handled globally, typed search is ranked server-side, arrows +
+              Enter add without a mouse, Esc clears. Empty query shows
+              frequent/recent suggestions. */}
           <div className="relative mb-4">
             <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2">
               <Search className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden="true" />
               <input
+                ref={searchInputRef}
                 type="text"
                 value={manualQuery}
-                onChange={(e) => setManualQuery(e.target.value)}
-                placeholder={t("pos.manualPlaceholder")}
+                onChange={(e) => { setManualQuery(e.target.value); setHighlight(0); dispatch({ type: "SEARCH_STARTED" }); }}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
+                onKeyDown={(e) => {
+                  const results = manualResults ?? [];
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setHighlight((h) => Math.min(h + 1, Math.max(0, results.length - 1)));
+                    dispatch({ type: "PRODUCT_SELECTED" });
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setHighlight((h) => Math.max(0, h - 1));
+                  } else if (e.key === "Enter") {
+                    // Search Enter adds the highlighted product — never review,
+                    // never payment.
+                    e.preventDefault();
+                    const picked = results[highlight] ?? results[0];
+                    if (picked) {
+                      const variant = picked.variantId ? picked.variants?.find((v) => v.id === picked.variantId) : undefined;
+                      addToCart(picked, undefined, variant);
+                      setManualQuery("");
+                      dispatch({ type: "SEARCH_ENDED", hasCart: true });
+                    }
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setManualQuery("");
+                    dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
+                  }
+                }}
+                placeholder={t("pos.searchHint")}
                 aria-label={t("pos.manualAria")}
+                aria-expanded={searchFocused && !!manualResults?.length}
+                role="combobox"
+                aria-controls="pos-search-results"
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
               />
               {manualQuery && (
                 <button
                   type="button"
                   aria-label={t("pos.clearSearch")}
-                  onClick={() => setManualQuery("")}
+                  onClick={() => { setManualQuery(""); focusSearch(); }}
                   className="text-foreground/40 hover:text-foreground"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
             </div>
-            {manualQuery.trim() && committedQuery && (
-              <div className="absolute z-20 mt-1 max-h-72 w-full overflow-auto rounded-lg border border-border bg-surface shadow-lg">
+            {searchFocused && (
+              <div id="pos-search-results" role="listbox" className="absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-lg border border-border bg-surface shadow-lg">
                 {!manualResults ? (
                   <p className="px-3 py-2.5 text-sm text-foreground/50">{t("pos.searching")}</p>
                 ) : manualResults.length === 0 ? (
-                  <p className="px-3 py-2.5 text-sm text-foreground/50">{t("pos.noMatch", { query: committedQuery })}</p>
+                  <p className="px-3 py-2.5 text-sm text-foreground/50">
+                    {committedQuery ? t("pos.noMatch", { query: committedQuery }) : t("pos.suggestions")}
+                  </p>
                 ) : (
-                  manualResults.slice(0, 8).map((p) => {
-                    const outOfStock = p.stock <= 0 && !shop?.allowNegativeStock;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        disabled={outOfStock}
-                        onClick={() => {
-                          addToCart(p);
-                          setManualQuery("");
-                        }}
-                        className="flex w-full items-center justify-between gap-3 border-b border-border px-3 py-2.5 text-left text-sm last:border-b-0 hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                          {p.name}
-                          {p.barcode && <span className="ml-1.5 font-normal text-foreground/40">· {p.barcode}</span>}
-                        </span>
-                        <span className="shrink-0 text-foreground/70">{money(effectivePrice(p))}</span>
-                        <span className={`shrink-0 text-xs ${outOfStock ? "text-danger" : "text-foreground/40"}`}>
-                          {outOfStock ? t("pos.outOfStock") : t("pos.inStock", { count: r3(p.stock) })}
-                        </span>
-                      </button>
-                    );
-                  })
+                  <>
+                    {!committedQuery && (
+                      <p className="px-3 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-wide text-foreground/40">{t("pos.suggestions")}</p>
+                    )}
+                    {manualResults.map((prod, idx) => {
+                      const outOfStock = prod.stock <= 0 && !shop?.allowNegativeStock;
+                      const variant = prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId) : undefined;
+                      const img = productImageSrc(prod.imageFile);
+                      return (
+                        <button
+                          key={`${prod.id}:${prod.variantId ?? 0}`}
+                          type="button"
+                          role="option"
+                          aria-selected={idx === highlight}
+                          disabled={outOfStock}
+                          onMouseEnter={() => setHighlight(idx)}
+                          onClick={() => {
+                            addToCart(prod, undefined, variant);
+                            setManualQuery("");
+                            focusSearch();
+                          }}
+                          className={`flex w-full items-center gap-3 border-b border-border px-3 py-2.5 text-left text-sm last:border-b-0 disabled:cursor-not-allowed disabled:opacity-50 ${idx === highlight ? "bg-surface-muted" : ""}`}
+                        >
+                          {img ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={img} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
+                          ) : (
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface-muted text-foreground/30">
+                              <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium text-foreground">
+                              {prod.name}
+                              {variant && <span className="ml-1.5 text-xs text-brand">({variantLabel(variant)})</span>}
+                            </span>
+                            <span className="block truncate text-xs text-foreground/40">
+                              {[prod.sku, prod.barcode, prod.nfsCode, prod.category].filter(Boolean).join(" · ")}
+                              {prod.matchKind === "frequent" ? ` · ${t("pos.frequent")}` : prod.matchKind === "recent" ? ` · ${t("pos.recent")}` : ""}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-foreground/70">{money(effectivePrice(prod, variant))}</span>
+                          <span className={`shrink-0 text-xs ${outOfStock ? "text-danger" : "text-foreground/40"}`}>
+                            {outOfStock ? t("pos.outOfStock") : t("pos.inStock", { count: r3(variant ? variant.stock : prod.stock) })}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </>
                 )}
               </div>
             )}
@@ -641,6 +1033,29 @@ export default function PosPage() {
                             -{item.product.discountType === "percent" ? `${item.product.discountValue}%` : money(item.product.discountValue)}
                           </div>
                         )}
+                        <label className="mt-1 flex items-center justify-end gap-1 text-xs text-foreground/50">
+                          {t("pos.itemDiscount")}
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            step="0.5"
+                            aria-label={`${t("pos.itemDiscount")} % — ${item.product.name}`}
+                            value={item.discountType === "percent" ? item.discountValue ?? "" : ""}
+                            onChange={(e) => {
+                              const v = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                              setCart((prev) =>
+                                prev.map((i) =>
+                                  cartKey(i) === cartKey(item)
+                                    ? { ...i, discountType: v > 0 ? "percent" : null, discountValue: v }
+                                    : i
+                                )
+                              );
+                            }}
+                            className="tabular w-16 rounded-md border border-border bg-surface px-1.5 py-0.5 text-right text-xs"
+                            placeholder="%"
+                          />
+                        </label>
                       </td>
                       {shop?.gstEnabled && (
                         <td className="py-2.5 pr-4 text-right text-foreground/50">{item.product.taxRate}%</td>
@@ -690,8 +1105,40 @@ export default function PosPage() {
               label={t("pos.nameOptional")}
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
-              placeholder={t("pos.walkIn")}
+              placeholder={t("pos.customerSearchPlaceholder")}
             />
+            {!customer && customerMatches && customerMatches.length > 0 && (
+              <div className="overflow-hidden rounded-lg border border-border" role="listbox" aria-label={t("pos.customer")}>
+                {customerMatches.slice(0, 5).map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => {
+                      setCustomer(c);
+                      setCustomerName(c.name);
+                      setCustomerPhone(c.phone);
+                      setDuePaid("");
+                      show(t("pos.pointsToast", { name: c.name, points: c.loyaltyPoints }), "success");
+                    }}
+                    className="flex w-full items-center justify-between gap-2 border-b border-border px-3 py-2 text-left text-sm last:border-b-0 hover:bg-surface-muted"
+                  >
+                    <span className="min-w-0 truncate font-medium text-foreground">{c.name}</span>
+                    <span className="shrink-0 text-xs text-foreground/50">{c.phone}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {customer && (
+              <p className="text-xs text-foreground/60">
+                {t("pos.visitsDueCredit", {
+                  visits: customer.visits,
+                  due: money(customer.totalDue),
+                  credit: money(customer.creditBalance),
+                })}
+              </p>
+            )}
             {shop?.gstEnabled && (
               <Field label={t("pos.customerGstin")} value={gstin} maxLength={15} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="22AAAAA0000A1Z5" />
             )}
@@ -824,8 +1271,8 @@ export default function PosPage() {
             </div>
 
             <h2 className="mt-2 text-base font-semibold text-foreground">{t("pos.payment")}</h2>
-            <div className="grid grid-cols-3 gap-2">
-              {(["CASH", "UPI", "CARD"] as PaymentMethod[]).map((m) => (
+            <div className="grid grid-cols-4 gap-2">
+              {(["CASH", "UPI", "CARD", "SPLIT"] as PaymentMethod[]).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -839,16 +1286,57 @@ export default function PosPage() {
                       : "border-border text-foreground/70 hover:bg-surface-muted"
                   }`}
                 >
-                  {(() => {
-                    const key = paymentMethodKey(m);
-                    return key ? t(key) : m;
-                  })()}
+                  {m === "SPLIT"
+                    ? t("pos.splitPayment")
+                    : (() => {
+                        const key = paymentMethodKey(m);
+                        return key ? t(key) : m;
+                      })()}
                 </button>
               ))}
             </div>
             {paymentMethod === "UPI" && shop?.upiId && collectTotal > 0 && <UpiQr amount={collectTotal} onUri={setUpiUri} />}
             {paymentMethod === "CARD" && shop?.terminalProvider && shop.terminalProvider !== "none" && collectTotal > 0 && (
               <TerminalCharge amount={collectTotal} reference="POS" paymentId={terminalPaymentId} onPaid={setTerminalPaymentId} />
+            )}
+            {paymentMethod === "SPLIT" && (
+              <div className="flex flex-col gap-2">
+                {(["CASH", "UPI", "CARD"] as const).map((m) => (
+                  <div key={m} className="flex items-end gap-2">
+                    <div className="flex-1">
+                      <Field
+                        label={(() => { const k = paymentMethodKey(m); return k ? t(k) : m; })()}
+                        type="number"
+                        min={0}
+                        step="0.01"
+                        value={splitAmounts[m]}
+                        onChange={(e) => setSplitAmounts((prev) => ({ ...prev, [m]: e.target.value }))}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="whitespace-nowrap"
+                      onClick={() =>
+                        setSplitAmounts((prev) => ({
+                          ...prev,
+                          [m]: String(round2((Number(prev[m]) || 0) + splitRemaining)),
+                        }))
+                      }
+                      disabled={splitRemaining <= 0}
+                    >
+                      {t("pos.paidInFull")}
+                    </Button>
+                  </div>
+                ))}
+                {splitRemaining > 0 ? (
+                  <p className="text-xs font-medium text-warning">{t("pos.splitRemaining", { amount: money(splitRemaining) })}</p>
+                ) : !splitValid ? (
+                  <p className="text-xs font-medium text-danger">{t("pos.splitInvalid")}</p>
+                ) : changeDue > 0 ? (
+                  <p className="text-xs font-medium text-success">{t("pos.change")}: {money(changeDue)}</p>
+                ) : null}
+              </div>
             )}
             {paymentMethod === "CASH" && fxCodes.length > 0 && (
               <label className="flex items-center gap-2 text-sm">
@@ -946,7 +1434,7 @@ export default function PosPage() {
               <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
             )}
             <Button
-              onClick={finalizeSale}
+              onClick={openReview}
               disabled={!canFinalize || isCheckingOut}
               className="mt-2 w-full"
             >

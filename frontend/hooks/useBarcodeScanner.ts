@@ -37,8 +37,20 @@ export function useBarcodeScanner({ onScan, onManualEnter, enabled = true }: Use
   useEffect(() => {
     if (!enabled) return;
     const detector = new ScanDetector();
+    let lastTarget: EventTarget | null = null;
+
+    // No-suffix scanners send no Enter/Tab: poll for a scanner-speed burst
+    // that has gone idle and flush it as a scan (see scanDetector.poll).
+    const pollTimer = window.setInterval(() => {
+      const out = detector.poll(performance.now());
+      if (out.kind === "scan") {
+        stripFromField(lastTarget, out.code);
+        onScanRef.current(out.code);
+      }
+    }, 50);
 
     function handleKeyDown(event: KeyboardEvent) {
+      lastTarget = event.target;
       let scanned: string | null = null;
       const swallow = routeKey(
         detector,
@@ -70,6 +82,9 @@ export function useBarcodeScanner({ onScan, onManualEnter, enabled = true }: Use
     }
 
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.clearInterval(pollTimer);
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
   }, [enabled]);
 }

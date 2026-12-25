@@ -69,6 +69,13 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
   const [status, setStatus] = useState<Status>("starting");
   const [errorMessage, setErrorMessage] = useState<TranslationKey | "">("");
   const [canFlip, setCanFlip] = useState(true);
+  // Chosen camera (multi-camera tills / USB document cameras). Labels are
+  // only exposed by the browser after permission is granted, so the list is
+  // populated once scanning starts; the choice persists per device.
+  const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState<string>(() => {
+    try { return localStorage.getItem("nfs-pos-camera-device") || ""; } catch { return ""; }
+  });
   const [retryNonce, setRetryNonce] = useState(0);
   const { t } = useTranslation();
 
@@ -104,11 +111,13 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
     // Ask for a high-resolution frame, not just whatever low default the
     // browser picks — a small barcode/QR code needs enough pixels to
     // resolve cleanly, and this was previously unconstrained.
-    const idealVideoConstraints: MediaTrackConstraints = {
-      facingMode: { ideal: facingMode },
-      width: { ideal: 1920 },
-      height: { ideal: 1080 },
-    };
+    const idealVideoConstraints: MediaTrackConstraints = deviceId
+      ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+      : {
+          facingMode: { ideal: facingMode },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        };
 
     reader
       .decodeFromConstraints(
@@ -127,6 +136,10 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
         controls = c;
         applyContinuousFocus(c);
         setStatus("scanning");
+        navigator.mediaDevices
+          ?.enumerateDevices()
+          .then((all) => { if (!cancelled) setDevices(all.filter((d) => d.kind === "videoinput")); })
+          .catch(() => {});
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -167,7 +180,7 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
       cancelled = true;
       controls?.stop();
     };
-  }, [facingMode, retryNonce]);
+  }, [facingMode, retryNonce, deviceId]);
 
   const flipCamera = useCallback(() => {
     setFacingMode((mode) => (mode === "environment" ? "user" : "environment"));
@@ -223,7 +236,23 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
           <p className="text-xs text-foreground/50">
             {status === "scanning" ? t("camera.point") : " "}
           </p>
-          {canFlip && (
+          {devices.length > 1 && (
+            <select
+              aria-label={t("pos.selectCamera")}
+              value={deviceId}
+              onChange={(e) => {
+                setDeviceId(e.target.value);
+                try { localStorage.setItem("nfs-pos-camera-device", e.target.value); } catch {}
+              }}
+              className="max-w-[180px] rounded-lg border border-border bg-surface px-2 py-2 text-xs text-foreground"
+            >
+              <option value="">{t("pos.defaultCamera")}</option>
+              {devices.map((d, i) => (
+                <option key={d.deviceId} value={d.deviceId}>{d.label || `${t("pos.selectCamera")} ${i + 1}`}</option>
+              ))}
+            </select>
+          )}
+          {canFlip && !deviceId && (
             <Button type="button" variant="secondary" onClick={flipCamera}>
               <RotateCw className="h-4 w-4" aria-hidden="true" />
               {t("camera.flip")}

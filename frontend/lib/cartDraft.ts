@@ -1,0 +1,224 @@
+// Versioned POS cart draft persisted to localStorage so a refresh / restart
+// mid-bill does not lose the cart (audit 30). Pure serialize/parse/validate
+// (testable without localStorage) + thin storage wrappers.
+//
+// The draft stores product/variant snapshots exactly as the cart holds them;
+// prices/stock may be stale on restore — the server recomputes totals and
+// stock authoritatively at checkout, same as for a live cart.
+
+import type { CartItem, PaymentMethod } from "./types";
+
+export const CART_DRAFT_KEY = "nfs-pos-cart-draft";
+export const CART_DRAFT_VERSION = 1;
+export const CART_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Mirrors components/ReturnPanel's ReturnDraftLine (fields optional here so
+ *  older/partial drafts still parse; extra stored fields are preserved). */
+export interface DraftReturnLine {
+  invoiceId?: number;
+  invoiceNumber?: string;
+  invoiceItemId?: number;
+  productId?: number;
+  name?: string;
+  quantity: number;
+  maxQuantity?: number;
+  unitPaid?: number;
+  refundAmount: number;
+}
+
+export interface DraftSplitPayment {
+  method: "CASH" | "UPI" | "CARD";
+  amount: number;
+}
+
+export interface CartDraft {
+  version: typeof CART_DRAFT_VERSION;
+  savedAt: number;
+  cart: CartItem[];
+  customerId: number | null;
+  customerName: string;
+  customerPhone: string;
+  gstin: string;
+  discountType: "percent" | "amount" | null;
+  discountValue: number;
+  paymentMethod: PaymentMethod;
+  amountPaid: string;
+  /** Split allocations; empty unless paymentMethod is SPLIT. */
+  payments: DraftSplitPayment[];
+  returnLines: DraftReturnLine[];
+  pointsRedeemed: number;
+  useCredit: boolean;
+  refundMode: "CASH" | "CREDIT" | null;
+}
+
+/** What the page hands to serialize/save: cart required, rest optional. */
+export type CartDraftInput = Partial<Omit<CartDraft, "version" | "savedAt" | "amountPaid">> & {
+  cart: CartItem[];
+  amountPaid?: string | number;
+};
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const asString = (v: unknown): string => (typeof v === "string" ? v : "");
+
+function validCartItem(v: unknown): CartItem | null {
+  if (!isRecord(v) || !isRecord(v.product)) return null;
+  const p = v.product;
+  if (!isFiniteNumber(p.id) || !isFiniteNumber(p.sellingPrice) || typeof p.name !== "string") return null;
+  if (!isFiniteNumber(v.quantity) || v.quantity <= 0) return null;
+  if (v.variant !== undefined && v.variant !== null) {
+    if (!isRecord(v.variant) || !isFiniteNumber(v.variant.id)) return null;
+  }
+  if (v.serials !== undefined && (!Array.isArray(v.serials) || v.serials.some((s) => typeof s !== "string"))) {
+    return null;
+  }
+  if (
+    v.discountType !== undefined &&
+    v.discountType !== null &&
+    v.discountType !== "percent" &&
+    v.discountType !== "amount"
+  ) {
+    return null;
+  }
+  if (v.discountValue !== undefined && !isFiniteNumber(v.discountValue)) return null;
+  return v as unknown as CartItem;
+}
+
+function normalize(input: CartDraftInput, savedAt: number): CartDraft {
+  return {
+    version: CART_DRAFT_VERSION,
+    savedAt,
+    cart: input.cart,
+    customerId: isFiniteNumber(input.customerId) ? input.customerId : null,
+    customerName: asString(input.customerName),
+    customerPhone: asString(input.customerPhone),
+    gstin: asString(input.gstin),
+    discountType:
+      input.discountType === "percent" || input.discountType === "amount" ? input.discountType : null,
+    discountValue: isFiniteNumber(input.discountValue) ? Math.max(0, input.discountValue) : 0,
+    paymentMethod: (["CASH", "UPI", "CARD", "SPLIT"] as const).includes(input.paymentMethod as PaymentMethod)
+      ? (input.paymentMethod as PaymentMethod)
+      : "CASH",
+    amountPaid: input.amountPaid == null ? "" : String(input.amountPaid),
+    payments: Array.isArray(input.payments) ? input.payments : [],
+    returnLines: Array.isArray(input.returnLines) ? input.returnLines : [],
+    pointsRedeemed: isFiniteNumber(input.pointsRedeemed)
+      ? Math.max(0, Math.floor(input.pointsRedeemed))
+      : 0,
+    useCredit: input.useCredit === true,
+    refundMode: input.refundMode === "CASH" || input.refundMode === "CREDIT" ? input.refundMode : null,
+  };
+}
+
+/** Serialize a draft to a JSON string stamped with version + savedAt. */
+export function serializeCartDraft(input: CartDraftInput, now: number = Date.now()): string {
+  return JSON.stringify(normalize(input, now));
+}
+
+/**
+ * Parse + validate a stored draft. Accepts the raw localStorage string or an
+ * already-parsed value. Returns null — never throws — for corrupt JSON,
+ * wrong version, expired (> 24h) drafts, or structurally invalid content.
+ * Individual invalid cart/return/split lines are dropped; the rest survives.
+ */
+export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraft | null {
+  let value: unknown = raw;
+  if (typeof raw === "string") {
+    if (!raw) return null;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!isRecord(value)) return null;
+  if (value.version !== CART_DRAFT_VERSION) return null;
+  if (!isFiniteNumber(value.savedAt)) return null;
+  const age = now - value.savedAt;
+  if (age > CART_DRAFT_TTL_MS) return null; // expired
+  if (age < -CART_DRAFT_TTL_MS) return null; // implausibly future-dated
+  if (!Array.isArray(value.cart)) return null;
+
+  const cart = value.cart.map(validCartItem).filter((c): c is CartItem => c !== null);
+  // A stored cart whose every line is invalid is corrupt, not an empty bill.
+  if (value.cart.length > 0 && cart.length === 0) return null;
+
+  const payments: DraftSplitPayment[] = Array.isArray(value.payments)
+    ? value.payments.filter(
+        (p): p is DraftSplitPayment =>
+          isRecord(p) &&
+          (p.method === "CASH" || p.method === "UPI" || p.method === "CARD") &&
+          isFiniteNumber(p.amount) &&
+          p.amount >= 0
+      )
+    : [];
+  const returnLines: DraftReturnLine[] = Array.isArray(value.returnLines)
+    ? value.returnLines.filter(
+        (r): r is DraftReturnLine =>
+          isRecord(r) && isFiniteNumber(r.quantity) && r.quantity > 0 && isFiniteNumber(r.refundAmount)
+      )
+    : [];
+
+  return normalize(
+    {
+      cart,
+      customerId: isFiniteNumber(value.customerId) ? value.customerId : null,
+      customerName: asString(value.customerName),
+      customerPhone: asString(value.customerPhone),
+      gstin: asString(value.gstin),
+      discountType:
+        value.discountType === "percent" || value.discountType === "amount" ? value.discountType : null,
+      discountValue: isFiniteNumber(value.discountValue) ? value.discountValue : 0,
+      paymentMethod: value.paymentMethod as PaymentMethod,
+      amountPaid: typeof value.amountPaid === "string" || isFiniteNumber(value.amountPaid) ? value.amountPaid : "",
+      payments,
+      returnLines,
+      pointsRedeemed: isFiniteNumber(value.pointsRedeemed) ? value.pointsRedeemed : 0,
+      useCredit: value.useCredit === true,
+      refundMode: value.refundMode === "CASH" || value.refundMode === "CREDIT" ? value.refundMode : null,
+    },
+    value.savedAt
+  );
+}
+
+/** True when a draft holds anything worth restoring / warning about. */
+export function hasDraftContent(draft: CartDraft | null | undefined): boolean {
+  if (!draft) return false;
+  return (
+    draft.cart.length > 0 ||
+    draft.returnLines.length > 0 ||
+    draft.customerName.trim() !== "" ||
+    draft.customerPhone.trim() !== "" ||
+    draft.discountValue > 0 ||
+    draft.amountPaid !== "" ||
+    draft.payments.length > 0 ||
+    draft.pointsRedeemed > 0
+  );
+}
+
+// ---- localStorage wrappers (storage failures are non-fatal) ----
+
+export function saveCartDraft(input: CartDraftInput, now: number = Date.now()): void {
+  try {
+    localStorage.setItem(CART_DRAFT_KEY, serializeCartDraft(input, now));
+  } catch {
+    // storage full/blocked — the live cart is unaffected
+  }
+}
+
+export function loadCartDraft(now: number = Date.now()): CartDraft | null {
+  try {
+    return parseCartDraft(localStorage.getItem(CART_DRAFT_KEY), now);
+  } catch {
+    return null;
+  }
+}
+
+export function clearCartDraft(): void {
+  try {
+    localStorage.removeItem(CART_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+}

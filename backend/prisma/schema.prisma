@@ -242,7 +242,10 @@ model Invoice {
   taxAmount      Float         @default(0)
   loyaltyDiscount Float        @default(0) // currency value of redeemed points
   totalAmount    Float // final payable
-  paymentMethod  String        @default("CASH") // CASH | UPI | CARD
+  paymentMethod  String        @default("CASH") // CASH | UPI | CARD | SPLIT (split tender; see InvoicePayment rows)
+  // POS idempotency key: a retried checkout with the same key returns the
+  // original invoice instead of double-billing / double-deducting stock.
+  checkoutKey    String?       @unique
   amountPaid     Float         @default(0)
   changeDue      Float         @default(0)
   dueAmount      Float         @default(0) // unpaid shortfall added to the customer's running due ("udhaar")
@@ -275,12 +278,27 @@ model Invoice {
   createdAt      DateTime      @default(now())
   customer       Customer?     @relation(fields: [customerId], references: [id])
   items          InvoiceItem[]
+  payments       InvoicePayment[]
   returns        Return[]
 
   @@unique([apiKeyId, externalRef])
   @@index([shiftId])
   @@index([createdAt])
   @@index([customerId])
+}
+
+// One tender allocation on an invoice. Split payments record one row per
+// method (applied amount, i.e. cash net of change); ordinary single-method
+// sales record one row too, so payment reporting has one source of truth.
+model InvoicePayment {
+  id        Int      @id @default(autoincrement())
+  invoiceId Int
+  method    String // CASH | UPI | CARD
+  amount    Float // applied amount (excludes cash change handed back)
+  createdAt DateTime @default(now())
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
 }
 
 model InvoiceItem {

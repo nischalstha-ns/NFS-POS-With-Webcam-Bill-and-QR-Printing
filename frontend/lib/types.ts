@@ -148,6 +148,9 @@ export interface InvoiceItem {
   taxRate: number;
   taxAmount: number;
   total: number;
+  discountType?: "percent" | "amount" | null;
+  discountValue?: number;
+  discountAmount?: number;
   warrantyMonths?: number;
   serials?: { serial: string; warrantyEndsAt: string | null }[];
 }
@@ -165,7 +168,11 @@ export interface Invoice {
   taxAmount: number;
   loyaltyDiscount: number;
   totalAmount: number;
-  paymentMethod: "CASH" | "UPI" | "CARD";
+  paymentMethod: PaymentMethod;
+  // Split-tender allocations (one row per method). Present on invoices the
+  // API returns after the split-payment migration; a single-method sale
+  // records one row, a SPLIT sale records each allocation.
+  payments?: InvoicePayment[];
   amountPaid: number;
   changeDue: number;
   dueAmount: number;
@@ -192,9 +199,21 @@ export interface CartItem {
   quantity: number;
   // IMEI / serial numbers for serial-tracked products (quantity === serials.length).
   serials?: string[];
+  // Manual per-line discount (cashier-applied, on top of the product's
+  // standing discount). "percent" = % of the line total; "amount" = money
+  // off the line total (not per unit). Absent/null = no manual discount.
+  discountType?: "percent" | "amount" | null;
+  discountValue?: number;
 }
 
-export type PaymentMethod = "CASH" | "UPI" | "CARD";
+export type PaymentMethod = "CASH" | "UPI" | "CARD" | "SPLIT";
+
+// One tender allocation of a (possibly split) payment. SPLIT itself is never
+// an allocation method.
+export interface InvoicePayment {
+  method: "CASH" | "UPI" | "CARD";
+  amount: number;
+}
 
 export type RefundMethod = "CASH" | "UPI" | "CARD" | "DUE_ADJUST";
 

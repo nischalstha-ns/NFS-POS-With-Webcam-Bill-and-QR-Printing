@@ -132,3 +132,10 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 35. Print bridge: zero-dep host service, CUPS + Windows adapters, localhost+token, raw-language gate — `28-codes-print-bridge.md`
 - [x] 36. Integration + regression: backend 122/123 (1 VM-env), frontend 56/56 + build, bridge 28/28; PDF perf 1000 labels 661ms — `29-codes-final.md`
 - [ ] Real printer hardware (Linux/Windows/macOS, thermal/label) — NOT TESTED, owner device
+
+## Smart POS Checkout — automation, scanner, keyboard payment (2026-12-25)
+- [x] 37. P1 audit + frozen contracts (state machine, totals, API) — `30-pos-audit.md`
+- [x] 38. Backend: checkoutKey idempotency, split tender + InvoicePayment, item discounts, ranked pos-search, NFS/QR scan, additive migration; backend 126/127 (1 VM-env), perf 10k search ≤80ms median — `31-pos-backend.md`
+- [x] 39. Frontend libs: checkoutMachine (14-step Enter workflow tested), no-suffix scan flush + duplicate guard, quote/settle mirrors, cart draft, scan beep, i18n parity 1743 — `32-pos-frontend-libs.md`
+- [x] 40. POS page integration: full-screen payment review (Enter confirm / Backspace cancel preserving cart), smart search UI, scan feedback, split UI, customer autofill, camera picker, display payment status; frontend 86/86 + tsc + build — `33-pos-final.md`
+- [ ] Real scanner/printer/camera hardware + visual check — NOT TESTED, owner device

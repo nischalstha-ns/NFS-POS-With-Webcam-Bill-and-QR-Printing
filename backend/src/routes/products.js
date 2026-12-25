@@ -9,6 +9,7 @@ const { importProducts, sampleCsv, COLUMNS } = require('../lib/bulkImport');
 const { allocateNfsCode } = require('../lib/nfs');
 const { productFor } = require('../lib/serialize');
 const { normalizeVariants, variantLabel } = require('../lib/variants');
+const { rankProducts, parseScanPayload, tokensOf } = require('../lib/posSearch');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -210,6 +211,122 @@ router.get('/', async (req, res) => {
   });
   res.json(products.map((p) => withNfs(req.user, p)));
 });
+
+// GET /api/products/pos-search?q=&limit= — ranked POS product search.
+// Exact barcode > SKU > NFS > product ID > exact name > name prefix >
+// partial/multi-word > category/variant attribute > typo-tolerant.
+// Candidate fetching is bounded: exact unique lookups first, contains
+// queries take <=300 rows, the whole table is never loaded for a q search.
+// Empty q returns frequent + recent suggestions from past invoice lines.
+router.get('/pos-search', async (req, res) => {
+  const q = (req.query.q || '').toString().trim().slice(0, 120);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 50);
+  const include = { variants: { orderBy: { id: 'asc' } } };
+  const serialize = (rows) =>
+    rows.map(({ product, matchKind, variantId }) => ({
+      ...withNfs(req.user, product),
+      matchKind,
+      ...(variantId ? { variantId } : {}),
+    }));
+  try {
+    if (!q) {
+      const [frequent, recent] = await Promise.all([
+        prisma.invoiceItem.groupBy({
+          by: ['productId'],
+          _sum: { quantity: true },
+          orderBy: { _sum: { quantity: 'desc' } },
+          take: limit,
+        }),
+        prisma.invoiceItem.findMany({
+          orderBy: { id: 'desc' },
+          distinct: ['productId'],
+          select: { productId: true },
+          take: limit,
+        }),
+      ]);
+      const order = [];
+      for (const f of frequent) order.push({ id: f.productId, matchKind: 'frequent' });
+      for (const r of recent) {
+        if (!order.some((o) => o.id === r.productId)) order.push({ id: r.productId, matchKind: 'recent' });
+      }
+      const capped = order.slice(0, limit);
+      const products = await prisma.product.findMany({ where: { id: { in: capped.map((o) => o.id) } }, include });
+      const byId = new Map(products.map((p) => [p.id, p]));
+      return res.json({
+        results: serialize(capped.filter((o) => byId.has(o.id)).map((o) => ({ product: byId.get(o.id), matchKind: o.matchKind }))),
+      });
+    }
+
+    const candidates = new Map();
+    const addAll = (rows) => rows.forEach((p) => p && candidates.set(p.id, p));
+
+    // Exact unique lookups (indexed).
+    const exactQueries = [
+      prisma.product.findUnique({ where: { barcode: q }, include }),
+      prisma.product.findUnique({ where: { sku: q }, include }),
+      prisma.product.findUnique({ where: { nfsCode: q.toUpperCase() }, include }),
+      prisma.productVariant
+        .findUnique({ where: { barcode: q }, include: { product: { include } } })
+        .then((v) => v?.product ?? null),
+    ];
+    if (/^\d+$/.test(q)) exactQueries.push(prisma.product.findUnique({ where: { id: Number(q) }, include }));
+    addAll(await Promise.all(exactQueries));
+
+    // Bounded contains candidates: any token in any searchable field.
+    const tokens = tokensOf(q).slice(0, 6);
+    if (tokens.length > 0) {
+      const fieldContains = (t) => [
+        { name: { contains: t } },
+        { category: { contains: t } },
+        { sku: { contains: t } },
+        { barcode: { contains: t } },
+        { nfsCode: { contains: t.toUpperCase() } },
+        {
+          variants: {
+            some: {
+              OR: [
+                { size: { contains: t } },
+                { color: { contains: t } },
+                { customName: { contains: t } },
+                { customValue: { contains: t } },
+                { barcode: { contains: t } },
+              ],
+            },
+          },
+        },
+      ];
+      addAll(
+        await prisma.product.findMany({
+          where: { OR: tokens.flatMap(fieldContains) },
+          orderBy: { name: 'asc' },
+          include,
+          take: 300,
+        })
+      );
+    }
+
+    let ranked = rankProducts([...candidates.values()], q, { limit, allowTypo: false });
+    const hasExact = ranked.some((r) => r.rank <= 4);
+    if (!hasExact && ranked.length < limit && tokens.some((t) => t.length >= 3)) {
+      // Typo tier, only when few results: bounded candidate fetch on name
+      // fragments (first/last 2 chars of each token survive most typos).
+      const fragments = [...new Set(tokens.filter((t) => t.length >= 3).flatMap((t) => [t.slice(0, 2), t.slice(-2)]))];
+      const typoCandidates = await prisma.product.findMany({
+        where: { OR: fragments.map((f) => ({ name: { contains: f } })) },
+        orderBy: { name: 'asc' },
+        include,
+        take: 300,
+      });
+      addAll(typoCandidates);
+      ranked = rankProducts([...candidates.values()], q, { limit, allowTypo: true });
+    }
+    res.json({ results: serialize(ranked) });
+  } catch (err) {
+    console.error('pos-search failed', err);
+    res.status(500).json({ error: 'Search failed' });
+  }
+});
+
 router.get('/low-stock', async (req, res) => {
   const settings = await getSettings();
   const threshold = settings?.lowStockAlert ?? 5;
@@ -278,11 +395,13 @@ router.post('/import', requirePerm('inventory'), express.raw({ type: () => true,
 });
 
 // GET /api/products/scan/:code — one lookup for whatever a scanner reads:
-// a barcode or an external SKU. (IMEI / serial numbers are only ever entered
-// at the moment of sale — they are not looked up here.)
+// barcode, external SKU, variant barcode, NFS code, or a QR payload carrying
+// an NFS code / product reference. (IMEI / serial numbers are only ever
+// entered at the moment of sale — they are not looked up here.)
 router.get('/scan/:code', async (req, res) => {
   const code = String(req.params.code).trim();
-  if (!code || code.length > 64) return res.status(400).json({ error: 'Invalid code' });
+  // 512: QR payloads (JSON / URL) are longer than a plain barcode.
+  if (!code || code.length > 512) return res.status(400).json({ error: 'Invalid code' });
   const include = { variants: { orderBy: { id: 'asc' } } };
   let product = await prisma.product.findUnique({ where: { barcode: code }, include });
   if (!product) product = await prisma.product.findUnique({ where: { sku: code }, include });
@@ -297,6 +416,12 @@ router.get('/scan/:code', async (req, res) => {
       variantLabel: variantLabel(variant),
     });
   }
+  // NFS code (case-insensitive) and QR payloads carrying an NFS code or a
+  // product reference (JSON {"nfs":"NFS-001"}, URL ?nfs= / ?productId=).
+  const ref = parseScanPayload(code);
+  if (ref.nfsCode) product = await prisma.product.findUnique({ where: { nfsCode: ref.nfsCode }, include });
+  if (!product && ref.productId) product = await prisma.product.findUnique({ where: { id: ref.productId }, include });
+  if (product) return res.json({ type: 'product', product: withNfs(req.user, product) });
 
   res.status(404).json({ error: 'Nothing matches that code' });
 });

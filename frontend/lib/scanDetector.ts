@@ -19,6 +19,16 @@ export const RECENT_TYPING_MS = 2000;
 export const MIN_CODE_LENGTH = 3;
 export const MAX_CODE_LENGTH = 64;
 
+/** No-suffix scanners: a burst this long… */
+export const NO_SUFFIX_MIN_LENGTH = 4;
+/** …typed at this average speed or faster (stricter than MAX_AVG_GAP_MS, so
+ *  fast human typing is never flushed as a scan)… */
+export const NO_SUFFIX_MAX_AVG_GAP_MS = 30;
+/** …followed by this much silence is flushed by poll() as a complete scan. */
+export const NO_SUFFIX_IDLE_MS = 140;
+/** Same code re-fired inside this window is a scanner double-fire. */
+export const DUPLICATE_SCAN_WINDOW_MS = 250;
+
 export type KeyInput = {
   key: string;
   time: number;
@@ -77,6 +87,25 @@ export class ScanDetector {
     return { kind: "none" };
   }
 
+  /**
+   * No-suffix flush: some scanners send no Enter/Tab terminator. Call on a
+   * timer; when a scanner-speed burst (≥ NO_SUFFIX_MIN_LENGTH chars, average
+   * gap ≤ NO_SUFFIX_MAX_AVG_GAP_MS) has been idle for ≥ NO_SUFFIX_IDLE_MS it
+   * is returned as a scan. Human typing (average gap far above 30 ms) is
+   * never flushed. A flushed scan starts the post-scan quiet window, so a
+   * late suffix Enter is still swallowed instead of finalizing.
+   */
+  poll(time: number): ScanOutcome {
+    const code = this.buffer;
+    if (code.length < NO_SUFFIX_MIN_LENGTH) return { kind: "none" };
+    const avgGap = this.gapSum / (code.length - 1);
+    if (avgGap > NO_SUFFIX_MAX_AVG_GAP_MS) return { kind: "none" };
+    if (time - this.lastCharTime < NO_SUFFIX_IDLE_MS) return { kind: "none" };
+    this.reset();
+    this.lastScanTime = time;
+    return { kind: "scan", code };
+  }
+
   private suffix(e: KeyInput): ScanOutcome {
     const sinceChar = e.time - this.lastCharTime;
     const code = this.buffer;
@@ -128,4 +157,26 @@ export function routeKey(detector: ScanDetector, e: KeyInput, h: ScanHandlers): 
   if (out.kind === "swallow") return true;
   if (out.kind === "manual-enter") h.onManualEnter?.();
   return false;
+}
+
+export interface LastScan {
+  code: string;
+  time: number;
+}
+
+/**
+ * Duplicate double-fire guard: true when the same code arrives again within
+ * DUPLICATE_SCAN_WINDOW_MS (< 250 ms) of the last accepted scan — one
+ * physical scan reported twice. A deliberate re-scan after the window (or a
+ * different code) is not ignored, so scanning two identical items still adds
+ * quantity. Callers record {code, time} for every accepted scan.
+ */
+export function shouldIgnoreDuplicateScan(
+  code: string,
+  time: number,
+  last: LastScan | null | undefined
+): boolean {
+  if (!last || last.code !== code) return false;
+  const dt = time - last.time;
+  return dt >= 0 && dt < DUPLICATE_SCAN_WINDOW_MS;
 }

@@ -1,0 +1,190 @@
+"use client";
+
+// Full-screen payment confirmation (PAYMENT_REVIEW state). The grand total is
+// the dominant element — readable from across the counter. Keyboard contract
+// (owned by the POS page + checkoutMachine): ENTER confirms once, BACKSPACE
+// cancels back to the untouched cart, digits type the cash received amount
+// (Backspace then edits those digits first), F2/F3/F4 switch method.
+// Buttons mirror every key for touch/mouse cashiers.
+
+import { Banknote, CreditCard, Smartphone, Undo2, CheckCircle2 } from "lucide-react";
+import { useTranslation } from "@/components/I18nProvider";
+import { paymentMethodKey } from "@/lib/enumLabels";
+import type { PaymentMethod } from "@/lib/types";
+
+export interface PaymentReviewProps {
+  shopName: string;
+  /** Formatted money helper bound to the shop symbol. */
+  money: (n: number) => string;
+  /** Amount to collect now (0 when refunding). */
+  collectTotal: number;
+  /** Amount to refund (0 when collecting). */
+  refundValue: number;
+  refundMode: "CASH" | "CREDIT";
+  subtotal: number;
+  discountAmount: number;
+  taxAmount: number;
+  showTax: boolean;
+  returnTotal: number;
+  creditUse: number;
+  dueToClear: number;
+  itemCount: number;
+  customerName: string;
+  paymentMethod: PaymentMethod;
+  onPaymentMethod: (m: PaymentMethod) => void;
+  /** Cash received as typed (review digit entry edits this). */
+  amountPaid: string;
+  changeDue: number;
+  shortNow: number;
+  split: { method: PaymentMethod; amount: number }[] | null;
+  processing: boolean;
+  error: string | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
+export function PaymentReview(p: PaymentReviewProps) {
+  const { t } = useTranslation();
+  const refunding = p.refundValue > 0;
+  const headline = refunding ? p.refundValue : p.collectTotal;
+  const methodLabel = (m: PaymentMethod) => {
+    const key = paymentMethodKey(m);
+    return key ? t(key) : m;
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[60] flex flex-col bg-background text-foreground"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t("pos.reviewTitle")}
+    >
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-6 py-8">
+        <header className="text-center">
+          <p className="text-sm font-semibold uppercase tracking-[0.3em] text-foreground/50">
+            {p.shopName || "Nischal Fancy Store"}
+          </p>
+          <h2 className="mt-1 text-xl font-bold uppercase tracking-widest">{t("pos.reviewTitle")}</h2>
+        </header>
+
+        <div className="text-center" aria-live="polite">
+          <p className="text-sm font-medium uppercase tracking-widest text-foreground/50">
+            {refunding ? t("pos.refundPayable") : t("pos.totalPayable")}
+          </p>
+          <p className="tabular mt-2 text-7xl font-extrabold leading-none tracking-tight text-brand sm:text-8xl">
+            {p.money(headline)}
+          </p>
+          <p className="mt-3 text-sm text-foreground/60">
+            {t("pos.itemsCount", { count: p.itemCount })}
+            {" · "}
+            {p.customerName || t("pos.walkIn")}
+          </p>
+        </div>
+
+        <dl className="mx-auto w-full max-w-md space-y-1.5 border-y border-border py-4 text-base">
+          <Row label={t("pos.subtotal")} value={p.money(p.subtotal)} />
+          {p.discountAmount > 0 && <Row label={t("pos.discount")} value={`- ${p.money(p.discountAmount)}`} />}
+          {p.showTax && p.taxAmount > 0 && <Row label={t("pos.gstIncluded")} value={p.money(p.taxAmount)} />}
+          {p.returnTotal > 0 && <Row label={t("pos.returns")} value={`- ${p.money(p.returnTotal)}`} />}
+          {p.creditUse > 0 && <Row label={t("pos.storeCreditUsed")} value={`- ${p.money(p.creditUse)}`} />}
+          {p.dueToClear > 0 && <Row label={t("pos.previousDueCleared")} value={p.money(p.dueToClear)} />}
+          <div className="border-t border-border pt-2">
+            <Row label={refunding ? t("pos.refundPayable") : t("pos.grandTotal")} value={p.money(headline)} strong />
+          </div>
+          {p.split && p.split.length > 0 ? (
+            p.split.map((s) => (
+              <Row key={s.method} label={`${t("pos.paymentMethodLabel")}: ${methodLabel(s.method)}`} value={p.money(s.amount)} />
+            ))
+          ) : (
+            <Row
+              label={t("pos.paymentMethodLabel")}
+              value={refunding ? (p.refundMode === "CREDIT" ? t("pos.storeCredit") : t("pos.cash")) : methodLabel(p.paymentMethod)}
+            />
+          )}
+          {!refunding && p.paymentMethod === "CASH" && !p.split && (
+            <>
+              <Row label={t("pos.amountReceived")} value={p.amountPaid ? p.money(Number(p.amountPaid) || 0) : "—"} />
+              {p.changeDue > 0 && <Row label={t("pos.change")} value={p.money(p.changeDue)} strong />}
+            </>
+          )}
+        </dl>
+
+        {!refunding && p.shortNow > 0 && (
+          <p className="mx-auto w-full max-w-md rounded-lg bg-warning/10 px-4 py-2.5 text-center text-sm font-medium text-warning">
+            {t("pos.insufficientCash", { amount: p.money(p.shortNow) })}
+          </p>
+        )}
+        {!refunding && p.paymentMethod === "UPI" && !p.split && (
+          <p className="text-center text-sm text-foreground/60">{t("pos.upiConfirmNote")}</p>
+        )}
+        {!refunding && p.paymentMethod === "CARD" && !p.split && (
+          <p className="text-center text-sm text-foreground/60">{t("pos.cardConfirmNote")}</p>
+        )}
+        {p.error && (
+          <p role="alert" className="mx-auto w-full max-w-md rounded-lg bg-danger/10 px-4 py-2.5 text-center text-sm font-medium text-danger">
+            {p.error}
+          </p>
+        )}
+
+        {!refunding && !p.split && (
+          <div className="mx-auto grid w-full max-w-md grid-cols-3 gap-2" role="group" aria-label={t("pos.paymentMethodLabel")}>
+            {(
+              [
+                ["CASH", Banknote, "F2"],
+                ["UPI", Smartphone, "F3"],
+                ["CARD", CreditCard, "F4"],
+              ] as [PaymentMethod, typeof Banknote, string][]
+            ).map(([m, Icon, fkey]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => p.onPaymentMethod(m)}
+                aria-pressed={p.paymentMethod === m}
+                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors ${
+                  p.paymentMethod === m
+                    ? "border-brand bg-brand text-brand-foreground"
+                    : "border-border text-foreground/70 hover:bg-surface-muted"
+                }`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                {methodLabel(m)}
+                <kbd className="text-[10px] opacity-60">{fkey}</kbd>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="mx-auto grid w-full max-w-md grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={p.onCancel}
+            disabled={p.processing}
+            className="flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-4 text-base font-semibold text-foreground/80 transition-colors hover:bg-surface-muted disabled:opacity-50"
+          >
+            <Undo2 className="h-5 w-5" aria-hidden="true" />
+            {t("pos.cancelReturn")}
+          </button>
+          <button
+            type="button"
+            onClick={p.onConfirm}
+            disabled={p.processing}
+            className="flex items-center justify-center gap-2 rounded-xl bg-brand px-4 py-4 text-base font-bold text-brand-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+            {p.processing ? t("pos.processing") : t("pos.confirmPayment")}
+          </button>
+        </div>
+        <p className="text-center text-xs text-foreground/50">{t("pos.reviewHint")}</p>
+      </div>
+    </div>
+  );
+}
+
+function Row({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+  return (
+    <div className={`flex items-center justify-between ${strong ? "font-bold" : ""}`}>
+      <dt className="text-foreground/60">{label}</dt>
+      <dd className="tabular">{value}</dd>
+    </div>
+  );
+}
