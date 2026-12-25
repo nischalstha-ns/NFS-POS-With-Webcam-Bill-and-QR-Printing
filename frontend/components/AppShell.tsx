@@ -27,7 +27,6 @@ import {
   UserCog,
   Network,
   MoreHorizontal,
-  ScanBarcode,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { api } from "@/lib/api";

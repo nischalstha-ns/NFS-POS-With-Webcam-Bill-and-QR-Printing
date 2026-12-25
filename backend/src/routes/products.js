@@ -7,6 +7,7 @@ const { saveProductImage, fetchRemoteProductImage, readProductImage, NAME_RE: IM
 const { lookupProducts } = require('../lib/productLookup');
 const { importProducts, sampleCsv, COLUMNS } = require('../lib/bulkImport');
 const { allocateNfsCode } = require('../lib/nfs');
+const { productFor } = require('../lib/serialize');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -16,8 +17,11 @@ router.use(requireAuth);
 // the server allocates it; it is never a client-supplied field.
 const isAdminUser = (user) => user?.role === 'admin';
 const withNfs = (user, product) => {
-  if (isAdminUser(user)) return { ...product, nfsCode: product.nfsCode ?? null };
-  const { nfsCode, ...rest } = product;
+  // Compose with the upstream serializer so margin data (purchasePrice)
+  // stays hidden from staff without inventory/reports rights.
+  const base = productFor(user, product);
+  if (isAdminUser(user)) return { ...base, nfsCode: product.nfsCode ?? null };
+  const { nfsCode, ...rest } = base;
   return rest;
 };
 
@@ -151,7 +155,6 @@ router.get('/low-stock', async (req, res) => {
 const lookupLimiter = require('express-rate-limit')({ windowMs: 60_000, limit: 30, standardHeaders: true, legacyHeaders: false });
 const { getSettings } = require('../lib/settings');
 const { httpError } = require('../lib/http');
-const { productFor } = require('../lib/serialize');
 router.get('/lookup', requirePerm('inventory'), lookupLimiter, async (req, res) => {
   try {
     const out = await lookupProducts(req.query.q);
@@ -220,10 +223,10 @@ router.post('/', requirePerm('inventory'), async (req, res) => {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
   const existing = await prisma.product.findUnique({ where: { barcode: parsed.data.barcode } });
-  if (existing) return res.status(409).json({ error: 'Barcode already exists', product: existing });
+  if (existing) return res.status(409).json({ error: 'Barcode already exists', product: withNfs(req.user, existing) });
   if (parsed.data.sku) {
     const existingSku = await prisma.product.findUnique({ where: { sku: parsed.data.sku } });
-    if (existingSku) return res.status(409).json({ error: 'SKU already linked to another product', product: existingSku });
+    if (existingSku) return res.status(409).json({ error: 'SKU already linked to another product', product: withNfs(req.user, existingSku) });
   }
 
   let data;

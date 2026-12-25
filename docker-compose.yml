@@ -39,9 +39,11 @@ services:
       # container below to pull the latest images. Unset these two and the
       # Update button simply says this install can't update itself.
       UPDATER_URL: "http://updater:8080"
+      # Outbound version check is opt-in (default off = fully offline).
+      UPDATE_CHECK_ENABLED: "${UPDATE_CHECK_ENABLED:-false}"
       # 2 when Caddy (--profile https) or a Cloudflare Tunnel sits in front of the frontend.
       TRUST_PROXY_HOPS: "${TRUST_PROXY_HOPS:-1}"
-      UPDATER_TOKEN: "${UPDATER_TOKEN:-nodedr-pos-updater}"
+      UPDATER_TOKEN: "${UPDATER_TOKEN:-}"
     # The backend is intentionally NOT published to the host. It's reachable
     # only over the internal Docker network via the frontend's /api proxy,
     # which keeps the API off the LAN and shrinks the attack surface. To hit
@@ -113,7 +115,7 @@ services:
     container_name: nodedr-pos-updater
     restart: unless-stopped
     environment:
-      UPDATER_TOKEN: "${UPDATER_TOKEN:-nodedr-pos-updater}"
+      UPDATER_TOKEN: "${UPDATER_TOKEN:-}"
       TARGET_CONTAINERS: "nodedr-pos-backend,nodedr-pos-frontend"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

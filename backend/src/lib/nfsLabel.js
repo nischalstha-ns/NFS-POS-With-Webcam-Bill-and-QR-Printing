@@ -3,29 +3,63 @@
 // services; everything is generated on the fly.
 const QRCode = require('qrcode');
 
-// EAN-13 encoding (restricted "20"-"29" prefix so it isn't a real retail
-// code). Returns SVG bars + digits.
+// EAN-13 encoding per ISO/IEC 15420. The first digit selects the L/G parity
+// pattern for the six left digits; the six right digits always use R.
+// A check digit is computed over the first 12 digits, so any input is
+// normalised to a scannable 13-digit code (a wrong supplied check digit is
+// corrected rather than printed).
 const EAN_L = ['0001101','0011001','0010011','0111101','0100011','0110001','0101111','0111011','0110111','0001011'];
 const EAN_G = ['0100111','0110011','0011011','0100001','0011101','0111001','0000101','0010001','0001001','0010111'];
 const EAN_R = ['1110010','1100110','1101100','1000010','1011100','1001110','1010000','1000100','1001000','1110100'];
-const LEFT_TABLE = ['LLLLLLLLLLLLLLLLLL','LLGLGGLLGGLLGGLLGG','LLGGLGLGLGLLGGLLGG','LLGGLLGGLLGLGLGLGG','LLGLLLLLGLLLLLGLLL','LLGLGLGLLGLGLGLGLL','LLGGLGGGLGLLGLLGGL','LLGLLLGLLGLLLGLLLG','LLGLGGLLGLLGGLLGLL','LLGLLGLLGLLGLLGLLG'];
+const LEFT_PARITY = ['LLLLLL','LLGLGG','LLGGLG','LLGGGL','LGLLGG','LGGLLG','LGGGLL','LGLGLG','LGLGGL','LGGLGL'];
+
+function ean13CheckDigit(twelve) {
+  const d = String(twelve).replace(/\D/g, '').padStart(12, '0').slice(-12);
+  let sum = 0;
+  for (let i = 0; i < 12; i++) sum += Number(d[i]) * (i % 2 === 0 ? 1 : 3);
+  return String((10 - (sum % 10)) % 10);
+}
+
+// Normalise any input (barcode, NFS number, partial digits) to 13 digits
+// with a valid check digit.
+function normalizeEan13(code) {
+  const digits = String(code ?? '').replace(/\D/g, '');
+  const twelve = digits.slice(0, 12).padStart(12, '0');
+  return twelve + ean13CheckDigit(twelve);
+}
+
+// 95-module bit string: guard 101, left 6x7, centre 01010, right 6x7, guard 101.
+function encodeEan13(code) {
+  const digits = normalizeEan13(code);
+  const parity = LEFT_PARITY[Number(digits[0])];
+  let bits = '101';
+  for (let i = 0; i < 6; i++) {
+    const d = Number(digits[1 + i]);
+    bits += parity[i] === 'L' ? EAN_L[d] : EAN_G[d];
+  }
+  bits += '01010';
+  for (let i = 0; i < 6; i++) bits += EAN_R[Number(digits[7 + i])];
+  bits += '101';
+  return bits;
+}
 
 function ean13Svg(code, { width = 240, height = 80 } = {}) {
-  const digits = /^\d{13}$/.test(code) ? code : String(code || '0').replace(/\D/g, '').padEnd(13, '0').slice(0, 13);
-  const first = Number(digits[0]);
-  const leftBits = LEFT_TABLE[first] || LEFT_TABLE[0];
-  const rightBits = digits.slice(1).split('').map((d, i) => (i % 2 === 0 ? EAN_L[Number(d)] : EAN_R[Number(d)])).join('');
-  const modules = '101' + leftBits.split('').map((c) => (c === 'L' ? '0' : c)).join('') + '01010' + rightBits + '101';
-  // width per module: 2 for '1', 1 for '0'
-  const modW = { '1': 2, '0': 1 };
-  const total = [...modules].reduce((s, m) => s + modW[m], 0);
-  const scale = (width - 16) / total;
+  const digits = normalizeEan13(code);
+  const modules = encodeEan13(digits);
+  const quiet = 8;
+  const moduleW = (width - quiet * 2) / modules.length;
   let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`;
   svg += `<rect width="100%" height="100%" fill="#fff"/>`;
-  let cx = 8;
-  for (const m of modules) {
-    if (m === '1') svg += `<rect x="${cx}" y="6" width="${Math.max(1, 2 * scale)}" height="${height - 20}" fill="#000"/>`;
-    cx += modW[m] * scale;
+  // Merge runs of 1s into single bars so edges stay crisp when printed.
+  let runStart = null;
+  for (let i = 0; i <= modules.length; i++) {
+    if (modules[i] === '1' && runStart === null) runStart = i;
+    if (modules[i] !== '1' && runStart !== null) {
+      const x = (quiet + runStart * moduleW).toFixed(2);
+      const w = ((i - runStart) * moduleW).toFixed(2);
+      svg += `<rect x="${x}" y="6" width="${w}" height="${height - 20}" fill="#000"/>`;
+      runStart = null;
+    }
   }
   svg += `<text x="${width / 2}" y="${height - 6}" font-family="monospace" font-size="16" text-anchor="middle" fill="#000">${digits}</text>`;
   svg += `</svg>`;
@@ -71,4 +105,4 @@ async function htmlLabelPage({ nfsCode, barcode, name, symbol = '' }) {
 </html>`;
 }
 
-module.exports = { htmlLabelPage, ean13Svg, escapeHtml };
+module.exports = { htmlLabelPage, ean13Svg, escapeHtml, ean13CheckDigit, normalizeEan13, encodeEan13 };

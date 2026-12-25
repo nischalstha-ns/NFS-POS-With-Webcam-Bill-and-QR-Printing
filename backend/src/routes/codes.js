@@ -37,7 +37,7 @@ router.get('/:id/label', async (req, res) => {
   const product = await prisma.product.findUnique({ where: { id }, select: { id: true, nfsCode: true, name: true, barcode: true } });
   if (!product || !product.nfsCode) return res.status(404).json({ error: 'Product not found or has no NFS code' });
   const shop = await getSettings();
-  const html = htmlLabelPage({
+  const html = await htmlLabelPage({
     nfsCode: product.nfsCode,
     barcode: product.barcode,
     name: product.name,

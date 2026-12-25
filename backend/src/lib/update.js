@@ -37,7 +37,16 @@ function compareVersions(a, b) {
 const STORE_EDITION = process.env.NODEDR_EDITION === 'store';
 
 function updaterConfigured() {
-  return !STORE_EDITION && !!process.env.UPDATER_URL;
+  // Fail closed: without a per-install token the updater would reject us
+  // anyway, so report "can't update" instead of offering a broken button.
+  return !STORE_EDITION && !!process.env.UPDATER_URL && !!process.env.UPDATER_TOKEN;
+}
+
+// Outbound version checks are opt-in so a default shop install makes no
+// network calls (fully offline). Setting UPDATE_CHECK_URL explicitly also
+// counts as opting in (used by tests / custom release channels).
+function updateCheckEnabled() {
+  return process.env.UPDATE_CHECK_ENABLED === 'true' || !!process.env.UPDATE_CHECK_URL;
 }
 
 async function imageTagExists(version) {
@@ -75,6 +84,19 @@ async function fetchLatest() {
 }
 
 async function getStatus({ force = false } = {}) {
+  if (!updateCheckEnabled()) {
+    return {
+      current: pkg.version,
+      latest: null,
+      updateAvailable: false,
+      canUpdate: updaterConfigured(),
+      edition: STORE_EDITION ? 'store' : 'self-hosted',
+      checkedAt: null,
+      checkError: null,
+      checkEnabled: false,
+      releaseUrl: `https://github.com/${REPO}/releases`,
+    };
+  }
   if (force || !cache || Date.now() - cache.at > CACHE_MS) {
     try {
       cache = { at: Date.now(), latest: await fetchLatest(), error: null };
@@ -93,6 +115,7 @@ async function getStatus({ force = false } = {}) {
     canUpdate: updaterConfigured(),
     edition: STORE_EDITION ? 'store' : 'self-hosted',
     checkedAt: new Date(cache.at).toISOString(),
+    checkEnabled: true,
     checkError: error,
     releaseUrl: `https://github.com/${REPO}/releases`,
   };
@@ -149,4 +172,4 @@ async function getProgress() {
   }
 }
 
-module.exports = { getStatus, applyUpdate, getProgress, compareVersions };
+module.exports = { getStatus, applyUpdate, getProgress, compareVersions, updateCheckEnabled, updaterConfigured };

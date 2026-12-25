@@ -15,7 +15,7 @@ services:
       VERIFACTU_PRODUCER_ID: ""
       # In-app "Update now" button (Settings > Updates) -> the updater below.
       UPDATER_URL: "http://nodedr-pos-updater:8080"
-      UPDATER_TOKEN: "nodedr-pos-updater"
+      UPDATER_TOKEN: "${UPDATER_TOKEN:-}"
     volumes:
       - type: bind
         source: /DATA/AppData/$AppID/data
@@ -82,7 +82,7 @@ services:
     hostname: nodedr-pos-updater
     restart: unless-stopped
     environment:
-      UPDATER_TOKEN: "nodedr-pos-updater"
+      UPDATER_TOKEN: "${UPDATER_TOKEN:-}"
       TARGET_CONTAINERS: "nodedr-pos-backend,nodedr-pos-frontend"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock

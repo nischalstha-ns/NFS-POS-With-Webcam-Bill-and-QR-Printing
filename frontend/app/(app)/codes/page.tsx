@@ -10,7 +10,6 @@ import { useMe } from "@/hooks/useAuth";
 import { isAdmin } from "@/lib/perm";
 import { api, ApiError } from "@/lib/api";
 import { useTranslation } from "@/components/I18nProvider";
-import type { Product } from "@/lib/types";
 
 interface CodeRow {
   id: number;
@@ -25,7 +24,7 @@ export default function CodesPage() {
   const { data: me } = useMe();
   const { show } = useToast();
   const admin = isAdmin(me);
-  const [rows, setRows] = useState<CodeRow[] | null>(null);
+  const [rows, setRows] = useState<{ products: CodeRow[] } | null>(null);
   const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
 

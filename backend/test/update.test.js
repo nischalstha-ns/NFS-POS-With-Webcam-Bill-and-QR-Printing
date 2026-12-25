@@ -94,6 +94,7 @@ test('update API: unreachable updater is reported, not swallowed', async () => {
   await new Promise((r) => meta.listen(0, '127.0.0.1', r));
   process.env.UPDATE_CHECK_URL = `http://127.0.0.1:${meta.address().port}`;
   process.env.UPDATER_URL = 'http://127.0.0.1:1';
+  process.env.UPDATER_TOKEN = 'test-token'; // fail-closed: no token = canUpdate false
   const srv = await startServer(4181);
   try {
     const admin = await adminOn(srv);
@@ -106,6 +107,7 @@ test('update API: unreachable updater is reported, not swallowed', async () => {
     meta.close();
     delete process.env.UPDATE_CHECK_URL;
     delete process.env.UPDATER_URL;
+    delete process.env.UPDATER_TOKEN;
   }
 });
 

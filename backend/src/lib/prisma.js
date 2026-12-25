@@ -16,11 +16,26 @@ const prisma = new PrismaClient({ adapter });
 // while a checkout writes; NORMAL sync is safe under WAL and much faster;
 // a busy timeout turns brief lock contention into a short wait, not an error.
 // Pragmas are issued once per process — WAL mode is persisted in the DB file.
-prisma
-  .$queryRawUnsafe('PRAGMA journal_mode = WAL')
-  .then(() => prisma.$queryRawUnsafe('PRAGMA synchronous = NORMAL'))
-  .then(() => prisma.$queryRawUnsafe('PRAGMA busy_timeout = 5000'))
-  .then(() => prisma.$queryRawUnsafe('PRAGMA temp_store = MEMORY'))
-  .catch((err) => console.error('sqlite pragma setup failed:', err.message));
+// Each pragma is attempted independently: at boot this races the first
+// real queries, and `synchronous` cannot change inside a transaction —
+// one failure must not skip busy_timeout/temp_store (it previously did).
+(async () => {
+  for (const sql of [
+    'PRAGMA journal_mode = WAL',
+    'PRAGMA synchronous = NORMAL',
+    'PRAGMA busy_timeout = 5000',
+    'PRAGMA temp_store = MEMORY',
+  ]) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await prisma.$queryRawUnsafe(sql);
+        break;
+      } catch (err) {
+        if (attempt === 2) console.error(`sqlite pragma failed (${sql}):`, err.message);
+        else await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+  }
+})();
 
 module.exports = prisma;

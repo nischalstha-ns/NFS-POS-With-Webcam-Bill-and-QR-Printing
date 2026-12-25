@@ -14,12 +14,12 @@ const PAD = 3;
 const formatNfs = (seq) => `${PREFIX}-${String(seq).padStart(PAD, '0')}`;
 
 // Ensure the single counter row exists (self-healing; the migration seeds it).
-async function ensureCounter() {
-  await prisma.$executeRaw`INSERT INTO "NfsCounter" ("id", "nextSeq") SELECT 1, 1 WHERE NOT EXISTS (SELECT 1 FROM "NfsCounter" WHERE "id" = 1)`;
+async function ensureCounter(client = prisma) {
+  await client.$executeRaw`INSERT INTO "NfsCounter" ("id", "nextSeq") SELECT 1, 1 WHERE NOT EXISTS (SELECT 1 FROM "NfsCounter" WHERE "id" = 1)`;
 }
 
 async function allocateNfsCode(tx = prisma) {
-  await ensureCounter();
+  await ensureCounter(tx);
   const counter = await tx.$queryRaw`
     UPDATE "NfsCounter"
     SET "nextSeq" = "nextSeq" + 1

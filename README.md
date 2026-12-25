@@ -106,8 +106,10 @@ changed and the error is shown. Your data volume is never touched.
 The updater does nothing on its own and only ever touches the backend and
 frontend containers. It needs the Docker socket, which is why it is a separate,
 single-purpose container reachable only over the internal Docker network and
-only with a shared token (`UPDATER_TOKEN` — the default is fine on a LAN; set
-your own in `.env` on a public server). To update by hand instead:
+only with a per-install shared token. There is no default: generate one
+(`openssl rand -hex 32`) and set `UPDATER_TOKEN` in a root `.env` file
+(see `.env.example`) before using in-app updates; until then the updater
+rejects every request and the Update button stays disabled. To update by hand instead:
 `docker compose pull && docker compose up -d`.
 
 ### First launch

@@ -1,6 +1,6 @@
 {
   "name": "frontend",
-  "version": "0.1.0",
+  "version": "1.7.0",
   "private": true,
   "author": "Raktim Ranjit <mail@raktimranjit.com> (https://github.com/Raktim94)",
   "license": "AGPL-3.0-only",
@@ -41,7 +41,7 @@
     "eslint": "^10.17.0",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "^4",
-    "typescript": "^7.0.2"
+    "typescript": "^5.9.3"
   },
   "overrides": {
     "postcss": ">=8.5.18",

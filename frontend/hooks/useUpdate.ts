@@ -10,7 +10,8 @@ export interface UpdateStatus {
   updateAvailable: boolean;
   // false on installs that have no updater container (e.g. the macOS app).
   canUpdate: boolean;
-  checkedAt: string;
+  checkedAt: string | null;
+  checkEnabled?: boolean;
   checkError: string | null;
   releaseUrl: string;
 }
