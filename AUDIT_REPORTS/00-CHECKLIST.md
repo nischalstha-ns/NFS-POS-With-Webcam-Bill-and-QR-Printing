@@ -124,3 +124,11 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 29. Cache headers + compression verified by curl on prod standalone server (SW no-store, static immutable, gzip)
 - [x] 30. Backend-local clarity: health-poll banner (also Vercel state), README "Install as an app (PWA)" per-OS steps
 - [x] 31. Cross-OS: `.gitattributes` line endings, AGENTS.md branch master→main; real-OS Docker NOT TESTED
+
+## Codes Center — intelligent barcode/QR, history, printing (2026-12-25)
+- [x] 32. P1 audit + frozen contracts — `25-codes-audit.md`
+- [x] 33. Backend: engine (128/39/EAN13/EAN8/UPC-A/E GTIN-only), lifecycle, queue+idempotency, vector PDF, history+CSV, templates, bridge client, additive migration — `26-codes-backend.md`
+- [x] 34. Frontend: 7-tab Codes Center, bulk selection, print center preview, queue/history/printers/templates, +308 i18n keys parity 1711 — `27-codes-frontend.md`
+- [x] 35. Print bridge: zero-dep host service, CUPS + Windows adapters, localhost+token, raw-language gate — `28-codes-print-bridge.md`
+- [x] 36. Integration + regression: backend 122/123 (1 VM-env), frontend 56/56 + build, bridge 28/28; PDF perf 1000 labels 661ms — `29-codes-final.md`
+- [ ] Real printer hardware (Linux/Windows/macOS, thermal/label) — NOT TESTED, owner device

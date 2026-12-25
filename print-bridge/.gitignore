@@ -1,0 +1,6 @@
+# Bridge secret: generated on first run, never commit it.
+.bridge-token
+
+# Print payload temp files (normally in the OS temp dir, cleaned up by the bridge).
+*.tmp
+nfs-print-bridge-*/

@@ -1,23 +1,51 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import { Barcode, Download, Printer, RefreshCw, ScanBarcode, Tag } from "lucide-react";
-import { Card } from "@/components/ui/Card";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { ScanBarcode, Tag } from "lucide-react";
+import { clsx } from "clsx";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/Toast";
 import { useMe } from "@/hooks/useAuth";
 import { isAdmin } from "@/lib/perm";
 import { api, ApiError } from "@/lib/api";
 import { useTranslation } from "@/components/I18nProvider";
-import { CodesNfsQr } from "@/components/CodesNfsQr";
+import type { TranslationKey } from "@/lib/i18n";
+import { OverviewTab } from "@/components/codes/OverviewTab";
+import { AllCodesTab } from "@/components/codes/AllCodesTab";
+import { PrintCenterTab } from "@/components/codes/PrintCenterTab";
+import { QueueTab } from "@/components/codes/QueueTab";
+import { HistoryTab } from "@/components/codes/HistoryTab";
+import { PrintersTab } from "@/components/codes/PrintersTab";
+import { TemplatesTab } from "@/components/codes/TemplatesTab";
+import type { PrintLayout, PrintTemplate, SelectedProduct } from "@/components/codes/logic";
 
-interface CodeRow {
-  id: number;
-  nfsCode: string;
-  barcode: string;
-  name: string;
-  sku: string | null;
+const TABS = [
+  { id: "overview", labelKey: "codes.tabOverview" },
+  { id: "all", labelKey: "codes.tabAll" },
+  { id: "print", labelKey: "codes.tabPrint" },
+  { id: "queue", labelKey: "codes.tabQueue" },
+  { id: "history", labelKey: "codes.tabHistory" },
+  { id: "printers", labelKey: "codes.tabPrinters" },
+  { id: "templates", labelKey: "codes.tabTemplates" },
+] as const satisfies readonly { id: string; labelKey: TranslationKey }[];
+
+type TabId = (typeof TABS)[number]["id"];
+
+const SELECTION_KEY = "nfs-codes-selection-v1";
+
+function loadSelection(): SelectedProduct[] {
+  try {
+    const raw = window.localStorage.getItem(SELECTION_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (x): x is SelectedProduct =>
+        !!x && typeof x === "object" && typeof (x as SelectedProduct).productId === "number"
+    );
+  } catch {
+    return [];
+  }
 }
 
 export default function CodesPage() {
@@ -25,24 +53,58 @@ export default function CodesPage() {
   const { data: me } = useMe();
   const { show } = useToast();
   const admin = isAdmin(me);
-  const [rows, setRows] = useState<{ products: CodeRow[] } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [tab, setTab] = useState<TabId>("overview");
   const [generating, setGenerating] = useState(false);
+  const mounted = useSyncExternalStore(
+    () => () => undefined,
+    () => true,
+    () => false
+  );
+  const [selection, setSelection] = useState<SelectedProduct[]>(() =>
+    typeof window === "undefined" ? [] : loadSelection()
+  );
+  const [historyFilter, setHistoryFilter] = useState<{ productId: number; nonce: number } | null>(null);
+  const [templateHandoff, setTemplateHandoff] = useState<{ layout: PrintLayout; mode: string | null; nonce: number } | null>(null);
+  const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  async function load() {
-    setLoading(true);
-    try {
-      setRows(await api.get<{ products: CodeRow[] }>("/codes"));
-    } catch (err) {
-      show(err instanceof ApiError ? err.message : t("codes.errors.load"), "error");
-    } finally {
-      setLoading(false);
-    }
-  }
-
+  // Selection persists across pages and reloads (this device only). The
+  // stored value is read in the state initializer and only rendered after
+  // mount, so server and first client render agree (no hydration mismatch).
+  const effectiveSelection = mounted ? selection : [];
   useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    try {
+      window.localStorage.setItem(SELECTION_KEY, JSON.stringify(selection));
+    } catch {
+      // Storage full/blocked — selection still works for this session.
+    }
+  }, [selection]);
+
+  const toggleSelected = useCallback((item: SelectedProduct, selected: boolean) => {
+    setSelection((prev) => {
+      const exists = prev.some((s) => s.productId === item.productId);
+      if (selected && !exists) return [...prev, item];
+      if (!selected && exists) return prev.filter((s) => s.productId !== item.productId);
+      return prev;
+    });
+  }, []);
+
+  const setManySelected = useCallback((items: SelectedProduct[]) => {
+    setSelection((prev) => {
+      const byId = new Map(prev.map((s) => [s.productId, s]));
+      for (const item of items) {
+        // Keep the user's copies/toggles for products already selected.
+        if (!byId.has(item.productId)) byId.set(item.productId, item);
+      }
+      return [...byId.values()];
+    });
+  }, []);
+
+  const updateItem = useCallback((productId: number, patch: Partial<SelectedProduct>) => {
+    setSelection((prev) => prev.map((s) => (s.productId === productId ? { ...s, ...patch } : s)));
+  }, []);
+
+  const removeItem = useCallback((productId: number) => {
+    setSelection((prev) => prev.filter((s) => s.productId !== productId));
   }, []);
 
   async function generate() {
@@ -50,11 +112,23 @@ export default function CodesPage() {
     try {
       const { nfsCode } = await api.post<{ nfsCode: string }>("/codes/generate");
       show(t("codes.generated", { code: nfsCode }), "success");
-      await load();
     } catch (err) {
       show(err instanceof ApiError ? err.message : t("codes.errors.generate"), "error");
     } finally {
       setGenerating(false);
+    }
+  }
+
+  function onTabKeyDown(e: React.KeyboardEvent, index: number) {
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = (index + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") next = (index - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = TABS.length - 1;
+    if (next !== null) {
+      e.preventDefault();
+      setTab(TABS[next].id);
+      tabRefs.current[next]?.focus();
     }
   }
 
@@ -78,79 +152,75 @@ export default function CodesPage() {
         </Button>
       </div>
 
-      <CodesNfsQr />
-
-      <Card className="p-5">
-        <div className="mb-4 flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={load} disabled={loading}>
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
-            {t("codes.print")}
-          </Button>
-          {rows && <span className="text-xs text-foreground-muted">{t("codes.count", { count: rows.products.length })}</span>}
+      <div className="overflow-x-auto">
+        <div role="tablist" aria-label={t("codes.title")} className="flex min-w-max gap-1 rounded-2xl border border-border bg-surface p-1">
+          {TABS.map((tabDef, i) => {
+            const active = tab === tabDef.id;
+            return (
+              <button
+                key={tabDef.id}
+                ref={(el) => {
+                  tabRefs.current[i] = el;
+                }}
+                role="tab"
+                id={`codes-tab-${tabDef.id}`}
+                aria-selected={active}
+                aria-controls={`codes-panel-${tabDef.id}`}
+                tabIndex={active ? 0 : -1}
+                onClick={() => setTab(tabDef.id)}
+                onKeyDown={(e) => onTabKeyDown(e, i)}
+                className={clsx(
+                  "rounded-xl px-3.5 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
+                  active ? "bg-brand text-brand-foreground shadow-sm" : "text-foreground-muted hover:bg-surface-muted hover:text-foreground"
+                )}
+              >
+                {t(tabDef.labelKey)}
+                {tabDef.id === "print" && effectiveSelection.length > 0 && (
+                  <span className="ml-1.5 rounded-full bg-white/25 px-1.5 py-0.5 text-[11px] font-semibold">{effectiveSelection.length}</span>
+                )}
+              </button>
+            );
+          })}
         </div>
+      </div>
 
-        {loading && !rows ? (
-          <p className="py-10 text-center text-sm text-foreground/50">{t("codes.printing")}</p>
-        ) : !rows || rows.products.length === 0 ? (
-          <p className="py-10 text-center text-sm text-foreground/50">{t("codes.empty")}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-max text-left text-sm">
-              <thead>
-                <tr className="text-xs uppercase text-foreground/50">
-                  <th className="py-2 pr-4">{t("codes.colNfs")}</th>
-                  <th className="py-2 pr-4">{t("codes.colName")}</th>
-                  <th className="py-2 pr-4">{t("codes.colBarcode")}</th>
-                  <th className="py-2 pr-4">{t("codes.colSku")}</th>
-                  <th className="py-2 text-right">{t("codes.colActions")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {rows.products.map((p) => (
-                  <tr key={p.id}>
-                    <td className="py-2.5 pr-4 font-mono text-sm font-semibold text-foreground">{p.nfsCode}</td>
-                    <td className="py-2.5 pr-4 text-foreground/80">{p.name}</td>
-                    <td className="py-2.5 pr-4 font-mono text-xs text-foreground/60">{p.barcode}</td>
-                    <td className="py-2.5 pr-4 text-xs text-foreground/60">{p.sku ?? "—"}</td>
-                    <td className="py-2.5 text-right">
-                      <div className="flex items-center justify-end gap-3">
-                        <Link
-                          href={`/api/codes/${p.id}/label`}
-                          target="_blank"
-                          rel="noopener"
-                          aria-label={`${t("codes.print")} — ${p.nfsCode}`}
-                          title={t("codes.print")}
-                          className="text-foreground/40 hover:text-brand"
-                        >
-                          <Printer className="h-4 w-4" aria-hidden="true" />
-                        </Link>
-                        <a
-                          href={`/api/codes/${p.id}/zpl?language=zpl`}
-                          download
-                          aria-label={`${t("codes.downloadZpl")} — ${p.nfsCode}`}
-                          title={t("codes.downloadZpl")}
-                          className="text-foreground/40 hover:text-brand"
-                        >
-                          <Download className="h-4 w-4" aria-hidden="true" />
-                        </a>
-                        <a
-                          href={`/api/codes/${p.id}/zpl?language=epl`}
-                          download
-                          aria-label={`${t("codes.download")} — ${p.nfsCode}`}
-                          title={t("codes.download")}
-                          className="text-foreground/40 hover:text-brand"
-                        >
-                          <Barcode className="h-4 w-4" aria-hidden="true" />
-                        </a>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+      <div role="tabpanel" id={`codes-panel-${tab}`} aria-labelledby={`codes-tab-${tab}`}>
+        {tab === "overview" && <OverviewTab goTab={(id) => setTab(id as TabId)} />}
+        {tab === "all" && (
+          <AllCodesTab
+            selection={effectiveSelection}
+            onToggle={toggleSelected}
+            onSetMany={setManySelected}
+            onClearSelection={() => setSelection([])}
+            goPrint={() => setTab("print")}
+            showHistory={(productId) => {
+              setHistoryFilter({ productId, nonce: Date.now() });
+              setTab("history");
+            }}
+          />
         )}
-      </Card>
+        {tab === "print" && (
+          <PrintCenterTab
+            selection={effectiveSelection}
+            updateItem={updateItem}
+            removeItem={removeItem}
+            goAllCodes={() => setTab("all")}
+            goQueue={() => setTab("queue")}
+            initialTemplate={templateHandoff}
+          />
+        )}
+        {tab === "queue" && <QueueTab />}
+        {tab === "history" && <HistoryTab productFilter={historyFilter} />}
+        {tab === "printers" && <PrintersTab />}
+        {tab === "templates" && (
+          <TemplatesTab
+            onUseTemplate={(tpl: PrintTemplate) => {
+              setTemplateHandoff({ layout: tpl.layout, mode: tpl.mode, nonce: Date.now() });
+              setTab("print");
+            }}
+          />
+        )}
+      </div>
     </div>
   );
 }

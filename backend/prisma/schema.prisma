@@ -153,9 +153,11 @@ model Product {
   invoiceItems  InvoiceItem[]
   returnItems   ReturnItem[]
   serials       SerialUnit[]
-  variants      ProductVariant[]
+  variants       ProductVariant[]
   supplier      Supplier?     @relation(fields: [supplierId], references: [id])
   poItems       PurchaseOrderItem[]
+  codes          ProductCode[]
+  printJobItems  PrintJobItem[]
 
   @@index([name])
   @@index([category])
@@ -288,8 +290,8 @@ model InvoiceItem {
   // Size/color/custom variant sold on this line (null for plain products).
   // variantLabel is a snapshot ("Size L · Red") so receipts stay correct
   // even if the variant is later edited or removed.
-  variantId    Int?
-  variantLabel String?
+  variantId      Int?
+  variantLabel   String?
   name      String
   unit      String? // snapshot of the product's UQC at time of sale
   quantity  Float
@@ -301,7 +303,7 @@ model InvoiceItem {
   warrantyMonths Int @default(0)
   invoice   Invoice @relation(fields: [invoiceId], references: [id])
   product   Product @relation(fields: [productId], references: [id])
-  variant   ProductVariant? @relation(fields: [variantId], references: [id])
+  variant        ProductVariant? @relation(fields: [variantId], references: [id])
   returnItems ReturnItem[]
   serials   SerialUnit[]
 
@@ -603,12 +605,12 @@ model NfsCounter {
 // with that code; unused ones stay reserved forever (never reissued —
 // the counter already moved past them).
 model ReservedNfsCode {
-  id        Int      @id @default(autoincrement())
-  code      String   @unique
-  createdBy String?
+  id              Int       @id @default(autoincrement())
+  code            String    @unique
+  createdBy       String?
   usedByProductId Int?
-  createdAt DateTime @default(now())
-  usedAt    DateTime?
+  createdAt       DateTime  @default(now())
+  usedAt          DateTime?
 }
 
 // Append-only, hash-chained fiscal log (Spain VERI*FACTU). SQLite triggers in migration
@@ -657,19 +659,195 @@ model VerifactuRecord {
 // variant and decrements both. sellingPrice optionally overrides the
 // product price for this variant (e.g. XXL costs more).
 model ProductVariant {
-  id           Int      @id @default(autoincrement())
+  id           Int           @id @default(autoincrement())
   productId    Int
   size         String?
   color        String?
   customName   String? // e.g. "Fabric", "Fit", "Sole"
   customValue  String? // e.g. "Cotton", "Slim", "Rubber"
-  barcode      String?  @unique // optional per-variant scan code
-  sellingPrice Float?   // null = product sellingPrice
-  stock        Float    @default(0)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  barcode      String?       @unique // optional per-variant scan code
+  sellingPrice Float? // null = product sellingPrice
+  stock        Float         @default(0)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  product      Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   invoiceItems InvoiceItem[]
 
   @@index([productId])
+}
+
+// ---- Codes Center (migration 20261226000000_codes_center, additive) ----
+// Product.nfsCode stays the canonical NFS identifier; ProductCode mirrors it
+// (lazily backfilled) and also holds extra symbologies for the same product.
+// type: NFS|CODE128|CODE39|EAN13|EAN8|UPCA|UPCE|QR
+// status: ACTIVE|DEACTIVATED|ARCHIVED
+model ProductCode {
+  id        Int           @id @default(autoincrement())
+  productId Int?
+  type      String
+  value     String
+  status    String        @default("ACTIVE")
+  isPrimary Boolean       @default(false)
+  version   Int           @default(1)
+  createdBy String?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+  product   Product?      @relation(fields: [productId], references: [id], onDelete: SetNull)
+  versions  CodeVersion[]
+  history   CodeHistory[]
+
+  @@unique([type, value])
+  @@index([productId])
+  @@index([status])
+  @@index([type])
+  @@index([productId, status])
+}
+
+// Immutable snapshot of a code value at each version (e.g. before an NFS
+// regeneration archives the old value). productId is a plain snapshot number
+// so the record survives product deletion.
+model CodeVersion {
+  id            Int          @id @default(autoincrement())
+  productCodeId Int?
+  productId     Int?
+  type          String
+  value         String
+  version       Int          @default(1)
+  status        String       @default("ACTIVE")
+  reason        String?
+  createdBy     String?
+  createdAt     DateTime     @default(now())
+  productCode   ProductCode? @relation(fields: [productCodeId], references: [id], onDelete: SetNull)
+
+  @@index([productCodeId])
+  @@index([productId])
+}
+
+// Append-only audit trail for every Codes Center action. Snapshot fields
+// (productName/sku/nfsCode/value) keep rows meaningful after edits/deletes.
+model CodeHistory {
+  id            Int          @id @default(autoincrement())
+  action        String
+  productId     Int?
+  productCodeId Int?
+  printJobId    Int?
+  batchId       String?
+  type          String?
+  value         String?
+  productName   String?
+  sku           String?
+  nfsCode       String?
+  printerKey    String?
+  status        String?
+  quantity      Int?
+  detailsJson   String?
+  createdBy     String?
+  createdAt     DateTime     @default(now())
+  productCode   ProductCode? @relation(fields: [productCodeId], references: [id], onDelete: SetNull)
+  printJob      PrintJob?    @relation(fields: [printJobId], references: [id], onDelete: SetNull)
+
+  @@index([action])
+  @@index([productId])
+  @@index([productCodeId])
+  @@index([printJobId])
+  @@index([batchId])
+  @@index([createdAt])
+}
+
+model PrintTemplate {
+  id          Int        @id @default(autoincrement())
+  name        String     @unique
+  description String?
+  mode        String     @default("both") // barcode|qr|both|info
+  layoutJson  String
+  isDefault   Boolean    @default(false)
+  isSeed      Boolean    @default(false)
+  createdBy   String?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  jobs        PrintJob[]
+}
+
+// status: DRAFT|VALIDATING|QUEUED|PAUSED|RENDERING|READY|SUBMITTED|
+// PROCESSING|COMPLETED|FAILED|CANCELLED|UNKNOWN
+// output: pdf|browser|bridge
+model PrintJob {
+  id              Int            @id @default(autoincrement())
+  idempotencyKey  String?        @unique
+  status          String         @default("QUEUED")
+  output          String         @default("pdf")
+  mode            String         @default("both")
+  printerKey      String?
+  templateId      Int?
+  layoutJson      String
+  batchId         String?
+  totalItems      Int            @default(0)
+  totalLabels     Int            @default(0)
+  completedLabels Int            @default(0)
+  failedLabels    Int            @default(0)
+  progress        Int            @default(0) // percent 0-100
+  error           String?
+  createdBy       String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  startedAt       DateTime?
+  completedAt     DateTime?
+  template        PrintTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  items           PrintJobItem[]
+  history         CodeHistory[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([printerKey])
+}
+
+model PrintJobItem {
+  id            Int      @id @default(autoincrement())
+  jobId         Int
+  productId     Int?
+  productCodeId Int?
+  productName   String
+  sku           String?
+  nfsCode       String?
+  barcodeType   String?
+  barcodeValue  String?
+  qrPayload     String?
+  price         Float?
+  variantLabel  String?
+  copies        Int      @default(1)
+  barcode       Boolean  @default(true)
+  qr            Boolean  @default(true)
+  status        String   @default("QUEUED") // QUEUED|READY|SUBMITTED|COMPLETED|FAILED|CANCELLED
+  error         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  job           PrintJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  product       Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([jobId])
+  @@index([productId])
+  @@index([status])
+}
+
+// A printer the shop knows about: discovered via the host print bridge
+// and/or configured by the admin (role/language). Never fabricated — rows
+// only come from bridge discovery or an explicit admin PUT.
+model Printer {
+  id               Int       @id @default(autoincrement())
+  key              String    @unique
+  name             String
+  role             String? // label|receipt|a4|other
+  language         String? // pdf|zpl|epl|tspl|escpos
+  capabilitiesJson String?
+  lastSeenAt       DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+}
+
+// Codes Center key/value settings (QR content config, bridge URL, encrypted
+// bridge token). Separate from ShopSettings so this stays additive.
+model PrintSetting {
+  key       String   @id
+  value     String
+  updatedAt DateTime @updatedAt
 }
