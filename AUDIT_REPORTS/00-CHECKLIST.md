@@ -139,3 +139,9 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 39. Frontend libs: checkoutMachine (14-step Enter workflow tested), no-suffix scan flush + duplicate guard, quote/settle mirrors, cart draft, scan beep, i18n parity 1743 — `32-pos-frontend-libs.md`
 - [x] 40. POS page integration: full-screen payment review (Enter confirm / Backspace cancel preserving cart), smart search UI, scan feedback, split UI, customer autofill, camera picker, display payment status; frontend 86/86 + tsc + build — `33-pos-final.md`
 - [ ] Real scanner/printer/camera hardware + visual check — NOT TESTED, owner device
+
+## Nepal payments — eSewa / FonePay / QR (2026-12-25)
+- [x] 41. Admin Settings > Payments: enable/disable eSewa/FonePay/QR, label/account ID/merchant/instructions, merchant QR upload (magic-byte + 800KB, admin+password), warnings for missing QR/account — `34-nepal-payments.md`
+- [x] 42. POS: enabled methods shown (disabled hidden), QR+amount+account in payment card + full-screen review, F5/F6/F7 shortcuts, split allocations with per-method QR, cart-draft persistence, cashier-confirmed (no fake gateway)
+- [x] 43. Recording: ESEWA/FONEPAY/QR distinct on invoice + InvoicePayment rows, disabled-method checkout guard 400, receipt/PDF labels, analytics/shift byMethod, refund enum; additive migration; i18n parity 1768
+- [x] 44. Tests: backend 128/129 (1 VM-env), frontend 91/91 + tsc + build; real eSewa/FonePay app scan NOT TESTED (owner device)

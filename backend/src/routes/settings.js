@@ -4,6 +4,8 @@ const prisma = require('../lib/prisma');
 const { requireAuth, requireAdmin, requirePasswordConfirm, readSession } = require('../middleware/auth');
 const { CURRENCIES, symbolFor } = require('../lib/currency');
 const { saveSignature } = require('../lib/signatures');
+const { savePaymentQr, readPaymentQr, NAME_RE: QR_NAME_RE } = require('../lib/paymentQr');
+const { NEPAL_METHODS } = require('../lib/nepalPayments');
 
 const { getSettings } = require('../lib/settings');
 const router = express.Router();
@@ -48,6 +50,24 @@ const fields = {
   termsText: z.string().trim().max(600).optional().or(z.literal('')),
   cashDrawer: z.boolean(),
   serialTracking: z.boolean(),
+  // Nepal payments (eSewa / FonePay / generic QR): admin-configured public
+  // merchant details shown at checkout. QR image files are uploaded via
+  // PUT /settings/payment-qr/:method, never through this schema.
+  esewaEnabled: z.boolean(),
+  esewaLabel: z.string().trim().max(60).optional().or(z.literal('')),
+  esewaAccountId: z.string().trim().max(60).optional().or(z.literal('')),
+  esewaMerchantName: z.string().trim().max(120).optional().or(z.literal('')),
+  esewaInstructions: z.string().trim().max(300).optional().or(z.literal('')),
+  fonepayEnabled: z.boolean(),
+  fonepayLabel: z.string().trim().max(60).optional().or(z.literal('')),
+  fonepayAccountId: z.string().trim().max(60).optional().or(z.literal('')),
+  fonepayMerchantName: z.string().trim().max(120).optional().or(z.literal('')),
+  fonepayInstructions: z.string().trim().max(300).optional().or(z.literal('')),
+  qrEnabled: z.boolean(),
+  qrLabel: z.string().trim().max(60).optional().or(z.literal('')),
+  qrAccountId: z.string().trim().max(60).optional().or(z.literal('')),
+  qrMerchantName: z.string().trim().max(120).optional().or(z.literal('')),
+  qrInstructions: z.string().trim().max(300).optional().or(z.literal('')),
 };
 
 // POST (onboarding, create-once): every field required or defaulted.
@@ -69,6 +89,9 @@ const createSchema = z.object({
   invoiceLayout: fields.invoiceLayout.default('receipt'),
   cashDrawer: fields.cashDrawer.default(false),
   serialTracking: fields.serialTracking.default(false),
+  esewaEnabled: fields.esewaEnabled.default(false),
+  fonepayEnabled: fields.fonepayEnabled.default(false),
+  qrEnabled: fields.qrEnabled.default(false),
 });
 
 // PUT (partial update): no defaults anywhere, so an omitted key is simply
@@ -158,6 +181,51 @@ router.delete('/signature', requireAuth, requireAdmin, requirePasswordConfirm, a
   if (!existing) return res.status(404).json({ error: 'No shop settings' });
   await prisma.shopSettings.update({ where: { id: existing.id }, data: { signatureFile: null } });
   res.status(204).end();
+});
+
+// ---- Nepal payment QR images (eSewa / FonePay / generic QR) ----------------
+// Admin uploads the merchant QR (PNG/JPEG/WebP data URL, max 800 KB, magic
+// bytes checked); any signed-in user (cashier included) can read it back for
+// the checkout display. The QR is a public merchant code, not a secret.
+const qrColumnFor = (method) => {
+  const meta = NEPAL_METHODS.find((m) => m.method === String(method || '').toUpperCase());
+  return meta ? `${meta.prefix}QrFile` : null;
+};
+
+router.put('/payment-qr/:method', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+  const column = qrColumnFor(req.params.method);
+  if (!column) return res.status(400).json({ error: 'Unknown payment method' });
+  const existing = await getSettings();
+  if (!existing) return res.status(404).json({ error: 'No shop settings' });
+  try {
+    const file = savePaymentQr(req.body?.image);
+    const updated = await prisma.shopSettings.update({ where: { id: existing.id }, data: { [column]: file } });
+    res.json({ method: req.params.method.toUpperCase(), qrFile: updated[column] });
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+router.delete('/payment-qr/:method', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+  const column = qrColumnFor(req.params.method);
+  if (!column) return res.status(400).json({ error: 'Unknown payment method' });
+  const existing = await getSettings();
+  if (!existing) return res.status(404).json({ error: 'No shop settings' });
+  await prisma.shopSettings.update({ where: { id: existing.id }, data: { [column]: null } });
+  res.status(204).end();
+});
+
+// GET /api/settings/payment-qr/:name — serves a stored merchant QR image.
+// Names are content hashes, so the response is immutable and safely
+// cacheable by the signed-in browser (private, never shared).
+router.get('/payment-qr/:name', requireAuth, (req, res) => {
+  const name = req.params.name;
+  const buf = QR_NAME_RE.test(name) ? readPaymentQr(name) : null;
+  if (!buf) return res.status(404).json({ error: 'Not found' });
+  res.set('Cache-Control', 'private, max-age=31536000, immutable');
+  res.type(name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.send(buf);
 });
 
 module.exports = router;

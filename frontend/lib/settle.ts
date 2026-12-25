@@ -1,7 +1,7 @@
 import { round2 } from "./format.ts";
 
 export interface SplitPayment {
-  method: string; // "CASH" | "UPI" | "CARD"
+  method: string; // "CASH" | "UPI" | "CARD" | "ESEWA" | "FONEPAY" | "QR"
   amount: number;
 }
 
@@ -49,7 +49,7 @@ export interface SettleResult {
   splitRemaining: number;
 }
 
-const SPLIT_METHODS = new Set(["CASH", "UPI", "CARD"]);
+const SPLIT_METHODS = new Set(["CASH", "UPI", "CARD", "ESEWA", "FONEPAY", "QR"]);
 
 // Mirrors backend/src/lib/settlement.js: every source of money on the bill
 // (tendered cash, and any gross refund from returns/credit) goes into one

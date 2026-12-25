@@ -4,12 +4,15 @@
 // the dominant element — readable from across the counter. Keyboard contract
 // (owned by the POS page + checkoutMachine): ENTER confirms once, BACKSPACE
 // cancels back to the untouched cart, digits type the cash received amount
-// (Backspace then edits those digits first), F2/F3/F4 switch method.
+// (Backspace then edits those digits first), F2/F3/F4 switch Cash/UPI/Card,
+// F5/F6/F7 switch eSewa/FonePay/QR when the admin enabled them.
 // Buttons mirror every key for touch/mouse cashiers.
 
-import { Banknote, CreditCard, Smartphone, Undo2, CheckCircle2 } from "lucide-react";
+import { Banknote, CreditCard, QrCode, Smartphone, Undo2, CheckCircle2 } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodKey } from "@/lib/enumLabels";
+import { isNepalMethod, NEPAL_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
+import { NepalQrPanel } from "./NepalQrPanel";
 import type { PaymentMethod } from "@/lib/types";
 
 export interface PaymentReviewProps {
@@ -37,6 +40,8 @@ export interface PaymentReviewProps {
   changeDue: number;
   shortNow: number;
   split: { method: PaymentMethod; amount: number }[] | null;
+  /** Enabled Nepal methods (eSewa/FonePay/QR) with merchant QR config. */
+  nepalMethods: NepalPaymentConfig[];
   processing: boolean;
   error: string | null;
   onConfirm: () => void;
@@ -47,10 +52,22 @@ export function PaymentReview(p: PaymentReviewProps) {
   const { t } = useTranslation();
   const refunding = p.refundValue > 0;
   const headline = refunding ? p.refundValue : p.collectTotal;
+  const nepalByMethod = new Map(p.nepalMethods.map((c) => [c.method, c]));
   const methodLabel = (m: PaymentMethod) => {
+    const nepal = nepalByMethod.get(m as never);
+    if (nepal) return nepal.label;
     const key = paymentMethodKey(m);
     return key ? t(key) : m;
   };
+  const selectedNepal = !refunding && !p.split && isNepalMethod(p.paymentMethod)
+    ? nepalByMethod.get(p.paymentMethod)
+    : undefined;
+  const splitNepal = !refunding && p.split
+    ? p.split.flatMap((s) => {
+        const c = isNepalMethod(s.method) ? nepalByMethod.get(s.method) : undefined;
+        return c ? [{ config: c, amount: s.amount }] : [];
+      })
+    : [];
 
   return (
     <div
@@ -59,7 +76,7 @@ export function PaymentReview(p: PaymentReviewProps) {
       aria-modal="true"
       aria-label={t("pos.reviewTitle")}
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 px-6 py-8">
+      <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 overflow-y-auto px-6 py-8">
         <header className="text-center">
           <p className="text-sm font-semibold uppercase tracking-[0.3em] text-foreground/50">
             {p.shopName || "Nischal Fancy Store"}
@@ -120,6 +137,16 @@ export function PaymentReview(p: PaymentReviewProps) {
         {!refunding && p.paymentMethod === "CARD" && !p.split && (
           <p className="text-center text-sm text-foreground/60">{t("pos.cardConfirmNote")}</p>
         )}
+        {selectedNepal && (
+          <div className="mx-auto w-full max-w-md">
+            <NepalQrPanel config={selectedNepal} amountLabel={p.money(p.collectTotal)} large />
+          </div>
+        )}
+        {splitNepal.map(({ config, amount }) => (
+          <div key={config.method} className="mx-auto w-full max-w-md">
+            <NepalQrPanel config={config} amountLabel={p.money(amount)} />
+          </div>
+        ))}
         {p.error && (
           <p role="alert" className="mx-auto w-full max-w-md rounded-lg bg-danger/10 px-4 py-2.5 text-center text-sm font-medium text-danger">
             {p.error}
@@ -127,12 +154,15 @@ export function PaymentReview(p: PaymentReviewProps) {
         )}
 
         {!refunding && !p.split && (
-          <div className="mx-auto grid w-full max-w-md grid-cols-3 gap-2" role="group" aria-label={t("pos.paymentMethodLabel")}>
+          <div className="mx-auto flex w-full max-w-md flex-wrap gap-2" role="group" aria-label={t("pos.paymentMethodLabel")}>
             {(
               [
                 ["CASH", Banknote, "F2"],
                 ["UPI", Smartphone, "F3"],
                 ["CARD", CreditCard, "F4"],
+                ...p.nepalMethods.map(
+                  (c) => [c.method, QrCode, NEPAL_FKEY[c.method]] as [PaymentMethod, typeof Banknote, string]
+                ),
               ] as [PaymentMethod, typeof Banknote, string][]
             ).map(([m, Icon, fkey]) => (
               <button
@@ -140,7 +170,7 @@ export function PaymentReview(p: PaymentReviewProps) {
                 type="button"
                 onClick={() => p.onPaymentMethod(m)}
                 aria-pressed={p.paymentMethod === m}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors ${
+                className={`flex min-w-28 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors ${
                   p.paymentMethod === m
                     ? "border-brand bg-brand text-brand-foreground"
                     : "border-border text-foreground/70 hover:bg-surface-muted"

@@ -3,6 +3,7 @@
 // renderer in pdf.js.
 
 const { qrSvg } = require('./verifactu/qr');
+const { paymentMethodLabel } = require('./nepalPayments');
 
 const { formatMoney, esc } = require('./format');
 const { usesSpanishInvoices } = require('./region');
@@ -172,7 +173,7 @@ function buildReceiptHtml({ shop, invoice }) {
         ? ''
         : `<hr class="rule">
     <table class="totals">
-      <tr><td>Paid (${esc(invoice.paymentMethod)})</td><td class="num">${money(invoice.amountPaid)}</td></tr>
+      <tr><td>Paid (${esc(paymentMethodLabel(invoice.paymentMethod))})</td><td class="num">${money(invoice.amountPaid)}</td></tr>
       ${
         invoice.previousDuePaid > 0
           ? `<tr><td>Old Due Cleared</td><td class="num">${money(invoice.previousDuePaid)}</td></tr>

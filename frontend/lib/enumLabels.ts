@@ -12,6 +12,12 @@ export function paymentMethodKey(method: string): TranslationKey | null {
       return "payment.upi";
     case "CARD":
       return "payment.card";
+    case "ESEWA":
+      return "payment.esewa";
+    case "FONEPAY":
+      return "payment.fonepay";
+    case "QR":
+      return "payment.qr";
     case "CREDIT":
       return "payment.credit";
     case "DUE_ADJUST":

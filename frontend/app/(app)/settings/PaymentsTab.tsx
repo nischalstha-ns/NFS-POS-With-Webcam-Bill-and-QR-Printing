@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Trash2, Upload } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
 import { Select } from "@/components/ui/Select";
@@ -13,17 +13,189 @@ import { usePasswordConfirm } from "@/components/PasswordConfirm";
 import { useTranslation } from "@/components/I18nProvider";
 import { api, describeApiError } from "@/lib/api";
 import { useCurrencies } from "@/hooks/useShopSettings";
-import type { ShopSettings } from "@/lib/types";
+import type { NepalMethod, ShopSettings } from "@/lib/types";
+import { nepalPaymentConfigs, paymentQrSrc, type NepalPaymentConfig } from "@/lib/nepalPayments";
 import { useSaver } from "./useSaver";
 import { queryKeys } from "@/lib/queryKeys";
 
 export function PaymentsTab({ settings }: { settings: ShopSettings }) {
   return (
     <div className="flex max-w-2xl flex-col gap-6">
+      <NepalPaymentsCard settings={settings} />
       <UpiCard settings={settings} />
       <TerminalCard />
       <FxCard base={settings.currencyCode} />
     </div>
+  );
+}
+
+// Nepal payments: eSewa / FonePay / generic bank QR. Admin enables each
+// method, sets the account ID + merchant name and uploads the merchant QR
+// image; POS then offers the method and shows QR + amount at checkout.
+// Cashier confirms receipt manually — no gateway, no auto-confirmation.
+function NepalPaymentsCard({ settings }: { settings: ShopSettings }) {
+  const save = useSaver();
+  const { t } = useTranslation();
+  const [drafts, setDrafts] = useState<Record<NepalMethod, NepalPaymentConfig>>(() =>
+    Object.fromEntries(nepalPaymentConfigs(settings).map((c) => [c.method, c])) as Record<NepalMethod, NepalPaymentConfig>
+  );
+  const patch = (method: NepalMethod, p: Partial<NepalPaymentConfig>) =>
+    setDrafts((prev) => ({ ...prev, [method]: { ...prev[method], ...p } }));
+
+  const saveAll = () => {
+    const out: Partial<ShopSettings> = {};
+    for (const c of Object.values(drafts)) {
+      const prefix = c.method === "ESEWA" ? "esewa" : c.method === "FONEPAY" ? "fonepay" : "qr";
+      Object.assign(out, {
+        [`${prefix}Enabled`]: c.enabled,
+        [`${prefix}Label`]: c.label.trim(),
+        [`${prefix}AccountId`]: c.accountId.trim(),
+        [`${prefix}MerchantName`]: c.merchantName.trim(),
+        [`${prefix}Instructions`]: c.instructions.trim(),
+      });
+    }
+    void save(out);
+  };
+
+  return (
+    <Card className="flex flex-col gap-5 p-6">
+      <div>
+        <h2 className="text-base font-semibold">{t("settings.nepal.title")}</h2>
+        <p className="mt-1 text-sm text-foreground-muted">{t("settings.nepal.desc")}</p>
+      </div>
+      {Object.values(drafts).map((c) => (
+        <NepalMethodSection key={c.method} config={c} onPatch={(p) => patch(c.method, p)} />
+      ))}
+      <div>
+        <Button onClick={saveAll}>{t("settings.nepal.save")}</Button>
+      </div>
+    </Card>
+  );
+}
+
+function NepalMethodSection({
+  config,
+  onPatch,
+}: {
+  config: NepalPaymentConfig;
+  onPatch: (p: Partial<NepalPaymentConfig>) => void;
+}) {
+  const { t } = useTranslation();
+  const { show } = useToast();
+  const qc = useQueryClient();
+  const { withPasswordConfirm } = usePasswordConfirm();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const qrSrc = paymentQrSrc(config.qrFile);
+
+  const upload = useMutation({
+    mutationFn: (image: string) =>
+      withPasswordConfirm(t("settings.nepal.confirmSaveQr"), (confirmPassword) =>
+        api.put<{ qrFile: string }>(`/settings/payment-qr/${config.method}`, { image, confirmPassword })
+      ),
+    onSuccess: (r) => {
+      if (!r) return;
+      onPatch({ qrFile: r.qrFile });
+      qc.invalidateQueries({ queryKey: queryKeys.shopSettings });
+      show(t("settings.nepal.qrSaved"), "success");
+    },
+    onError: (e) => show(describeApiError(e, t("settings.nepal.qrSaveFailed")), "error"),
+  });
+  const remove = useMutation({
+    mutationFn: () =>
+      withPasswordConfirm(t("settings.nepal.confirmRemoveQr"), (confirmPassword) =>
+        api.delete(`/settings/payment-qr/${config.method}`, { confirmPassword })
+      ),
+    onSuccess: (r) => {
+      if (r === null) return;
+      onPatch({ qrFile: null });
+      qc.invalidateQueries({ queryKey: queryKeys.shopSettings });
+      show(t("settings.nepal.qrRemoved"), "success");
+    },
+    onError: (e) => show(describeApiError(e, t("settings.nepal.qrSaveFailed")), "error"),
+  });
+
+  const onFile = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      show(t("settings.nepal.qrSaveFailed"), "error");
+      return;
+    }
+    // Send the original bytes (QR must stay sharp); server caps at 800 KB
+    // and verifies PNG/JPEG/WebP magic numbers.
+    const reader = new FileReader();
+    reader.onload = () => upload.mutate(String(reader.result));
+    reader.onerror = () => show(t("settings.nepal.qrSaveFailed"), "error");
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <section className="flex flex-col gap-3 rounded-xl border border-border p-4" aria-label={config.label}>
+      <Toggle
+        label={t("settings.nepal.enable", { label: config.label })}
+        checked={config.enabled}
+        onChange={(enabled) => onPatch({ enabled })}
+      />
+      {config.enabled && (
+        <>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t("settings.nepal.label")} value={config.label} onChange={(e) => onPatch({ label: e.target.value })} />
+            <Field
+              label={t("settings.nepal.accountId")}
+              placeholder="98XXXXXXXX"
+              value={config.accountId}
+              onChange={(e) => onPatch({ accountId: e.target.value })}
+            />
+            <Field
+              label={t("settings.nepal.merchantName")}
+              value={config.merchantName}
+              onChange={(e) => onPatch({ merchantName: e.target.value })}
+            />
+            <Field
+              label={t("settings.nepal.instructions")}
+              value={config.instructions}
+              onChange={(e) => onPatch({ instructions: e.target.value })}
+            />
+          </div>
+          <div className="flex items-center gap-4">
+            {qrSrc ? (
+              // eslint-disable-next-line @next/next/no-img-element -- authenticated API image
+              <img src={qrSrc} alt={t("settings.nepal.qrImage")} className="h-24 w-24 rounded-lg border border-border bg-white object-contain p-1" />
+            ) : (
+              <div className="flex h-24 w-24 items-center justify-center rounded-lg border border-dashed border-border text-xs text-foreground-muted">
+                {t("settings.nepal.qrImage")}
+              </div>
+            )}
+            <div className="flex flex-col gap-2">
+              <Button type="button" variant="secondary" onClick={() => fileRef.current?.click()} disabled={upload.isPending}>
+                <Upload className="h-4 w-4" aria-hidden="true" /> {qrSrc ? t("settings.nepal.replaceQr") : t("settings.nepal.uploadQr")}
+              </Button>
+              {qrSrc && (
+                <Button type="button" variant="ghost" onClick={() => remove.mutate()} disabled={remove.isPending}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" /> {t("settings.nepal.removeQr")}
+                </Button>
+              )}
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="sr-only"
+                aria-label={t("settings.nepal.qrImage")}
+                onChange={(e) => {
+                  onFile(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </div>
+          </div>
+          {!config.qrFile && config.accountId.trim() && (
+            <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">{t("settings.nepal.noQrWarning")}</p>
+          )}
+          {!config.qrFile && !config.accountId.trim() && (
+            <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">{t("settings.nepal.noAccountWarning")}</p>
+          )}
+        </>
+      )}
+    </section>
   );
 }
 

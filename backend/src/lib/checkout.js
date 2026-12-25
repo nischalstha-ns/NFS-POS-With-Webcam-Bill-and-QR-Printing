@@ -13,6 +13,7 @@ const { getSettings } = require('./settings');
 const { lacksStock, quantityByProduct } = require('./stock');
 const { netOfSale, allocateTender, normalizePayments } = require('./settlement');
 const { variantLabel } = require('./variants');
+const { TENDER_METHODS, assertNepalMethodsEnabled } = require('./nepalPayments');
 const { httpError } = require('./http');
 const checkoutSchema = z
   .object({
@@ -39,7 +40,7 @@ const checkoutSchema = z
     discountType: z.enum(['percent', 'amount']).nullish(),
     discountValue: z.number().min(0).default(0),
     pointsRedeemed: z.number().int().min(0).default(0),
-    paymentMethod: z.enum(['CASH', 'UPI', 'CARD']).default('CASH'),
+    paymentMethod: z.enum(TENDER_METHODS).default('CASH'),
     amountPaid: z.number().min(0).default(0),
     // POS idempotency key: retrying with the same key returns the original
     // invoice (no second stock deduction / terminal re-verification).
@@ -47,8 +48,8 @@ const checkoutSchema = z
     // Split tender allocations. When present (non-zero after dedupe) these
     // replace paymentMethod/amountPaid; repeated methods are summed.
     payments: z
-      .array(z.object({ method: z.enum(['CASH', 'UPI', 'CARD']), amount: z.number().min(0) }))
-      .max(3)
+      .array(z.object({ method: z.enum(TENDER_METHODS), amount: z.number().min(0) }))
+      .max(6)
       .optional(),
     // Old outstanding due the customer chooses to clear as part of this bill.
     // Added on top of the goods total for what the cashier collects.
@@ -502,6 +503,10 @@ async function performCheckoutOnce(body, ctx = {}) {
       // enforces the non-cash cap and rejects split-on-refund (400).
       const allocations = normalizePayments(body.payments);
       const splitMode = allocations.length > 0;
+      // Nepal methods (eSewa/FonePay/QR) may only be recorded when the admin
+      // enabled them in Settings > Payments — a stale client must not book
+      // sales through a method the shop never configured.
+      assertNepalMethodsEnabled(settings, splitMode ? allocations.map((a) => a.method) : verifiedTerminal ? [] : [body.paymentMethod]);
       if (verifiedTerminal) {
         // With split tender the terminal only has to cover the CARD
         // allocation; otherwise it must cover the whole payable as before.

@@ -2,6 +2,7 @@
 // document: business + bill-to header, itemised table, tax breakup, payment
 // QR, serial/warranty table, terms and signature blocks.
 const PDFDocument = require('pdfkit');
+const { paymentMethodLabel } = require('./nepalPayments');
 const QRCode = require('qrcode');
 const { readSignature } = require('./signatures');
 const { buildUpiUri } = require('./upi');
@@ -84,7 +85,7 @@ async function buildInvoicePdf({ shop, invoice }) {
     doc.font('Helvetica').fontSize(9).fillColor(MUTED);
     doc.text(`No: ${invoice.invoiceNumber}`, L + W * 0.6, 66, { width: W * 0.4, align: 'right' });
     doc.text(`Date: ${fmtDate(invoice.createdAt || Date.now())}`, { width: W * 0.4, align: 'right', continued: false });
-    doc.text(`Payment: ${invoice.paymentMethod}`, L + W * 0.6, doc.y, { width: W * 0.4, align: 'right' });
+    doc.text(`Payment: ${paymentMethodLabel(invoice.paymentMethod)}`, L + W * 0.6, doc.y, { width: W * 0.4, align: 'right' });
 
     let y = Math.max(leftEnd, doc.y) + 14;
     doc.moveTo(L, y).lineTo(R, y).lineWidth(1).strokeColor(LINE).stroke();
@@ -185,7 +186,7 @@ async function buildInvoicePdf({ shop, invoice }) {
     doc.moveTo(totalsX, ty).lineTo(R, ty).lineWidth(1).strokeColor(GREEN).stroke();
     ty += 5;
     trow(invoice.returnValue > 0 || invoice.creditApplied > 0 ? 'NET PAYABLE' : 'GRAND TOTAL', money(payable), true);
-    trow(`Paid (${invoice.paymentMethod})`, money(invoice.amountPaid));
+    trow(`Paid (${paymentMethodLabel(invoice.paymentMethod)})`, money(invoice.amountPaid));
     if (invoice.changeDue > 0) trow('Change', money(invoice.changeDue));
     if (invoice.dueAmount > 0) trow('Balance due', money(invoice.dueAmount), true);
 

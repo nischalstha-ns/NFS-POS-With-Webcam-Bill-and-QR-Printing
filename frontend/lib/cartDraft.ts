@@ -6,7 +6,7 @@
 // prices/stock may be stale on restore — the server recomputes totals and
 // stock authoritatively at checkout, same as for a live cart.
 
-import type { CartItem, PaymentMethod } from "./types";
+import type { CartItem, PaymentMethod, TenderMethod } from "./types";
 
 export const CART_DRAFT_KEY = "nfs-pos-cart-draft";
 export const CART_DRAFT_VERSION = 1;
@@ -27,7 +27,7 @@ export interface DraftReturnLine {
 }
 
 export interface DraftSplitPayment {
-  method: "CASH" | "UPI" | "CARD";
+  method: TenderMethod;
   amount: number;
 }
 
@@ -97,7 +97,7 @@ function normalize(input: CartDraftInput, savedAt: number): CartDraft {
     discountType:
       input.discountType === "percent" || input.discountType === "amount" ? input.discountType : null,
     discountValue: isFiniteNumber(input.discountValue) ? Math.max(0, input.discountValue) : 0,
-    paymentMethod: (["CASH", "UPI", "CARD", "SPLIT"] as const).includes(input.paymentMethod as PaymentMethod)
+    paymentMethod: (["CASH", "UPI", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT"] as const).includes(input.paymentMethod as PaymentMethod)
       ? (input.paymentMethod as PaymentMethod)
       : "CASH",
     amountPaid: input.amountPaid == null ? "" : String(input.amountPaid),
@@ -148,7 +148,7 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
     ? value.payments.filter(
         (p): p is DraftSplitPayment =>
           isRecord(p) &&
-          (p.method === "CASH" || p.method === "UPI" || p.method === "CARD") &&
+          (p.method === "CASH" || p.method === "UPI" || p.method === "CARD" || p.method === "ESEWA" || p.method === "FONEPAY" || p.method === "QR") &&
           isFiniteNumber(p.amount) &&
           p.amount >= 0
       )

@@ -18,6 +18,7 @@
 // correct choice whenever exact non-Latin text matters.
 
 const { escposQr } = require('./verifactu/qr');
+const { paymentMethodLabel } = require('./nepalPayments');
 
 const { formatMoney } = require('./format');
 const { usesSpanishInvoices } = require('./region');
@@ -195,7 +196,7 @@ function buildReceiptEscPos({ shop, invoice, width = 42 }) {
 
   if (!hasRefund) {
     push(rule(width));
-    push(row(`Paid (${invoice.paymentMethod})`, money(invoice.amountPaid), width));
+    push(row(`Paid (${paymentMethodLabel(invoice.paymentMethod)})`, money(invoice.amountPaid), width));
     if (invoice.previousDuePaid > 0) {
       push(row('Old Due Cleared', money(invoice.previousDuePaid), width));
       push(row('Total Collected', money(invoice.amountPaid + invoice.previousDuePaid), width));

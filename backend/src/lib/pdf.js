@@ -3,6 +3,7 @@
 // Used for the "Download PDF" button; the same data also feeds the printable
 // HTML view (see receipt.js) that drives the browser print dialog.
 const PDFDocument = require('pdfkit');
+const { paymentMethodLabel } = require('./nepalPayments');
 const { readSignature } = require('./signatures');
 const { drawQrPdf } = require('./verifactu/qr');
 
@@ -203,7 +204,7 @@ function buildReceiptPdf({ shop, invoice }) {
       const grandLabel = invoice.returnValue > 0 || invoice.creditApplied > 0 ? 'NET PAYABLE' : 'GRAND TOTAL';
       totalLine(grandLabel, formatMoney(sym, payable), true);
       rule(doc);
-      totalLine(`Paid (${invoice.paymentMethod})`, formatMoney(sym, invoice.amountPaid));
+      totalLine(`Paid (${paymentMethodLabel(invoice.paymentMethod)})`, formatMoney(sym, invoice.amountPaid));
       if (invoice.previousDuePaid > 0) {
         totalLine('Old Due Cleared', formatMoney(sym, invoice.previousDuePaid));
         totalLine('Total Collected', formatMoney(sym, invoice.amountPaid + invoice.previousDuePaid), true);

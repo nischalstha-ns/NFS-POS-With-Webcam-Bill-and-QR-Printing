@@ -78,6 +78,29 @@ model ShopSettings {
   // Merchant UPI id (VPA) — drives the dynamic UPI QR shown at checkout
   // and printed on invoices.
   upiId          String?
+  // Nepal payment methods (Settings > Payments, admin-configured): eSewa,
+  // FonePay and a generic bank/QR option. Each shows the merchant QR image
+  // (file under data/payment-qr/, name only here) + account id at checkout;
+  // the cashier confirms receipt manually — there is no gateway API.
+  // Public merchant identifiers, never secrets. See lib/nepalPayments.js.
+  esewaEnabled      Boolean @default(false)
+  esewaLabel        String?
+  esewaAccountId    String?
+  esewaMerchantName String?
+  esewaQrFile       String?
+  esewaInstructions String?
+  fonepayEnabled      Boolean @default(false)
+  fonepayLabel        String?
+  fonepayAccountId    String?
+  fonepayMerchantName String?
+  fonepayQrFile       String?
+  fonepayInstructions String?
+  qrEnabled      Boolean @default(false)
+  qrLabel        String?
+  qrAccountId    String?
+  qrMerchantName String?
+  qrQrFile       String?
+  qrInstructions String?
   termsText      String?
   // Optional feature switch: ask for an IMEI / serial number at the moment of
   // sale (and track warranty from it). Off by default — most shops don't need it.
@@ -242,7 +265,7 @@ model Invoice {
   taxAmount      Float         @default(0)
   loyaltyDiscount Float        @default(0) // currency value of redeemed points
   totalAmount    Float // final payable
-  paymentMethod  String        @default("CASH") // CASH | UPI | CARD | SPLIT (split tender; see InvoicePayment rows)
+  paymentMethod  String        @default("CASH") // CASH | UPI | CARD | ESEWA | FONEPAY | QR | SPLIT (split tender; see InvoicePayment rows)
   // POS idempotency key: a retried checkout with the same key returns the
   // original invoice instead of double-billing / double-deducting stock.
   checkoutKey    String?       @unique
@@ -293,7 +316,7 @@ model Invoice {
 model InvoicePayment {
   id        Int      @id @default(autoincrement())
   invoiceId Int
-  method    String // CASH | UPI | CARD
+  method    String // CASH | UPI | CARD | ESEWA | FONEPAY | QR
   amount    Float // applied amount (excludes cash change handed back)
   createdAt DateTime @default(now())
   invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
@@ -340,7 +363,7 @@ model Return {
   invoiceId    Int
   customerId   Int?
   totalRefund  Float
-  refundMethod String // "CASH" | "UPI" | "CARD" | "DUE_ADJUST"
+  refundMethod String // "CASH" | "UPI" | "CARD" | "ESEWA" | "FONEPAY" | "QR" | "DUE_ADJUST"
   note         String?
   createdAt    DateTime     @default(now())
   invoice      Invoice      @relation(fields: [invoiceId], references: [id])

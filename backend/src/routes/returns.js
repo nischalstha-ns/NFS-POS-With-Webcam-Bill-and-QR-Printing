@@ -27,7 +27,7 @@ const returnSchema = z.object({
     .refine((lines) => new Set(lines.map((l) => l.invoiceItemId)).size === lines.length, {
       message: 'Each invoice line may appear only once per return',
     }),
-  refundMethod: z.enum(['CASH', 'UPI', 'CARD', 'DUE_ADJUST']).default('CASH'),
+  refundMethod: z.enum(['CASH', 'UPI', 'CARD', 'ESEWA', 'FONEPAY', 'QR', 'DUE_ADJUST']).default('CASH'),
   note: z.string().trim().max(200).optional().or(z.literal('')),
 });
 

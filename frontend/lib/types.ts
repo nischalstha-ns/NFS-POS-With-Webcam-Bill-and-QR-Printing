@@ -44,6 +44,26 @@ export interface ShopSettings {
   signatoryName: string | null;
   invoiceLayout: "receipt" | "a4";
   upiId: string | null;
+  // Nepal payments (admin-configured in Settings > Payments): eSewa,
+  // FonePay, generic bank QR. QR image file name only; see lib/nepalPayments.
+  esewaEnabled: boolean;
+  esewaLabel: string | null;
+  esewaAccountId: string | null;
+  esewaMerchantName: string | null;
+  esewaQrFile: string | null;
+  esewaInstructions: string | null;
+  fonepayEnabled: boolean;
+  fonepayLabel: string | null;
+  fonepayAccountId: string | null;
+  fonepayMerchantName: string | null;
+  fonepayQrFile: string | null;
+  fonepayInstructions: string | null;
+  qrEnabled: boolean;
+  qrLabel: string | null;
+  qrAccountId: string | null;
+  qrMerchantName: string | null;
+  qrQrFile: string | null;
+  qrInstructions: string | null;
   termsText: string | null;
   cashDrawer: boolean;
   serialTracking: boolean;
@@ -206,16 +226,18 @@ export interface CartItem {
   discountValue?: number;
 }
 
-export type PaymentMethod = "CASH" | "UPI" | "CARD" | "SPLIT";
+export type NepalMethod = "ESEWA" | "FONEPAY" | "QR";
+export type TenderMethod = "CASH" | "UPI" | "CARD" | NepalMethod;
+export type PaymentMethod = TenderMethod | "SPLIT";
 
 // One tender allocation of a (possibly split) payment. SPLIT itself is never
 // an allocation method.
 export interface InvoicePayment {
-  method: "CASH" | "UPI" | "CARD";
+  method: TenderMethod;
   amount: number;
 }
 
-export type RefundMethod = "CASH" | "UPI" | "CARD" | "DUE_ADJUST";
+export type RefundMethod = TenderMethod | "DUE_ADJUST";
 
 export interface ReturnItem {
   id: number;

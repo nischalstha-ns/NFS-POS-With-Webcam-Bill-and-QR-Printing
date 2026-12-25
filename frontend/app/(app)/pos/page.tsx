@@ -36,7 +36,9 @@ import { CustomerDisplayLink } from "@/components/pos/CustomerDisplayLink";
 import { TerminalCharge } from "@/components/pos/TerminalCharge";
 import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
-import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant } from "@/lib/types";
+import { enabledNepalPayments, isNepalMethod } from "@/lib/nepalPayments";
+import { NepalQrPanel } from "@/components/pos/NepalQrPanel";
+import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant, TenderMethod } from "@/lib/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { settleBill } from "@/lib/settle";
 import { queryKeys } from "@/lib/queryKeys";
@@ -94,7 +96,7 @@ export default function PosPage() {
   const focusSearch = useCallback(() => {
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
-  const [splitAmounts, setSplitAmounts] = useState<Record<"CASH" | "UPI" | "CARD", string>>({ CASH: "", UPI: "", CARD: "" });
+  const [splitAmounts, setSplitAmounts] = useState<Record<TenderMethod, string>>({ CASH: "", UPI: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
   const [draftRestored, setDraftRestored] = useState(false);
   const draftReadyRef = useRef(false);
   const checkoutKeyRef = useRef<{ key: string; fingerprint: string } | null>(null);
@@ -150,9 +152,24 @@ export default function PosPage() {
   // Returns queued on this bill and their refund value.
   const returnTotal = round2(returnLines.reduce((s, l) => s + l.refundAmount, 0));
   const creditAvail = customer?.creditBalance ?? 0;
+  // Nepal methods the admin enabled in Settings > Payments (disabled = hidden).
+  const nepalMethods = useMemo(() => enabledNepalPayments(shop), [shop]);
+  const tenderMethods = useMemo<TenderMethod[]>(
+    () => ["CASH", "UPI", "CARD", ...nepalMethods.map((c) => c.method)],
+    [nepalMethods]
+  );
+  const selectedNepal = isNepalMethod(paymentMethod)
+    ? nepalMethods.find((c) => c.method === paymentMethod)
+    : undefined;
+  const methodLabel = (m: PaymentMethod) => {
+    const nepal = nepalMethods.find((c) => c.method === m);
+    if (nepal) return nepal.label;
+    const key = paymentMethodKey(m);
+    return key ? t(key) : m;
+  };
   const splitPayments =
     paymentMethod === "SPLIT"
-      ? (["CASH", "UPI", "CARD"] as const)
+      ? tenderMethods
           .map((m) => ({ method: m, amount: Number(splitAmounts[m]) || 0 }))
           .filter((x) => x.amount > 0)
       : undefined;
@@ -304,7 +321,7 @@ export default function PosPage() {
     setGstin("");
     setPayCurrency("");
     setTerminalPaymentId(null);
-    setSplitAmounts({ CASH: "", UPI: "", CARD: "" });
+    setSplitAmounts({ CASH: "", UPI: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
     setLastScan(null);
     setScanError(null);
     setReviewError(null);
@@ -482,7 +499,7 @@ export default function PosPage() {
   });
 
   // Review keyboard: ENTER confirm once, BACKSPACE cancel (or edit review
-  // cash-entry digits first), ESC cancel, F2/F3/F4 method, digits set cash
+  // cash-entry digits first), ESC cancel, F2-F7 method, digits set cash
   // received. Capture phase + preventDefault so Backspace/Enter can never
   // navigate the browser or activate a focused button behind the overlay.
   useEffect(() => {
@@ -515,10 +532,22 @@ export default function PosPage() {
         event.preventDefault();
         const next = dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
         if (next.action === "close-review") focusSearch();
-      } else if (event.key === "F2" || event.key === "F3" || event.key === "F4") {
+      } else if (["F2", "F3", "F4", "F5", "F6", "F7"].includes(event.key)) {
         event.preventDefault();
-        if (paymentMethod !== "SPLIT")
-          setPaymentMethod(event.key === "F2" ? "CASH" : event.key === "F3" ? "UPI" : "CARD");
+        if (paymentMethod !== "SPLIT") {
+          // F2/F3/F4 Cash/UPI/Card; F5/F6/F7 eSewa/FonePay/QR (only when
+          // the admin enabled that method — otherwise the key is a no-op).
+          const byKey: Record<string, PaymentMethod | undefined> = {
+            F2: "CASH",
+            F3: "UPI",
+            F4: "CARD",
+            F5: nepalMethods.find((c) => c.method === "ESEWA")?.method,
+            F6: nepalMethods.find((c) => c.method === "FONEPAY")?.method,
+            F7: nepalMethods.find((c) => c.method === "QR")?.method,
+          };
+          const next = byKey[event.key];
+          if (next) setPaymentMethod(next);
+        }
       } else if (/^[0-9.]$/.test(event.key) && paymentMethod === "CASH" && !editable) {
         event.preventDefault();
         setReviewEntryActive(true);
@@ -531,7 +560,7 @@ export default function PosPage() {
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [reviewVisible, reviewEntryActive, paymentMethod, cart.length, canFinalize, confirmPayment, dispatch, focusSearch]);
+  }, [reviewVisible, reviewEntryActive, paymentMethod, nepalMethods, cart.length, canFinalize, confirmPayment, dispatch, focusSearch]);
 
   // Cart draft: restore once on load, then persist every change (24h TTL in
   // lib/cartDraft). Cleared on successful sale via resetSale.
@@ -552,6 +581,9 @@ export default function PosPage() {
           CASH: String(draft.payments.find((x) => x.method === "CASH")?.amount ?? ""),
           UPI: String(draft.payments.find((x) => x.method === "UPI")?.amount ?? ""),
           CARD: String(draft.payments.find((x) => x.method === "CARD")?.amount ?? ""),
+          ESEWA: String(draft.payments.find((x) => x.method === "ESEWA")?.amount ?? ""),
+          FONEPAY: String(draft.payments.find((x) => x.method === "FONEPAY")?.amount ?? ""),
+          QR: String(draft.payments.find((x) => x.method === "QR")?.amount ?? ""),
         });
       setReturnLines(draft.returnLines as ReturnDraftLine[]);
       setPointsRedeemed(draft.pointsRedeemed);
@@ -716,6 +748,7 @@ export default function PosPage() {
           changeDue={changeDue}
           shortNow={shortNow}
           split={splitPayments && splitPayments.length > 0 ? splitPayments : null}
+          nepalMethods={nepalMethods}
           processing={isCheckingOut || checkoutState === "PAYMENT_PROCESSING"}
           error={reviewError}
           onConfirm={() => {
@@ -1221,7 +1254,7 @@ export default function PosPage() {
                   <button
                     type="button"
                     onClick={() => setRefundMode("CASH")}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                    className={`min-w-20 flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                       refundMode === "CASH" ? "border-brand bg-brand text-brand-foreground" : "border-border text-foreground/70 hover:bg-surface-muted"
                     }`}
                   >
@@ -1271,8 +1304,8 @@ export default function PosPage() {
             </div>
 
             <h2 className="mt-2 text-base font-semibold text-foreground">{t("pos.payment")}</h2>
-            <div className="grid grid-cols-4 gap-2">
-              {(["CASH", "UPI", "CARD", "SPLIT"] as PaymentMethod[]).map((m) => (
+            <div className="flex flex-wrap gap-2">
+              {([...tenderMethods, "SPLIT"] as PaymentMethod[]).map((m) => (
                 <button
                   key={m}
                   type="button"
@@ -1286,26 +1319,24 @@ export default function PosPage() {
                       : "border-border text-foreground/70 hover:bg-surface-muted"
                   }`}
                 >
-                  {m === "SPLIT"
-                    ? t("pos.splitPayment")
-                    : (() => {
-                        const key = paymentMethodKey(m);
-                        return key ? t(key) : m;
-                      })()}
+                  {m === "SPLIT" ? t("pos.splitPayment") : methodLabel(m)}
                 </button>
               ))}
             </div>
             {paymentMethod === "UPI" && shop?.upiId && collectTotal > 0 && <UpiQr amount={collectTotal} onUri={setUpiUri} />}
+            {selectedNepal && collectTotal > 0 && (
+              <NepalQrPanel config={selectedNepal} amountLabel={money(collectTotal)} />
+            )}
             {paymentMethod === "CARD" && shop?.terminalProvider && shop.terminalProvider !== "none" && collectTotal > 0 && (
               <TerminalCharge amount={collectTotal} reference="POS" paymentId={terminalPaymentId} onPaid={setTerminalPaymentId} />
             )}
             {paymentMethod === "SPLIT" && (
               <div className="flex flex-col gap-2">
-                {(["CASH", "UPI", "CARD"] as const).map((m) => (
+                {tenderMethods.map((m) => (
                   <div key={m} className="flex items-end gap-2">
                     <div className="flex-1">
                       <Field
-                        label={(() => { const k = paymentMethodKey(m); return k ? t(k) : m; })()}
+                        label={methodLabel(m)}
                         type="number"
                         min={0}
                         step="0.01"
@@ -1338,6 +1369,12 @@ export default function PosPage() {
                 ) : null}
               </div>
             )}
+            {paymentMethod === "SPLIT" &&
+              nepalMethods
+                .filter((c) => (Number(splitAmounts[c.method]) || 0) > 0)
+                .map((c) => (
+                  <NepalQrPanel key={c.method} config={c} amountLabel={money(Number(splitAmounts[c.method]) || 0)} />
+                ))}
             {paymentMethod === "CASH" && fxCodes.length > 0 && (
               <label className="flex items-center gap-2 text-sm">
                 <Smartphone className="h-4 w-4 text-foreground-muted" aria-hidden="true" />
