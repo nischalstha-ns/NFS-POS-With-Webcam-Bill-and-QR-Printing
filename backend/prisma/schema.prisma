@@ -153,6 +153,7 @@ model Product {
   invoiceItems  InvoiceItem[]
   returnItems   ReturnItem[]
   serials       SerialUnit[]
+  variants      ProductVariant[]
   supplier      Supplier?     @relation(fields: [supplierId], references: [id])
   poItems       PurchaseOrderItem[]
 
@@ -284,6 +285,11 @@ model InvoiceItem {
   id        Int     @id @default(autoincrement())
   invoiceId Int
   productId Int
+  // Size/color/custom variant sold on this line (null for plain products).
+  // variantLabel is a snapshot ("Size L · Red") so receipts stay correct
+  // even if the variant is later edited or removed.
+  variantId    Int?
+  variantLabel String?
   name      String
   unit      String? // snapshot of the product's UQC at time of sale
   quantity  Float
@@ -295,6 +301,7 @@ model InvoiceItem {
   warrantyMonths Int @default(0)
   invoice   Invoice @relation(fields: [invoiceId], references: [id])
   product   Product @relation(fields: [productId], references: [id])
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
   returnItems ReturnItem[]
   serials   SerialUnit[]
 
@@ -591,6 +598,19 @@ model NfsCounter {
   nextSeq Int    @default(1)
 }
 
+// An NFS code allocated ahead of product entry (admin sidebar QR / pre-
+// printed label). Reserved codes are consumed by the next product created
+// with that code; unused ones stay reserved forever (never reissued —
+// the counter already moved past them).
+model ReservedNfsCode {
+  id        Int      @id @default(autoincrement())
+  code      String   @unique
+  createdBy String?
+  usedByProductId Int?
+  createdAt DateTime @default(now())
+  usedAt    DateTime?
+}
+
 // Append-only, hash-chained fiscal log (Spain VERI*FACTU). SQLite triggers in migration
 // 20261022000000_verifactu refuse DELETE, any change to a record's identity/amounts/XML/hash, and any insert
 // that does not continue the chain. Only the submission outcome columns can change. invoiceId/returnId are
@@ -628,4 +648,28 @@ model VerifactuRecord {
   @@index([invoiceId])
   @@index([status, nextAttemptAt])
   @@map("verifactu_records")
+}
+
+// Optional size/color/custom variant of a product (fancy-store clothing:
+// "Size L, Red", shoe size 42, ...). A product with no variants sells
+// exactly as before. When variants exist, each carries its own stock and
+// Product.stock is kept as the sum of variant stocks; a sale must pick a
+// variant and decrements both. sellingPrice optionally overrides the
+// product price for this variant (e.g. XXL costs more).
+model ProductVariant {
+  id           Int      @id @default(autoincrement())
+  productId    Int
+  size         String?
+  color        String?
+  customName   String? // e.g. "Fabric", "Fit", "Sole"
+  customValue  String? // e.g. "Cotton", "Slim", "Rubber"
+  barcode      String?  @unique // optional per-variant scan code
+  sellingPrice Float?   // null = product sellingPrice
+  stock        Float    @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  invoiceItems InvoiceItem[]
+
+  @@index([productId])
 }

@@ -6,7 +6,7 @@ import { ArrowUpCircle, X } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 import { useUpdateStatus } from "@/hooks/useUpdate";
 
-const DISMISS_KEY = "nodedr-update-dismissed";
+const DISMISS_KEY = "nfs-pos-update-dismissed";
 
 // Admin-only strip shown above the page when a newer version is published.
 // Dismissing hides it for that version only — the next release shows it again,

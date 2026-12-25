@@ -10,7 +10,7 @@ let stopping = false;
 function stop() {
   if (stopping) return;
   stopping = true;
-  const hook = global.__nodedrShutdownHook;
+  const hook = global.__nfsPosShutdownHook;
   const done = () => process.exit(0);
   setTimeout(done, 4000).unref(); // never hang on a stuck hook
   Promise.resolve()

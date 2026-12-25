@@ -1,7 +1,7 @@
 // Minimal service worker for the customer portal PWA: network-first, with the
 // last successful page kept for offline viewing. API responses are never
 // cached (they are personal and the portal link is the credential).
-const CACHE = "nodedr-portal-v1";
+const CACHE = "nfs-pos-portal-v1";
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("fetch", (e) => {

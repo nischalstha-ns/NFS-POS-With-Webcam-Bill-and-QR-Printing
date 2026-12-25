@@ -13,6 +13,7 @@ import { Modal } from "@/components/ui/Modal";
 import { BarcodeDownloadPanel } from "@/components/BarcodeDownloadPanel";
 import { CameraScannerModal } from "@/components/CameraScannerModal";
 import { ProductImageField } from "@/components/ProductImageField";
+import { VariantEditor, variantDraftsFrom, type VariantDraft } from "@/components/VariantEditor";
 import { OnlineMatchPanel } from "@/components/OnlineMatchPanel";
 import { productImageSrc } from "@/lib/productImage";
 import { useCreateProduct, useProducts, useUpdateProduct, type ProductInput } from "@/hooks/useProducts";
@@ -117,6 +118,18 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
 
   // Photo: undefined = leave as is, string = new upload, null = remove.
   const [newImage, setNewImage] = useState<string | null | undefined>(undefined);
+  // Size/color variants. Only sent when the product's variants were loaded
+  // (edit) or the user added rows (add) — sending [] for a product whose
+  // variants weren't loaded would wipe them.
+  const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>(() => variantDraftsFrom(product));
+  // Reserved NFS code (admin sidebar QR) to consume on create.
+  const [reservedNfsCode, setReservedNfsCode] = useState("");
+  const { data: reservedCodes } = useQuery({
+    queryKey: ["codes", "reserved"],
+    queryFn: () => api.get<{ reserved: { nfsCode: string }[] }>("/codes/reserved"),
+    enabled: mode === "add" && !!canSeeNfs,
+  });
+  const variantsLoaded = mode === "add" || product?.variants !== undefined;
   // An online photo chosen via "Use photo" (or pre-filled from the lookup).
   const [chosenOnline, setChosenOnline] = useState<string | null>(null);
   const onlineImage = chosenOnline ?? (mode === "add" ? prefill?.imageUrl ?? null : null);
@@ -133,6 +146,21 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
   async function onSubmit(values: ProductForm) {
     try {
       const payload: ProductInput = { ...values };
+      if (mode === "add" && reservedNfsCode) payload.reservedNfsCode = reservedNfsCode;
+      if (variantsLoaded) {
+        payload.variants = variantDrafts
+          .filter((v) => v.size.trim() || v.color.trim() || v.customValue.trim())
+          .map((v) => ({
+            ...(v.id ? { id: v.id } : {}),
+            size: v.size.trim(),
+            color: v.color.trim(),
+            customName: v.customName.trim(),
+            customValue: v.customValue.trim(),
+            barcode: v.barcode.trim(),
+            sellingPrice: v.sellingPrice.trim() === "" ? null : Number(v.sellingPrice),
+            stock: Number(v.stock) || 0,
+          }));
+      }
       if (newImage !== undefined) payload.image = newImage;
       else if (onlineImage) payload.imageUrl = onlineImage;
       if (mode === "edit" && product) {
@@ -262,8 +290,25 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
             </span>
             <p className="text-xs text-foreground/60">{t("productModal.nfsHint")}</p>
             <p className="font-mono text-base font-bold text-foreground">
-              {mode === "edit" && product?.nfsCode ? product.nfsCode : t("productModal.nfsAuto")}
+              {mode === "edit" && product?.nfsCode ? product.nfsCode : reservedNfsCode || t("productModal.nfsAuto")}
             </p>
+            {mode === "add" && (reservedCodes?.reserved.length ?? 0) > 0 && (
+              <label className="flex flex-col gap-1 text-xs font-medium">
+                {t("productModal.reservedNfs")}
+                <select
+                  className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                  value={reservedNfsCode}
+                  onChange={(e) => setReservedNfsCode(e.target.value)}
+                >
+                  <option value="">{t("productModal.reservedNfsNone")}</option>
+                  {reservedCodes!.reserved.map((r) => (
+                    <option key={r.nfsCode} value={r.nfsCode}>
+                      {r.nfsCode}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         )}
         <Field label={t("productModal.productName")} error={errors.name?.message} {...register("name")} />
@@ -402,6 +447,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
               </select>
             </label>
           </div>
+          <VariantEditor value={variantDrafts} onChange={setVariantDrafts} />
           <div className="sticky -bottom-5 -mx-5 -mb-5 flex justify-end gap-3 border-t border-border-subtle bg-surface px-5 py-3">
             <Button type="button" variant="secondary" onClick={onClose}>
               {t("productModal.cancel")}

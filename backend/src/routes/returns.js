@@ -124,6 +124,12 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
           where: { id: l.invoiceItem.productId },
           data: { stock: { increment: l.quantity } },
         });
+        if (l.invoiceItem.variantId) {
+          await tx.productVariant.update({
+            where: { id: l.invoiceItem.variantId },
+            data: { stock: { increment: l.quantity } },
+          });
+        }
       }
 
       if (body.refundMethod === 'DUE_ADJUST' && invoice.customerId) {

@@ -54,6 +54,19 @@ export interface ShopSettings {
   syncRole: "none" | "branch" | "hub";
 }
 
+// Optional size/color/custom variant of a product (fancy-store clothing).
+export interface ProductVariant {
+  id: number;
+  productId: number;
+  size: string | null;
+  color: string | null;
+  customName: string | null;
+  customValue: string | null;
+  barcode: string | null;
+  sellingPrice: number | null; // null = product sellingPrice
+  stock: number;
+}
+
 export interface Product {
   id: number;
   barcode: string;
@@ -81,6 +94,8 @@ export interface Product {
   supplierId: number | null;
   createdAt: string;
   updatedAt: string;
+  // Present when the API included them (product list/detail/scan).
+  variants?: ProductVariant[];
 }
 
 // A credential for an external system to call the External Stock API.
@@ -124,6 +139,8 @@ export interface Customer {
 export interface InvoiceItem {
   id: number;
   productId: number;
+  variantId?: number | null;
+  variantLabel?: string | null;
   name: string;
   unit: string | null;
   quantity: number;
@@ -170,6 +187,8 @@ export interface Invoice {
 
 export interface CartItem {
   product: Product;
+  // Chosen size/color variant; required when the product has variants.
+  variant?: ProductVariant;
   quantity: number;
   // IMEI / serial numbers for serial-tracked products (quantity === serials.length).
   serials?: string[];

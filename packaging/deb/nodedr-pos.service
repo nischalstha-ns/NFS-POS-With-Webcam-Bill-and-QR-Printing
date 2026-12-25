@@ -1,6 +1,6 @@
 [Unit]
-Description=NodeDR POS (Docker Compose)
-Documentation=https://pos.nodedr.com/docs
+Description=NFS-POS (Docker Compose)
+Documentation=https://pos.nfs-pos.com/docs
 Requires=docker.service
 After=docker.service network-online.target
 Wants=network-online.target
@@ -9,8 +9,8 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 TimeoutStartSec=900
-ExecStart=/usr/bin/docker compose --project-name nodedr-pos --env-file /etc/nodedr-pos/nodedr-pos.env -f /usr/lib/nodedr-pos/docker-compose.yml up -d --remove-orphans
-ExecStop=/usr/bin/docker compose --project-name nodedr-pos --env-file /etc/nodedr-pos/nodedr-pos.env -f /usr/lib/nodedr-pos/docker-compose.yml down
+ExecStart=/usr/bin/docker compose --project-name nfs-pos --env-file /etc/nfs-pos/nfs-pos.env -f /usr/lib/nfs-pos/docker-compose.yml up -d --remove-orphans
+ExecStop=/usr/bin/docker compose --project-name nfs-pos --env-file /etc/nfs-pos/nfs-pos.env -f /usr/lib/nfs-pos/docker-compose.yml down
 
 [Install]
 WantedBy=multi-user.target

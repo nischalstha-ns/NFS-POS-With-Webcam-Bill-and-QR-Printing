@@ -38,6 +38,16 @@ const loginAccountLimiter = rateLimit({
   message: { error: 'Too many login attempts. Try again later.' },
 });
 
+// First-boot registration is unauthenticated until the admin exists;
+// rate-limit it so a LAN attacker cannot hammer the setup window.
+const registerLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many setup attempts. Try again later.' },
+});
+
 const registerSchema = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().toLowerCase().email().max(200),
@@ -66,7 +76,7 @@ router.get('/status', async (req, res) => {
 });
 
 // POST /api/auth/register — only allowed once, during onboarding Step 1 (creates the admin)
-router.post('/register', async (req, res) => {
+router.post('/register', registerLimiter, async (req, res) => {
   const existing = await prisma.user.count();
   if (existing > 0) {
     return res.status(403).json({ error: 'An admin account already exists' });

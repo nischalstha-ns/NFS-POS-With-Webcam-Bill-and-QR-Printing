@@ -10,7 +10,7 @@ const ds = require('../src/desktop/datastore');
 const { listMigrations } = require('../src/desktop/migrate');
 
 const MIG = path.join(__dirname, '..', 'prisma', 'migrations');
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nodedr-ds-'));
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'nfs-pos-ds-'));
 const schemaOf = (file) => {
   const db = new Database(file, { readonly: true });
   const rows = db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name != '_prisma_migrations' ORDER BY type, name").all();

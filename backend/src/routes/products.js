@@ -8,6 +8,7 @@ const { lookupProducts } = require('../lib/productLookup');
 const { importProducts, sampleCsv, COLUMNS } = require('../lib/bulkImport');
 const { allocateNfsCode } = require('../lib/nfs');
 const { productFor } = require('../lib/serialize');
+const { normalizeVariants, variantLabel } = require('../lib/variants');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -125,6 +126,59 @@ function normalizeDiscount(data) {
   return data;
 }
 
+
+// ---- Variants (size / color / custom) -----------------------------------
+// Optional per product. When a variants list is supplied it replaces the
+// product's variant set: rows with an id are updated in place (so past
+// invoice lines keep pointing at them), rows without are created, and
+// existing rows missing from the list are deleted — refused with 409 if a
+// past sale references them. Product.stock becomes the sum of variant
+// stocks so every existing total/report stays correct.
+async function syncVariants(tx, productId, rawList) {
+  const variants = normalizeVariants(rawList);
+  const existing = await tx.productVariant.findMany({ where: { productId } });
+  const existingIds = new Set(existing.map((v) => v.id));
+  const keepIds = new Set();
+  for (const v of variants) {
+    const { id, ...data } = v;
+    if (id != null) {
+      if (!existingIds.has(id)) {
+        throw Object.assign(new Error('Variant does not belong to this product'), { status: 400 });
+      }
+      keepIds.add(id);
+      await tx.productVariant.update({ where: { id }, data });
+    } else {
+      const created = await tx.productVariant.create({ data: { ...data, productId } });
+      keepIds.add(created.id);
+    }
+  }
+  for (const old of existing) {
+    if (keepIds.has(old.id)) continue;
+    const sold = await tx.invoiceItem.count({ where: { variantId: old.id } });
+    if (sold > 0) {
+      throw Object.assign(
+        new Error(`Variant "${variantLabel(old)}" appears on past invoices and cannot be removed. Set its stock to 0 instead.`),
+        { status: 409 }
+      );
+    }
+    await tx.productVariant.delete({ where: { id: old.id } });
+  }
+  const totalStock = variants.reduce((sum, v) => sum + v.stock, 0);
+  await tx.product.update({ where: { id: productId }, data: { stock: totalStock } });
+  return tx.product.findUnique({
+    where: { id: productId },
+    include: { variants: { orderBy: { id: 'asc' } } },
+  });
+}
+
+// Pulls the optional variants list out of a request body (validated later
+// by normalizeVariants). Returns undefined when not supplied at all, so
+// partial updates that omit it leave variants untouched.
+function extractVariants(body) {
+  if (!body || !('variants' in body)) return undefined;
+  return body.variants;
+}
+
 // GET /api/products?q=search
 router.get('/', async (req, res) => {
   const q = (req.query.q || '').toString().trim();
@@ -133,6 +187,7 @@ router.get('/', async (req, res) => {
       ? { OR: [{ name: { contains: q } }, { barcode: { contains: q } }, { category: { contains: q } }] }
       : undefined,
     orderBy: { name: 'asc' },
+    include: { variants: { orderBy: { id: 'asc' } } },
     take: Math.min(Number(req.query.limit) || 2000, 5000),
     skip: Math.max(Number(req.query.offset) || 0, 0),
   });
@@ -144,6 +199,7 @@ router.get('/low-stock', async (req, res) => {
   const products = await prisma.product.findMany({
     where: { stock: { lte: threshold } },
     orderBy: { stock: 'asc' },
+    include: { variants: { orderBy: { id: 'asc' } } },
   });
   res.json({ threshold, products: products.map((p) => withNfs(req.user, p)) });
 });
@@ -174,7 +230,7 @@ router.get('/image/:name', serveImage);
 
 // GET /api/products/barcode/:barcode — scanner lookup
 router.get('/barcode/:barcode', async (req, res) => {
-  const product = await prisma.product.findUnique({ where: { barcode: req.params.barcode } });
+  const product = await prisma.product.findUnique({ where: { barcode: req.params.barcode }, include: { variants: { orderBy: { id: 'asc' } } } });
   if (!product) return res.status(404).json({ error: 'Product not found' });
   res.json(withNfs(req.user, product));
 });
@@ -210,9 +266,20 @@ router.post('/import', requirePerm('inventory'), express.raw({ type: () => true,
 router.get('/scan/:code', async (req, res) => {
   const code = String(req.params.code).trim();
   if (!code || code.length > 64) return res.status(400).json({ error: 'Invalid code' });
-  let product = await prisma.product.findUnique({ where: { barcode: code } });
-  if (!product) product = await prisma.product.findUnique({ where: { sku: code } });
+  const include = { variants: { orderBy: { id: 'asc' } } };
+  let product = await prisma.product.findUnique({ where: { barcode: code }, include });
+  if (!product) product = await prisma.product.findUnique({ where: { sku: code }, include });
   if (product) return res.json({ type: 'product', product: withNfs(req.user, product) });
+  // Per-variant scan code (e.g. the label on one size/color).
+  const variant = await prisma.productVariant.findUnique({ where: { barcode: code }, include: { product: { include } } });
+  if (variant) {
+    return res.json({
+      type: 'product',
+      product: withNfs(req.user, variant.product),
+      variantId: variant.id,
+      variantLabel: variantLabel(variant),
+    });
+  }
 
   res.status(404).json({ error: 'Nothing matches that code' });
 });
@@ -236,9 +303,47 @@ router.post('/', requirePerm('inventory'), async (req, res) => {
     return res.status(err.status || 400).json({ error: err.message });
   }
   // Permanent NFS identifier, allocated server-side and never reused.
-  data.nfsCode = await allocateNfsCode();
-  const product = await prisma.product.create({ data });
-  res.status(201).json(withNfs(req.user, product));
+  // An admin may instead consume a code reserved from the sidebar QR
+  // (pre-printed label): it must exist, be unused, and the caller must be
+  // admin — NFS codes are admin-only, so a cashier supplying one is refused
+  // rather than silently ignored.
+  const reservedCode =
+    typeof req.body?.reservedNfsCode === 'string' && req.body.reservedNfsCode.trim()
+      ? req.body.reservedNfsCode.trim().toUpperCase()
+      : null;
+  if (reservedCode && !isAdminUser(req.user)) {
+    return res.status(403).json({ error: 'Only an admin can use a reserved NFS code' });
+  }
+  const rawVariants = extractVariants(req.body);
+  try {
+    const product = await prisma.$transaction(async (tx) => {
+      if (reservedCode) {
+        const reserved = await tx.reservedNfsCode.findUnique({ where: { code: reservedCode } });
+        if (!reserved) {
+          throw Object.assign(new Error(`Reserved NFS code ${reservedCode} not found — generate one from the admin sidebar`), { status: 400 });
+        }
+        if (reserved.usedByProductId) {
+          throw Object.assign(new Error(`Reserved NFS code ${reservedCode} was already used`), { status: 409 });
+        }
+        data.nfsCode = reservedCode;
+      } else {
+        data.nfsCode = await allocateNfsCode(tx);
+      }
+      const created = await tx.product.create({ data });
+      if (reservedCode) {
+        await tx.reservedNfsCode.update({
+          where: { code: reservedCode },
+          data: { usedByProductId: created.id, usedAt: new Date() },
+        });
+      }
+      if (rawVariants !== undefined) return syncVariants(tx, created.id, rawVariants);
+      return tx.product.findUnique({ where: { id: created.id }, include: { variants: true } });
+    });
+    res.status(201).json(withNfs(req.user, product));
+  } catch (err) {
+    if (err.code === 'P2002') return res.status(409).json({ error: 'A variant barcode is already in use' });
+    res.status(err.status || 500).json({ error: err.message || 'Could not create product' });
+  }
 });
 
 router.put('/:id', requirePerm('inventory'), async (req, res) => {
@@ -255,17 +360,23 @@ router.put('/:id', requirePerm('inventory'), async (req, res) => {
   } catch (err) {
     return res.status(err.status || 400).json({ error: err.message });
   }
+  const rawVariants = extractVariants(req.body);
   try {
-    const product = await prisma.product.update({ where: { id }, data });
+    const product = await prisma.$transaction(async (tx) => {
+      await tx.product.update({ where: { id }, data });
+      if (rawVariants !== undefined) return syncVariants(tx, id, rawVariants);
+      return tx.product.findUnique({ where: { id }, include: { variants: { orderBy: { id: 'asc' } } } });
+    });
     if ('stock' in data && product.sku) {
       notifyStockChange([{ sku: product.sku, stock: product.stock }]);
     }
     res.json(withNfs(req.user, product));
   } catch (err) {
     if (err.code === 'P2002') {
-      return res.status(409).json({ error: 'SKU already linked to another product' });
+      return res.status(409).json({ error: 'SKU or variant barcode already in use' });
     }
-    res.status(404).json({ error: 'Product not found' });
+    if (err.code === 'P2025') return res.status(404).json({ error: 'Product not found' });
+    res.status(err.status || 500).json({ error: err.message || 'Could not update product' });
   }
 });
 

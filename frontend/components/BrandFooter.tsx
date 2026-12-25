@@ -2,18 +2,21 @@
 
 import { useTranslation } from "@/components/I18nProvider";
 
+// NFS-POS branding with upstream attribution: NFS-POS is built on the
+// open-source NodeDR POS by Raktim Ranjit (AGPL-3.0). The credit link must
+// stay — it is part of the licence attribution, not marketing.
 export function BrandFooter({ className }: { className?: string }) {
   const { t } = useTranslation();
   return (
     <p className={`text-center text-[11px] leading-tight text-foreground/40 ${className ?? ""}`}>
-      {t("brand.developedBy")}{" "}
+      NFS-POS · {t("brand.developedBy")}{" "}
       <a
-        href="https://www.nodedr.com/"
+        href="https://github.com/Raktim94/nodedr-pos"
         target="_blank"
         rel="noopener noreferrer"
         className="font-medium text-foreground/60 hover:text-brand hover:underline"
       >
-        NodeDR Infotech Private Limited
+        NodeDR POS (Raktim Ranjit)
       </a>
     </p>
   );

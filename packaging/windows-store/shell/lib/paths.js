@@ -10,8 +10,8 @@
 const path = require('path');
 
 /**
- * "C:\Program Files\WindowsApps\Nodedr.POS_1.6.2.0_x64__8wekyb3d8bbwe\NodeDRPOS.exe"
- *  -> "Nodedr.POS_8wekyb3d8bbwe"  (PackageFamilyName = Name + "_" + PublisherId)
+ * "C:\Program Files\WindowsApps\NFS-POS.POS_1.6.2.0_x64__8wekyb3d8bbwe\NFSPOS.exe"
+ *  -> "NFS-POS.POS_8wekyb3d8bbwe"  (PackageFamilyName = Name + "_" + PublisherId)
  */
 function packageFamilyFromPath(execPath) {
   const m = /[\\/]WindowsApps[\\/]([^\\/]+)[\\/]/i.exec(String(execPath || ''));
@@ -26,16 +26,16 @@ function resolveDataDir({ env = process.env, execPath = process.execPath, platfo
   const w = path.win32;
   const local = env.LOCALAPPDATA || (env.USERPROFILE && w.join(env.USERPROFILE, 'AppData', 'Local')) || null;
   if (platform !== 'win32' || !local) {
-    return { dir: path.join(env.HOME || '.', '.nodedr-pos'), kind: 'dev', packageFamily: null };
+    return { dir: path.join(env.HOME || '.', '.nfs-pos'), kind: 'dev', packageFamily: null };
   }
   const pfn = packageFamilyFromPath(execPath);
-  if (pfn) return { dir: w.join(local, 'Packages', pfn, 'LocalState', 'NodeDRPOS'), kind: 'package', packageFamily: pfn };
-  return { dir: w.join(local, 'NodeDRPOS'), kind: 'user', packageFamily: null };
+  if (pfn) return { dir: w.join(local, 'Packages', pfn, 'LocalState', 'NFSPOS'), kind: 'package', packageFamily: pfn };
+  return { dir: w.join(local, 'NFSPOS'), kind: 'user', packageFamily: null };
 }
 
 /** Folders an earlier Store version (WebView2 launcher) used. Detection only — never modified. */
 function legacyStoreDataDir(env = process.env) {
-  return env.ProgramData ? path.win32.join(env.ProgramData, 'NodeDRPOS') : null;
+  return env.ProgramData ? path.win32.join(env.ProgramData, 'NFSPOS') : null;
 }
 
 module.exports = { packageFamilyFromPath, resolveDataDir, legacyStoreDataDir };

@@ -1,18 +1,19 @@
-import type { CartItem, Product, ShopSettings } from "./types";
+import type { CartItem, Product, ProductVariant, ShopSettings } from "./types";
 import { round2 } from "./format";
 
 // A product's standing per-product discount (set in Inventory) is applied
 // before anything else — this is the price actually charged for one unit.
 // Mirrors backend/src/lib/pricing.js's `effectivePrice` exactly.
-export function effectivePrice(product: Product): number {
+export function effectivePrice(product: Product, variant?: ProductVariant | null): number {
+  const base = variant?.sellingPrice != null ? variant.sellingPrice : product.sellingPrice;
   const { discountType, discountValue } = product;
-  if (!discountType || !discountValue) return product.sellingPrice;
+  if (!discountType || !discountValue) return base;
   if (discountType === "percent") {
     const pct = Math.min(100, Math.max(0, discountValue));
-    return round2(product.sellingPrice * (1 - pct / 100));
+    return round2(base * (1 - pct / 100));
   }
-  const amt = Math.min(product.sellingPrice, Math.max(0, discountValue));
-  return round2(product.sellingPrice - amt);
+  const amt = Math.min(base, Math.max(0, discountValue));
+  return round2(base - amt);
 }
 
 export interface QuoteInput {
@@ -41,7 +42,7 @@ export interface Quote {
 // total for the on-screen breakup, never added on top of it.
 export function quoteSale({ cart, discountType, discountValue, pointsRedeemed, settings }: QuoteInput): Quote {
   const gstEnabled = !!settings?.gstEnabled;
-  const effectivePrices = cart.map((c) => effectivePrice(c.product));
+  const effectivePrices = cart.map((c) => effectivePrice(c.product, c.variant));
   const bases = cart.map((c, i) => round2(effectivePrices[i] * c.quantity));
   const subtotal = round2(bases.reduce((a, b) => a + b, 0));
 

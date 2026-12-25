@@ -12,7 +12,7 @@ const ROOT = path.join(__dirname, '..');
 const freePort = () => new Promise((res) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
 async function launch() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodedr-proc-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nfs-pos-proc-'));
   assert.equal(ds.prepare({ dataDir: dir, migrationsDir: path.join(ROOT, 'prisma', 'migrations') }).ok, true);
   const port = await freePort();
   const nonce = 'nonce-' + Math.random();

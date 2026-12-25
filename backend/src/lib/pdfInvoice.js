@@ -1,4 +1,4 @@
-// A4 tax invoice PDF (pdfkit). Layout follows nodedr-invoice's invoice
+// A4 tax invoice PDF (pdfkit). Layout follows nfs-pos-invoice's invoice
 // document: business + bill-to header, itemised table, tax breakup, payment
 // QR, serial/warranty table, terms and signature blocks.
 const PDFDocument = require('pdfkit');
@@ -120,7 +120,7 @@ async function buildInvoicePdf({ shop, invoice }) {
     y = drawHeader(y);
 
     invoice.items.forEach((it, i) => {
-      const serialText = it.serials?.length ? `S/N: ${it.serials.map((s) => s.serial).join(', ')}` : '';
+      const serialText = [it.variantLabel, it.serials?.length ? `S/N: ${it.serials.map((s) => s.serial).join(', ')}` : ''].filter(Boolean).join('  ');
       doc.font('Helvetica-Bold').fontSize(9);
       const nameH = doc.heightOfString(it.name, { width: cols[1].w - 8 });
       doc.font('Helvetica').fontSize(7.5);

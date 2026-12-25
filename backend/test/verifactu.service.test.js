@@ -7,7 +7,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const forge = require('node-forge');
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nodedr-vf-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nfs-pos-vf-'));
 process.env.DATABASE_URL = `file:${path.join(dir, 't.db')}`;
 process.env.JWT_SECRET = 'test-secret-test-secret-test-secret';
 process.env.VERIFACTU_PRODUCER_ID = 'U0000000000000000000';

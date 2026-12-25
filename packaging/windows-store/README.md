@@ -1,9 +1,9 @@
 # Windows Store edition — build, test and release
 
-`NodeDRPOS.exe` is an Electron shell. It starts two bundled `node.exe` processes (the existing Express/SQLite backend and the Next.js standalone server), waits until both answer, and shows the app in a normal window. No Docker, no service, no admin rights, no browser.
+`NFSPOS.exe` is an Electron shell. It starts two bundled `node.exe` processes (the existing Express/SQLite backend and the Next.js standalone server), waits until both answer, and shows the app in a normal window. No Docker, no service, no admin rights, no browser.
 
 ```
-NodeDRPOS.exe (Electron) ── window ──▶ gateway 127.0.0.1:1994x  (in the shell process)
+NFSPOS.exe (Electron) ── window ──▶ gateway 127.0.0.1:1994x  (in the shell process)
                                          ├─ /api, /mcp ─▶ backend   node.exe 127.0.0.1:<random>
                                          └─ everything else ─▶ Next.js  node.exe 127.0.0.1:<random>
 ```
@@ -25,15 +25,15 @@ OS prompts/limitations: no UAC and no firewall prompt for normal use. Windows as
 ## Layout of the package
 
 ```
-NodeDRPOS.exe  + Electron files          (x64)
+NFSPOS.exe  + Electron files          (x64)
 resources/app/                           main.js, preload.js, splash.html, lib/
-resources/nodedr/runtime/node.exe        the Node the native addons were installed with
-resources/nodedr/backend/                src, prisma/migrations, production node_modules (no Prisma CLI)
-resources/nodedr/frontend/               Next.js standalone server
+resources/nfs-pos/runtime/node.exe        the Node the native addons were installed with
+resources/nfs-pos/backend/                src, prisma/migrations, production node_modules (no Prisma CLI)
+resources/nfs-pos/frontend/               Next.js standalone server
 Assets/  AppxManifest.xml
 ```
 
-The install folder is never written to. Mutable data is in `%LOCALAPPDATA%\Packages\<PFN>\LocalState\NodeDRPOS`.
+The install folder is never written to. Mutable data is in `%LOCALAPPDATA%\Packages\<PFN>\LocalState\NFSPOS`.
 
 ## Capabilities
 
@@ -54,7 +54,7 @@ $env:NODEDR_MSIX_PUBLISHER_CN  = "<... > Publisher>"
 pwsh packaging\windows-store\build-msix.ps1 -SelfSignForTesting   # -Version 1.6.3 to override
 ```
 
-Outputs in `dist\`: `Nodedr-POS-<v>.0-x64.msix` (local install, signed with a throwaway certificate) and `Nodedr-POS-<v>.0-x64.msixupload` (**upload this to Partner Center**; Microsoft re-signs it, no private certificate is involved). The version is `backend/package.json` + `.0`; it must be higher than the version live in Partner Center, and the identity must not change, otherwise Store updates will not target the existing listing.
+Outputs in `dist\`: `NFS-POS-POS-<v>.0-x64.msix` (local install, signed with a throwaway certificate) and `NFS-POS-POS-<v>.0-x64.msixupload` (**upload this to Partner Center**; Microsoft re-signs it, no private certificate is involved). The version is `backend/package.json` + `.0`; it must be higher than the version live in Partner Center, and the identity must not change, otherwise Store updates will not target the existing listing.
 
 CI (`.github/workflows/build-windows-store.yml`) uses the `NODEDR_MSIX_IDENTITY_NAME` / `NODEDR_MSIX_PUBLISHER_CN` repository secrets. Without them (forks) it builds under a throwaway identity that must never be uploaded.
 
@@ -69,6 +69,6 @@ Not covered by CI and must be checked on real devices: barcode scanner, receipt 
 ## Release checklist
 
 1. Bump `backend/package.json` (and the frontend if changed) — version must exceed Partner Center.
-2. CI green, download the `nodedr-pos-windows-store` artifact.
+2. CI green, download the `nfs-pos-windows-store` artifact.
 3. Run WACK on a clean VM against the `.msix` (the CI run also records a report).
 4. Upload the `.msixupload` in Partner Center. Do not publish until the VM checks above pass.

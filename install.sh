@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-click installer for nodedr-pos.
+# One-click installer for nfs-pos.
 #
 # Run this from the repo root after cloning:
 #   ./install.sh
@@ -54,7 +54,7 @@ port_in_use() {
 
 WANT_PORT="$(grep -m1 '^HOST_PORT=' .env 2>/dev/null | cut -d= -f2- || true)"
 WANT_PORT="${WANT_PORT:-${HOST_PORT:-1994}}"
-OWN_PORT="$(docker port nodedr-pos-frontend 3000/tcp 2>/dev/null | head -1 | sed 's/.*://' || true)"
+OWN_PORT="$(docker port nfs-pos-frontend 3000/tcp 2>/dev/null | head -1 | sed 's/.*://' || true)"
 
 if [ "$WANT_PORT" != "$OWN_PORT" ] && port_in_use "$WANT_PORT"; then
   NEW_PORT="$WANT_PORT"
@@ -71,7 +71,7 @@ fi
 # The SQLite database and the auto-generated session secret persist in the
 # `nodedr-pos_data` Docker volume (declared in docker-compose.yml), which
 # Compose creates automatically — nothing to set up on the host for this.
-echo "Building nodedr-pos images and starting the stack (this can take a few minutes on first run)..."
+echo "Building nfs-pos images and starting the stack (this can take a few minutes on first run)..."
 docker compose up -d --build
 
 # --- 3. Wait for the app to report healthy -----------------------------------
@@ -100,5 +100,5 @@ fi
 
 # --- 4. Done ------------------------------------------------------------------
 echo ""
-echo "nodedr-pos is up and running."
+echo "nfs-pos is up and running."
 echo "Open http://localhost:${HOST_PORT} in your browser to create your admin account and finish shop setup."

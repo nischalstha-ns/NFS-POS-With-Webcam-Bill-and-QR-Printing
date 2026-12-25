@@ -1,6 +1,12 @@
-# NodeDR POS on CasaOS / ZimaOS
+# NFS-POS on CasaOS / ZimaOS
 
-This directory holds the app store manifest and assets that let NodeDR POS
+> ⚠️ **This CasaOS manifest currently installs upstream NodeDR POS**
+> (pre-built `ghcr.io/raktim94/nodedr-pos-*` images), **not NFS-POS** — the
+> NFS layer is not in those images. It is kept for reference until NFS-POS
+> publishes its own images. For NFS-POS today, use the Docker Compose stack
+> in the repository root.
+
+This directory holds the app store manifest and assets that let NFS-POS
 install as a one-click app on [CasaOS](https://casaos.io) and
 [ZimaOS](https://zimaspace.com) (ZimaOS uses the identical `x-casaos`
 compose schema).
@@ -33,18 +39,18 @@ you don't need to wait for this to land in the official app store:
    install method.
 
 **Updating:** admins get an "Update available" banner in the app. Open
-**Settings → Updates → Update now** — the bundled `nodedr-pos-updater`
+**Settings → Updates → Update now** — the bundled `nfs-pos-updater`
 container downloads the new version and restarts the app (about a minute).
 Your data is untouched. (It needs the Docker socket, which is why the
 install form lists it.)
 
 Your data (the SQLite database) persists at
-`/DATA/AppData/nodedr-pos/data` on the CasaOS box, following the same
+`/DATA/AppData/nfs-pos/data` on the CasaOS box, following the same
 convention CasaOS's own backup/restore UI expects for every other app.
 
 ## Why two containers, and why USB device access
 
-NodeDR POS is a two-container app (`backend` + `frontend`), same as the
+NFS-POS is a two-container app (`backend` + `frontend`), same as the
 plain [`docker-compose.yml`](../docker-compose.yml) at the repo root — see
 [Architecture](../README.md#architecture) for why. The manifest declares
 `main: frontend` since that's the browsable service; CasaOS uses this to
@@ -89,7 +95,7 @@ is a deliberate, separate step — not done as part of preparing this
 manifest, since it's a one-way action against someone else's public repo.
 When you're ready:
 
-1. Fork `IceWhaleTech/CasaOS-AppStore` and add a new `Apps/NodeDR-POS/`
+1. Fork `IceWhaleTech/CasaOS-AppStore` and add a new `Apps/NFS-POS/`
    directory containing this directory's `docker-compose.yml`, `icon.png`,
    `thumbnail.png`, and the `screenshot-*.png` files.
 2. Update the `icon:`, `thumbnail:`, and `screenshot_link:` URLs in the
@@ -97,7 +103,7 @@ When you're ready:
    of this one, following the same jsdelivr CDN pattern every other app in
    that store uses:
    ```
-   https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/NodeDR-POS/icon.png
+   https://cdn.jsdelivr.net/gh/IceWhaleTech/CasaOS-AppStore@main/Apps/NFS-POS/icon.png
    ```
 3. Open the PR against `IceWhaleTech/CasaOS-AppStore`. Their own
    `CONTRIBUTING.md` documents the current review checklist — re-check it
@@ -111,26 +117,26 @@ effort best done post-submission rather than guessed at here.
 ## Troubleshooting: "there are ports in use" (port 1994)
 
 CasaOS refuses to install if port 1994 or the container names
-(`nodedr-pos-frontend`, `-backend`, `-updater`) are already taken. The usual
+(`nfs-pos-frontend`, `-backend`, `-updater`) are already taken. The usual
 cause is **orphan containers**: CasaOS has forgotten the app (it is missing
-from `casaos-cli app-management list apps` and `/var/lib/casaos/apps/nodedr-pos`
+from `casaos-cli app-management list apps` and `/var/lib/casaos/apps/nfs-pos`
 is gone) but the old containers are still running, for example after an
 interrupted uninstall or update.
 
 Check:
 
 ```bash
-docker ps -a --filter name=nodedr-pos --format '{{.Names}} {{.Image}} {{.Ports}}'
+docker ps -a --filter name=nfs-pos --format '{{.Names}} {{.Image}} {{.Ports}}'
 ss -ltnp | grep :1994
 ```
 
-Fix (your data lives in `/DATA/AppData/nodedr-pos/data`, a bind mount that
+Fix (your data lives in `/DATA/AppData/nfs-pos/data`, a bind mount that
 survives container removal — back it up first anyway):
 
 ```bash
-cp -a /DATA/AppData/nodedr-pos/data ~/nodedr-pos-data-backup
-docker rm -f nodedr-pos-frontend nodedr-pos-backend nodedr-pos-updater
-docker network rm nodedr-pos_nodedr-pos
+cp -a /DATA/AppData/nfs-pos/data ~/nfs-pos-data-backup
+docker rm -f nfs-pos-frontend nfs-pos-backend nfs-pos-updater
+docker network rm nfs-pos_nfs-pos
 ```
 
-Then install NodeDR POS again from the app store.
+Then install NFS-POS again from the app store.

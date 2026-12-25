@@ -7,7 +7,7 @@
 // destination is baked into the build and so cannot follow a dynamic port) and
 // keeps the cookie/origin model identical to the Docker deployment. It also
 // refuses requests whose Host header is not our own loopback address (DNS
-// rebinding) and answers /__nodedr/ping with the per-launch nonce so the shell
+// rebinding) and answers /__nfs-pos/ping with the per-launch nonce so the shell
 // can prove it is talking to ITS server and not an unrelated service.
 const http = require('http');
 const net = require('net');
@@ -25,7 +25,7 @@ function proxy(req, res, port) {
   );
   up.on('error', () => {
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ error: 'The NodeDR POS service is not responding.' }));
+    res.end(JSON.stringify({ error: 'The NFS-POS service is not responding.' }));
   });
   res.on('close', () => up.destroy());
   req.pipe(up);
@@ -39,9 +39,9 @@ function createGateway({ getBackendPort, getFrontendPort, nonce }) {
       res.writeHead(421, { 'content-type': 'text/plain' });
       return res.end('Misdirected request');
     }
-    if (req.url === '/__nodedr/ping') {
+    if (req.url === '/__nfs-pos/ping') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      return res.end(JSON.stringify({ app: 'nodedr-pos', nonce }));
+      return res.end(JSON.stringify({ app: 'nfs-pos', nonce }));
     }
     proxy(req, res, isApiPath(req.url) ? getBackendPort() : getFrontendPort());
   });
@@ -75,7 +75,7 @@ function createGateway({ getBackendPort, getFrontendPort, nonce }) {
 /** Ask a port who it is. True only if our own nonce answers. */
 function pingNonce(port, nonce, timeoutMs = 1500) {
   return new Promise((resolve) => {
-    const req = http.get({ host: '127.0.0.1', port, path: '/__nodedr/ping', timeout: timeoutMs, headers: { host: `127.0.0.1:${port}` } }, (res) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/__nfs-pos/ping', timeout: timeoutMs, headers: { host: `127.0.0.1:${port}` } }, (res) => {
       let body = '';
       res.on('data', (d) => (body += d));
       res.on('end', () => { try { resolve(JSON.parse(body).nonce === nonce); } catch { resolve(false); } });

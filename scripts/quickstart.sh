@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# nodedr-pos quickstart — macOS & Linux.
+# nfs-pos quickstart — macOS & Linux.
 #
 # Checks whether Docker is installed and running; installs it if not
 # (Docker Desktop via Homebrew on macOS, Docker Engine via the official
 # get.docker.com script on Linux). Does the same for git (Homebrew on macOS,
 # the system package manager on Linux) if it's missing too. Then clones (or
-# updates) nodedr-pos into ./nodedr-pos and runs its installer.
+# updates) nfs-pos into ./nfs-pos and runs its installer.
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Raktim94/nodedr-pos/master/scripts/quickstart.sh | bash
 #
 # Safe to re-run: every step only acts if the previous one didn't already
-# succeed, and an existing ./nodedr-pos checkout is updated in place rather
+# succeed, and an existing ./nfs-pos checkout is updated in place rather
 # than clobbered.
 set -euo pipefail
 
 REPO_URL="https://github.com/Raktim94/nodedr-pos.git"
-REPO_DIR="nodedr-pos"
+REPO_DIR="nfs-pos"
 SUDO=""
 
 install_docker_linux() {
@@ -120,7 +120,7 @@ if ! command -v git >/dev/null 2>&1; then
   esac
 fi
 
-echo "==> Getting nodedr-pos..."
+echo "==> Getting nfs-pos..."
 if [ -d "$REPO_DIR/.git" ]; then
   echo "Existing checkout found in ./$REPO_DIR — updating it instead of re-cloning."
   git -C "$REPO_DIR" pull --ff-only
@@ -129,5 +129,5 @@ else
 fi
 
 cd "$REPO_DIR"
-echo "==> Installing and starting nodedr-pos..."
+echo "==> Installing and starting nfs-pos..."
 $SUDO ./install.sh

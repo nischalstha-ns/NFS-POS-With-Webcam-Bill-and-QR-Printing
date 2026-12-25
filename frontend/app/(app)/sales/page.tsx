@@ -182,7 +182,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
                 <tbody className="divide-y divide-border">
                   {invoice.items.map((it) => (
                     <tr key={it.id}>
-                      <td className="p-2 text-foreground">{it.name}</td>
+                      <td className="p-2 text-foreground">{it.name}{it.variantLabel && <span className="ml-1.5 text-xs text-foreground-muted">({it.variantLabel})</span>}</td>
                       <td className="p-2 text-right text-foreground/70">
                       {it.quantity}
                       {it.unit ? ` ${it.unit}` : ""}

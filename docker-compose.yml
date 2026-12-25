@@ -6,10 +6,15 @@ services:
     # Same name CI publishes (docker-publish.yml). `up --build` still builds
     # from source and tags it with this name; the in-app "Update now" button
     # (see the `updater` service below) pulls the published image under it.
-    image: ghcr.io/raktim94/nodedr-pos-backend:latest
-    container_name: nodedr-pos-backend
+    image: nfs-pos-backend:latest
+    container_name: nfs-pos-backend
     restart: unless-stopped
+    # Low-end friendly caps (2 GB RAM dual-core till): heap + container
+    # limits keep the whole stack inside ~1 GB. Raise via .env on bigger
+    # machines; see docker-compose.lowend.yml for the tightest profile.
+    mem_limit: ${BACKEND_MEM_LIMIT:-448m}
     environment:
+      NODE_OPTIONS: "--max-old-space-size=${BACKEND_HEAP_MB:-256}"
       # Absolute path — do not go back to a ".." relative path here. Prisma's
       # old built-in SQLite engine resolved relative file: URLs relative to
       # schema.prisma's directory, but the better-sqlite3 driver adapter
@@ -91,9 +96,12 @@ services:
         # the backend service over the internal Docker network; never exposed
         # to the browser.
         BACKEND_URL: "http://backend:4000"
-    image: ghcr.io/raktim94/nodedr-pos-frontend:latest
-    container_name: nodedr-pos-frontend
+    image: nfs-pos-frontend:latest
+    container_name: nfs-pos-frontend
     restart: unless-stopped
+    mem_limit: ${FRONTEND_MEM_LIMIT:-512m}
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=${FRONTEND_HEAP_MB:-384}"
     ports:
       - "${HOST_PORT:-1994}:3000"
     depends_on:
@@ -111,12 +119,13 @@ services:
   updater:
     build:
       context: ./updater
-    image: ghcr.io/raktim94/nodedr-pos-updater:latest
-    container_name: nodedr-pos-updater
+    image: nfs-pos-updater:latest
+    container_name: nfs-pos-updater
     restart: unless-stopped
+    mem_limit: 128m
     environment:
       UPDATER_TOKEN: "${UPDATER_TOKEN:-}"
-      TARGET_CONTAINERS: "nodedr-pos-backend,nodedr-pos-frontend"
+      TARGET_CONTAINERS: "nfs-pos-backend,nfs-pos-frontend"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
 
@@ -129,7 +138,7 @@ services:
   # http://<ip>:1994 — see README > Camera scanning over HTTPS.
   caddy:
     image: caddy:2-alpine
-    container_name: nodedr-pos-caddy
+    container_name: nfs-pos-caddy
     restart: unless-stopped
     profiles:
       - https
@@ -168,7 +177,7 @@ services:
   # conditional shell script.)
   cloudflared-quick:
     image: cloudflare/cloudflared:latest
-    container_name: nodedr-pos-cloudflared-quick
+    container_name: nfs-pos-cloudflared-quick
     restart: unless-stopped
     profiles:
       - cloudflare-quick
@@ -178,7 +187,7 @@ services:
 
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: nodedr-pos-cloudflared
+    container_name: nfs-pos-cloudflared
     restart: unless-stopped
     profiles:
       - cloudflare

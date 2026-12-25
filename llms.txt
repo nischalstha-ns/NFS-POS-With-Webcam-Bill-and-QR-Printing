@@ -1,6 +1,6 @@
-# NodeDR POS
+# NFS-POS
 
-> Self-hosted retail point-of-sale by NodeDR: barcode checkout, inventory, returns, customer credit, configurable currencies and GST. A scoped REST API and MCP endpoint let an online store read SKU-linked stock and send click-and-collect orders or bills. Requires the shop to run its own instance.
+> Self-hosted retail point-of-sale by NFS-POS: barcode checkout, inventory, returns, customer credit, configurable currencies and GST. A scoped REST API and MCP endpoint let an online store read SKU-linked stock and send click-and-collect orders or bills. Requires the shop to run its own instance.
 
 ## Integrate
 - [AI integration prompt](https://github.com/Raktim94/nodedr-pos/blob/master/prompts/AI_INTEGRATION_PROMPT.md)
@@ -8,6 +8,6 @@
 - [Custom online store guide](https://github.com/Raktim94/nodedr-pos/blob/master/docs/CUSTOM_STORE.md)
 
 ## Product
-- [Product site](https://pos.nodedr.com/)
+- [Product site](https://pos.nfs-pos.com/)
 - [Repository](https://github.com/Raktim94/nodedr-pos)
-- [NodeDR AI integration catalog](https://www.nodedr.com/ai-integrations)
+- [NFS-POS AI integration catalog](https://www.nfs-pos.com/ai-integrations)

@@ -15,7 +15,7 @@ export interface DisplayState {
   thankYou?: boolean;
 }
 
-export const DISPLAY_CHANNEL = "nodedr-pos-display";
+export const DISPLAY_CHANNEL = "nfs-pos-display";
 
 let lastSent = "";
 let timer: ReturnType<typeof setTimeout> | undefined;

@@ -1,6 +1,9 @@
 {
-  "name": "frontend",
+  "name": "nfs-pos-frontend",
   "version": "1.7.0",
+  "engines": {
+    "node": ">=20.9.0"
+  },
   "private": true,
   "author": "Raktim Ranjit <mail@raktimranjit.com> (https://github.com/Raktim94)",
   "license": "AGPL-3.0-only",

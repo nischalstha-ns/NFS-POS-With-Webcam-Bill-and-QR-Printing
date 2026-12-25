@@ -48,14 +48,14 @@ function checkHealth(url = APP_URL, timeoutMs = 2500) {
 function restartCommand(platform = process.platform, uid = process.getuid?.()) {
   if (platform === 'win32') {
     // Windows services need admin: elevate a single PowerShell restart.
-    return ['powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', "Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Restart-Service NodeDRPOSBackend,NodeDRPOSFrontend'"]];
+    return ['powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', "Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','Restart-Service NFSPOSBackend,NFSPOSFrontend'"]];
   }
   if (platform === 'darwin') {
     // Per-user LaunchAgent (no admin): kickstart -k restarts it.
-    return ['launchctl', ['kickstart', '-k', `gui/${uid}/com.nodedr.pos`]];
+    return ['launchctl', ['kickstart', '-k', `gui/${uid}/com.nfs-pos.pos`]];
   }
   // Linux: the .deb installs a systemd unit; pkexec shows the desktop's own auth dialog.
-  return ['pkexec', ['systemctl', 'restart', 'nodedr-pos.service']];
+  return ['pkexec', ['systemctl', 'restart', 'nfs-pos.service']];
 }
 
 function restart(platform) {

@@ -1,0 +1,20 @@
+# Phase 3 · Point 11: Size/color/custom variants
+
+### Point 11: Size, color and custom variants (optional per product)
+
+- **Review:** Product schema/API, checkout (`lib/checkout.js`), returns restock, ProductModal, POS cart/scan/quote, receipts (HTML/ESC-POS/PDF), sales page.
+- **Current Status:** Done, with per-variant stock (not just a sale attribute).
+- **Design:** New `ProductVariant` table (migration `20261225000000_product_variants`): size, color, customName/customValue (e.g. Fabric: Cotton), optional per-variant barcode, optional price override, own stock. `InvoiceItem.variantId` + `variantLabel` snapshot ("Size L · Red"). Product with no variants sells exactly as before. When variants exist: product stock = sum of variant stocks (server-enforced on every variant sync, so all existing totals/reports stay correct); a sale must pick a variant; variant + product stock both decrement; returns (checkout-netted and standalone) restock both; variant price override feeds pricing server-side and the POS quote preview identically.
+- **Issues Found:**
+  1. (Design risk, handled) Replacing variant sets on product edit could orphan past invoice lines — rows with ids update in place; deleting a variant that appears on past invoices is refused with 409 ("set its stock to 0").
+  2. (Medium, fixed) POS cart identity was product-only — same shirt in M and L would merge into one line. Cart key is now `productId:variantId` everywhere (add, quantity, remove, scale).
+  3. (Medium, fixed) ProductModal sending `variants: []` for a product whose variants weren't loaded would wipe them — payload only includes variants when loaded/added.
+- **Root Cause:** Upstream POS has flat products only; fancy-store clothing needs size/color stock.
+- **Corrections Applied:**
+  - Backend: schema + migration; `lib/variants.js` (label + validation: duplicate label/barcode, max 200, stock/price bounds); products API create/update variant sync in transaction, variants included in list/low-stock/barcode/scan; scan resolves per-variant barcodes to product+variant; checkout validates variant required/belongs/stock, price override, snapshot; returns restock variant.
+  - Frontend: `VariantEditor` in ProductModal (size datalist S–XXL + shoe sizes, quick-add S–XXL, color, custom label/value, stock, price, barcode); `VariantPicker` modal at POS when adding a variant product; variant barcode scan adds directly; cart shows variant chip; quote preview uses variant price; customer display, receipts (HTML/thermal/PDF) and sales page show variant label. Locale keys `variants.*` added to en/es/ne.
+- **Files Modified:** `backend/prisma/schema.prisma`, migration (new), `backend/src/lib/variants.js` (new), `backend/src/routes/products.js`, `backend/src/lib/checkout.js`, `backend/src/routes/returns.js`, receipt libs (3), `backend/test/variants.test.js` (new); frontend types/quote/variants helper, `VariantEditor.tsx` + `pos/VariantPicker.tsx` (new), ProductModal, POS page, sales page, useProducts, locales (3).
+- **Testing:** New backend tests: label/validation unit tests; full HTTP flow — create with variants (stock sum), sale without variant refused (400), variant barcode scan, sale at price override with snapshot, variant+product stock decrement, variant oversell refused (409), return restocks variant, removing sold variant refused (409), plain product unchanged + stray variantId rejected.
+- **Test Results:** Pass — `node --test test/variants.test.js` 2/2. Frontend typecheck pass; full build in point 17 regression. UI click-through on a real device NOT TESTED — owner: add a shirt with sizes, sell one size, check stock + printed bill.
+- **Remaining Issues:** Bulk import doesn't create variants (CSV columns unchanged); purchasing/PO receiving doesn't split by variant (receives into product total — variant stocks then need manual correction); external API/MCP checkout inherits variant requirement (variantId accepted via shared checkout schema, but external product sync doesn't expose variants yet).
+- **Final Assessment:** Complete for product entry + selling + stock + receipts, optional per product, backward compatible.

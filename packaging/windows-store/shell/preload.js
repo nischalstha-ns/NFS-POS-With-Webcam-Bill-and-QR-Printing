@@ -3,7 +3,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 if (location.protocol === 'file:') {
-  contextBridge.exposeInMainWorld('nodedrShell', {
+  contextBridge.exposeInMainWorld('nfs-posShell', {
     onState: (cb) => ipcRenderer.on('shell:state', (_e, s) => cb(s)),
     ready: () => ipcRenderer.send('shell:page-ready'),
     action: (name) => ipcRenderer.invoke('shell:action', name),

@@ -2,7 +2,7 @@
 //   inbound  — signed order webhooks become click-and-collect/delivery orders
 //   outbound — stock changes here are pushed to the store's inventory
 // Webhook verification and payload normalisation follow the approach used in
-// nodedr-invoice's e-commerce service (HMAC over the raw body, per-platform
+// nfs-pos-invoice's e-commerce service (HMAC over the raw body, per-platform
 // header + encoding). Outbound calls are written against the platforms'
 // public REST/GraphQL docs but have NOT been run against a live store from
 // this repo — pilot with a staging store first.

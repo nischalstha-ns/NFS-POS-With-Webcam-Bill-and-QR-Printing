@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#176c45"/>
+  <text x="256" y="248" font-family="Arial, Helvetica, sans-serif" font-size="150" font-weight="700" fill="#ffffff" text-anchor="middle">NFS</text>
+  <g fill="#ffffff">
+    <rect x="116" y="300" width="14" height="96"/><rect x="142" y="300" width="7" height="96"/>
+    <rect x="161" y="300" width="21" height="96"/><rect x="194" y="300" width="7" height="96"/>
+    <rect x="213" y="300" width="14" height="96"/><rect x="239" y="300" width="28" height="96"/>
+    <rect x="279" y="300" width="7" height="96"/><rect x="298" y="300" width="14" height="96"/>
+    <rect x="324" y="300" width="7" height="96"/><rect x="343" y="300" width="21" height="96"/>
+    <rect x="376" y="300" width="14" height="96"/>
+  </g>
+  <text x="256" y="452" font-family="Arial, Helvetica, sans-serif" font-size="44" font-weight="600" letter-spacing="8" fill="#ffffff" text-anchor="middle">POS</text>
+</svg>

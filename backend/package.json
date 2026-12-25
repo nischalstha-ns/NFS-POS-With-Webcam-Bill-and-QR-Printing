@@ -1,6 +1,9 @@
 {
-  "name": "nodedr-pos-backend",
+  "name": "nfs-pos-backend",
   "version": "1.7.0",
+  "engines": {
+    "node": ">=20"
+  },
   "private": true,
   "description": "Offline POS backend: API, SQLite via Prisma, receipt PDF/print generation",
   "author": "Raktim Ranjit <mail@raktimranjit.com> (https://github.com/Raktim94)",

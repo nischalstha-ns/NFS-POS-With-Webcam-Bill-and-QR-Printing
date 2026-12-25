@@ -72,7 +72,7 @@ export function CustomerDisplayLink({ onClose }: { onClose: () => void }) {
               <input readOnly aria-label={t("display.linkAria")} value={url} onFocus={(e) => e.currentTarget.select()} className="mt-1 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-xs" />
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button type="button" variant="secondary" onClick={copy}><Copy className="h-4 w-4" aria-hidden="true" /> {t("display.copyLink")}</Button>
-                <Button type="button" variant="secondary" onClick={() => window.open(url, "nodedr-display", "popup,width=900,height=600")}>
+                <Button type="button" variant="secondary" onClick={() => window.open(url, "nfs-pos-display", "popup,width=900,height=600")}>
                   <ExternalLink className="h-4 w-4" aria-hidden="true" /> {t("display.openPc")}
                 </Button>
               </div>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX } from "lucide-react";
+import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
@@ -25,12 +25,14 @@ import { paymentSoundEnabled, playPaymentConfirmation, setPaymentSoundEnabled } 
 import { resolveScan } from "@/lib/scanResolve";
 import { readScaleKg, scaleSupported } from "@/lib/scale";
 import { SerialPrompt } from "@/components/pos/SerialPrompt";
+import { VariantPicker } from "@/components/pos/VariantPicker";
+import { variantLabel } from "@/lib/variants";
 import { UpiQr } from "@/components/pos/UpiQr";
 import { CustomerDisplayLink } from "@/components/pos/CustomerDisplayLink";
 import { TerminalCharge } from "@/components/pos/TerminalCharge";
 import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
-import type { CartItem, Customer, Invoice, PaymentMethod, Product } from "@/lib/types";
+import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant } from "@/lib/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { settleBill } from "@/lib/settle";
 import { queryKeys } from "@/lib/queryKeys";
@@ -38,6 +40,8 @@ import { queryKeys } from "@/lib/queryKeys";
 const FRACTIONAL_UNITS = ["KGS", "GMS", "LTR", "MLT", "MTR", "CMS", "SQM", "CBM"];
 const isFractional = (p: Product) => !p.trackSerial && !!p.unit && FRACTIONAL_UNITS.includes(p.unit.toUpperCase());
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
+// Cart line identity: same product in two sizes/colors is two lines.
+const cartKey = (i: CartItem) => `${i.product.id}:${i.variant?.id ?? 0}`;
 
 export default function PosPage() {
   const { data: shop } = useShopSettings();
@@ -69,6 +73,7 @@ export default function PosPage() {
   );
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
   const [serialFor, setSerialFor] = useState<Product | null>(null);
+  const [variantFor, setVariantFor] = useState<Product | null>(null);
   const [gstin, setGstin] = useState("");
   const [payCurrency, setPayCurrency] = useState("");
   const [terminalPaymentId, setTerminalPaymentId] = useState<string | null>(null);
@@ -110,8 +115,14 @@ export default function PosPage() {
   });
 
   const addToCart = useCallback(
-    (product: Product, serial?: string) => {
+    (product: Product, serial?: string, variant?: ProductVariant) => {
       setCompletedSale(null);
+      // Size/color products must pick a variant first (unless the scan
+      // already identified one via its variant barcode).
+      if (product.variants && product.variants.length > 0 && !variant) {
+        setVariantFor(product);
+        return;
+      }
       // Serial/IMEI-tracked products are added by unit: scanning an IMEI adds
       // that exact unit; scanning the model's barcode asks for the IMEI(s).
       const asksSerial = Boolean(shop?.serialTracking && product.trackSerial);
@@ -119,22 +130,30 @@ export default function PosPage() {
         setSerialFor(product);
         return;
       }
+      const key = `${product.id}:${variant?.id ?? 0}`;
+      const stockCap = variant ? variant.stock : product.stock;
       setCart((prev) => {
-        const existing = prev.find((item) => item.product.id === product.id);
+        const existing = prev.find((item) => cartKey(item) === key);
         if (asksSerial && serial) {
           if (existing?.serials?.includes(serial)) {
             show(t("pos.serialAlready", { serial }), "error");
             return prev;
           }
-          if (!existing) return [...prev, { product, quantity: 1, serials: [serial] }];
-          return prev.map((i) => (i.product.id === product.id ? { ...i, quantity: i.quantity + 1, serials: [...(i.serials ?? []), serial] } : i));
+          if (!existing) return [...prev, { product, variant, quantity: 1, serials: [serial] }];
+          return prev.map((i) => (cartKey(i) === key ? { ...i, quantity: i.quantity + 1, serials: [...(i.serials ?? []), serial] } : i));
         }
-        if (!existing) return [...prev, { product, quantity: 1 }];
-        if (!shop?.allowNegativeStock && existing.quantity + 1 > product.stock + 1e-9) {
-          show(t("pos.onlyInStock", { count: r3(product.stock), name: product.name }), "error");
+        if (!existing) {
+          if (!shop?.allowNegativeStock && stockCap < 1 - 1e-9) {
+            show(t("pos.onlyInStock", { count: r3(stockCap), name: product.name }), "error");
+            return prev;
+          }
+          return [...prev, { product, variant, quantity: 1 }];
+        }
+        if (!shop?.allowNegativeStock && existing.quantity + 1 > stockCap + 1e-9) {
+          show(t("pos.onlyInStock", { count: r3(stockCap), name: product.name }), "error");
           return prev;
         }
-        return prev.map((item) => (item.product.id === product.id ? { ...item, quantity: r3(item.quantity + 1) } : item));
+        return prev.map((item) => (cartKey(item) === key ? { ...item, quantity: r3(item.quantity + 1) } : item));
       });
     },
     [show, shop?.allowNegativeStock, shop?.serialTracking, t]
@@ -143,11 +162,18 @@ export default function PosPage() {
   const handleScan = useCallback(
     async (code: string) => {
       // One lookup resolves a barcode or an external SKU.
+      let scannedVariant: ProductVariant | undefined;
       const r = await resolveScan<Product, Customer>(code, {
-        product: async (c) => (await api.get<{ type: "product"; product: Product }>(`/products/scan/${encodeURIComponent(c)}`)).product,
+        product: async (c) => {
+          const res = await api.get<{ type: "product"; product: Product; variantId?: number }>(
+            `/products/scan/${encodeURIComponent(c)}`
+          );
+          if (res.variantId) scannedVariant = res.product.variants?.find((v) => v.id === res.variantId);
+          return res.product;
+        },
         customerByCard: (c) => api.get<Customer>(`/customers/by-card/${encodeURIComponent(c)}`),
       });
-      if (r.type === "product") addToCart(r.product);
+      if (r.type === "product") addToCart(r.product, undefined, scannedVariant);
       else if (r.type === "customer") {
         setCustomer(r.customer);
         setCustomerName(r.customer.name);
@@ -235,7 +261,7 @@ export default function PosPage() {
         api.post<Invoice>("/invoices", {
           customerName,
           customerPhone,
-          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, ...(item.serials?.length ? { serials: item.serials } : {}) })),
+          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, ...(item.variant ? { variantId: item.variant.id } : {}), ...(item.serials?.length ? { serials: item.serials } : {}) })),
           discountType,
           discountValue: Number(discountValue) || 0,
           pointsRedeemed: Number(pointsRedeemed) || 0,
@@ -314,14 +340,15 @@ export default function PosPage() {
     },
   });
 
-  function setQuantity(productId: number, qty: number) {
+  function setQuantity(key: string, qty: number) {
     setCart((prev) =>
       prev
         .map((item) => {
-          if (item.product.id !== productId || (item.serials && item.serials.length > 0)) return item;
+          if (cartKey(item) !== key || (item.serials && item.serials.length > 0)) return item;
           const q = r3(qty);
-          if (q > 0 && !shop?.allowNegativeStock && q > item.product.stock + 1e-9) {
-            show(t("pos.onlyInStock", { count: r3(item.product.stock), name: item.product.name }), "error");
+          const cap = item.variant ? item.variant.stock : item.product.stock;
+          if (q > 0 && !shop?.allowNegativeStock && q > cap + 1e-9) {
+            show(t("pos.onlyInStock", { count: r3(cap), name: item.product.name }), "error");
             return item;
           }
           return { ...item, quantity: q };
@@ -329,15 +356,15 @@ export default function PosPage() {
         .filter((item) => item.quantity > 0)
     );
   }
-  const updateQuantity = (productId: number, delta: number) => {
-    const cur = cart.find((i) => i.product.id === productId);
-    if (cur) setQuantity(productId, cur.quantity + delta);
+  const updateQuantity = (key: string, delta: number) => {
+    const cur = cart.find((i) => cartKey(i) === key);
+    if (cur) setQuantity(key, cur.quantity + delta);
   };
 
   async function weigh(productId: number) {
     setScaleBusy(productId);
     try {
-      setQuantity(productId, await readScaleKg());
+      setQuantity(`${productId}:0`, await readScaleKg());
     } catch (e) {
       show(e instanceof Error ? e.message : t("pos.couldNotReadScale"), "error");
     } finally {
@@ -350,7 +377,7 @@ export default function PosPage() {
     postDisplay({
       shopName: shop?.shopName ?? "",
       symbol: sym,
-      lines: cart.map((i) => ({ name: i.product.name, qty: i.quantity, unit: i.product.unit, price: effectivePrice(i.product), total: round2(effectivePrice(i.product) * i.quantity) })),
+      lines: cart.map((i) => ({ name: i.variant ? `${i.product.name} (${variantLabel(i.variant)})` : i.product.name, qty: i.quantity, unit: i.product.unit, price: effectivePrice(i.product, i.variant), total: round2(effectivePrice(i.product, i.variant) * i.quantity) })),
       subtotal: quote.subtotal,
       discount: quote.discountAmount,
       tax: quote.taxAmount,
@@ -422,6 +449,19 @@ export default function PosPage() {
               return serials.length ? [...rest, { product, quantity: serials.length, serials }] : rest;
             });
             setSerialFor(null);
+          }}
+        />
+      )}
+      {variantFor && (
+        <VariantPicker
+          product={variantFor}
+          sym={sym}
+          allowNegativeStock={shop?.allowNegativeStock}
+          onClose={() => setVariantFor(null)}
+          onPick={(variant) => {
+            const product = variantFor;
+            setVariantFor(null);
+            addToCart(product, undefined, variant);
           }}
         />
       )}
@@ -530,9 +570,14 @@ export default function PosPage() {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {cart.map((item) => (
-                    <tr key={item.product.id}>
+                    <tr key={cartKey(item)}>
                       <td className="py-2.5 pr-4 font-medium text-foreground">
                         {item.product.name}
+                        {item.variant && (
+                          <span className="ml-1.5 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">
+                            {variantLabel(item.variant)}
+                          </span>
+                        )}
                         {item.product.unit && <span className="ml-1.5 font-normal text-foreground/40">({item.product.unit})</span>}
                         {item.serials && item.serials.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1">
@@ -558,7 +603,7 @@ export default function PosPage() {
                               step="0.001"
                               aria-label={t("pos.qtyAria", { name: item.product.name })}
                               value={item.quantity}
-                              onChange={(e) => setQuantity(item.product.id, Number(e.target.value) || 0)}
+                              onChange={(e) => setQuantity(cartKey(item), Number(e.target.value) || 0)}
                               className="tabular w-24 rounded-md border border-border bg-surface px-2 py-1 text-sm"
                             />
                             {scaleSupported() && (
@@ -572,7 +617,7 @@ export default function PosPage() {
                             <button
                               type="button"
                               aria-label={t("pos.decreaseAria", { name: item.product.name })}
-                              onClick={() => updateQuantity(item.product.id, -1)}
+                              onClick={() => updateQuantity(cartKey(item), -1)}
                               className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted"
                             >
                               <Minus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -581,7 +626,7 @@ export default function PosPage() {
                             <button
                               type="button"
                               aria-label={t("pos.increaseAria", { name: item.product.name })}
-                              onClick={() => updateQuantity(item.product.id, 1)}
+                              onClick={() => updateQuantity(cartKey(item), 1)}
                               className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted"
                             >
                               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
@@ -590,7 +635,7 @@ export default function PosPage() {
                         )}
                       </td>
                       <td className="py-2.5 pr-4 text-right text-foreground/70">
-                        {money(effectivePrice(item.product))}
+                        {money(effectivePrice(item.product, item.variant))}
                         {item.product.discountType && item.product.discountValue > 0 && (
                           <div className="text-xs text-success">
                             -{item.product.discountType === "percent" ? `${item.product.discountValue}%` : money(item.product.discountValue)}
@@ -601,13 +646,13 @@ export default function PosPage() {
                         <td className="py-2.5 pr-4 text-right text-foreground/50">{item.product.taxRate}%</td>
                       )}
                       <td className="py-2.5 pr-4 text-right font-medium text-foreground">
-                        {money(effectivePrice(item.product) * item.quantity)}
+                        {money(effectivePrice(item.product, item.variant) * item.quantity)}
                       </td>
                       <td className="py-2.5 text-right">
                         <button
                           type="button"
                           aria-label={t("pos.removeAria", { name: item.product.name })}
-                          onClick={() => setCart((p) => p.filter((i) => i.product.id !== item.product.id))}
+                          onClick={() => setCart((p) => p.filter((i) => cartKey(i) !== cartKey(item)))}
                           className="text-foreground/40 hover:text-danger"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
@@ -652,9 +697,18 @@ export default function PosPage() {
             )}
           </Card>
 
-          {/* Returns / exchange */}
-          <Card className="flex flex-col gap-3 p-5">
-            <h2 className="text-base font-semibold text-foreground">{t("pos.returnExchange")}</h2>
+          {/* Exchange / returns — highlighted: a first-class checkout flow,
+              not a buried option. Returned items net against the cart on
+              this same bill; the difference is paid, refunded, kept as
+              store credit, or left as due (server-computed). */}
+          <Card className="flex flex-col gap-3 border-2 border-brand/50 bg-brand/5 p-5">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-brand-foreground">
+                <Repeat className="h-4 w-4" aria-hidden="true" />
+              </span>
+              {t("pos.exchangeTitle")}
+            </h2>
+            <p className="-mt-1 text-xs leading-snug text-foreground-muted">{t("pos.exchangeHint")}</p>
             <ReturnPanel
               sym={sym}
               drafted={returnLines}
@@ -684,6 +738,32 @@ export default function PosPage() {
                   <span className="text-foreground/60">{t("pos.returnTotal")}</span>
                   <span className="text-foreground">- {money(returnTotal)}</span>
                 </div>
+                {cart.length > 0 && (
+                  <div className="mt-1 flex flex-col gap-1 rounded-lg bg-surface p-2.5 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-foreground/60">{t("pos.exchangeNewTotal")}</span>
+                      <span className="text-foreground">{money(quote.total)}</span>
+                    </div>
+                    {(() => {
+                      const diff = round2(quote.total - returnTotal);
+                      if (diff > 0)
+                        return (
+                          <div className="flex items-center justify-between font-semibold">
+                            <span>{t("pos.exchangeDifferencePay")}</span>
+                            <span>{money(diff)}</span>
+                          </div>
+                        );
+                      if (diff < 0)
+                        return (
+                          <div className="flex items-center justify-between font-semibold text-warning">
+                            <span>{t("pos.exchangeDifferenceRefund")}</span>
+                            <span>{money(-diff)}</span>
+                          </div>
+                        );
+                      return <p className="font-semibold text-success">{t("pos.exchangeEven")}</p>;
+                    })()}
+                  </div>
+                )}
               </div>
             )}
             {refundValue > 0 && (

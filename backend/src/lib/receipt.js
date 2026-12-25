@@ -22,7 +22,7 @@ function buildReceiptHtml({ shop, invoice }) {
     .map(
       (it) => `
         <tr>
-          <td>${esc(it.name)}${
+          <td>${esc(it.name)}${it.variantLabel ? `<div class="sub">${esc(it.variantLabel)}</div>` : ''}${
             shop.gstEnabled && shop.showGst && it.taxRate > 0
               ? `<div class="sub">${es ? 'IVA' : 'GST'} @ ${it.taxRate}%</div>`
               : ''

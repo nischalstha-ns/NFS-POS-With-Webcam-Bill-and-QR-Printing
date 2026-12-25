@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-  Builds the NodeDR POS Microsoft Store package: Nodedr-POS-<version>-x64.msix
-  and the Partner Center upload file Nodedr-POS-<version>-x64.msixupload.
+  Builds the NFS-POS Microsoft Store package: NFS-POS-POS-<version>-x64.msix
+  and the Partner Center upload file NFS-POS-POS-<version>-x64.msixupload.
 
 .DESCRIPTION
   Must run on Windows x64 (native Node addons, Electron, makeappx). Does not
   touch the Docker / CasaOS packaging.
 
-  Payload = Electron shell (NodeDRPOS.exe) + bundled node.exe + backend +
+  Payload = Electron shell (NFSPOS.exe) + bundled node.exe + backend +
   Next.js standalone frontend. See packaging/windows-store/README.md.
 
   Package identity is never hardcoded: pass -PackageIdentityName / -PublisherCn
@@ -76,7 +76,7 @@ function Assert-X64($path) {
 
 if (-not $Repack) {
   if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
-  $Res = Join-Path $Stage "resources\nodedr"
+  $Res = Join-Path $Stage "resources\nfs-pos"
   New-Item -ItemType Directory -Force -Path $Stage, $Res | Out-Null
 
   # ---- backend -----------------------------------------------------------
@@ -170,7 +170,7 @@ if (-not $Repack) {
   robocopy $electronDist $Stage /E /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { Die "robocopy of Electron failed ($LASTEXITCODE)" }
   $global:LASTEXITCODE = 0
-  Move-Item (Join-Path $Stage "electron.exe") (Join-Path $Stage "NodeDRPOS.exe")
+  Move-Item (Join-Path $Stage "electron.exe") (Join-Path $Stage "NFSPOS.exe")
   Remove-Item (Join-Path $Stage "resources\default_app.asar") -Force -ErrorAction SilentlyContinue
   $appDir = Join-Path $Stage "resources\app"
   New-Item -ItemType Directory -Force -Path $appDir | Out-Null
@@ -178,8 +178,8 @@ if (-not $Repack) {
   # stamp the shell package version
   $pj = Get-Content (Join-Path $appDir "package.json") -Raw | ConvertFrom-Json; $pj.version = $Version
   ($pj | ConvertTo-Json -Depth 5) | Set-Content (Join-Path $appDir "package.json") -Encoding UTF8
-  Assert-X64 (Join-Path $Stage "NodeDRPOS.exe")
-  Ok "Electron staged as NodeDRPOS.exe (x64)"
+  Assert-X64 (Join-Path $Stage "NFSPOS.exe")
+  Ok "Electron staged as NFSPOS.exe (x64)"
 
   # ---- visual assets + icon ---------------------------------------------------
   Step "Visual assets"
@@ -221,26 +221,26 @@ if (-not $Repack) {
   $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]1)
   $bw.Write([byte]0); $bw.Write([byte]0); $bw.Write([byte]0); $bw.Write([byte]0); $bw.Write([uint16]1); $bw.Write([uint16]32)
   $bw.Write([uint32]$png.Length); $bw.Write([uint32]22); $bw.Write($png); $bw.Flush()
-  $icoPath = Join-Path $OutPath "NodeDRPOS.ico"; [System.IO.File]::WriteAllBytes($icoPath, $ms.ToArray())
+  $icoPath = Join-Path $OutPath "NFSPOS.ico"; [System.IO.File]::WriteAllBytes($icoPath, $ms.ToArray())
   Ok "assets generated from frontend\public\logo.png"
 
   # ---- exe resources + fuses -----------------------------------------------------
   Step "Executable branding and hardening"
   $rcedit = Join-Path $ShellWork "node_modules\rcedit\bin\rcedit-x64.exe"
   if (Test-Path $rcedit) {
-    Run $rcedit @((Join-Path $Stage "NodeDRPOS.exe"), "--set-icon", $icoPath, "--set-version-string", "ProductName", "NodeDR POS",
-      "--set-version-string", "FileDescription", "NodeDR POS", "--set-version-string", "CompanyName", "NODEDR INFOTECH LIMITED",
+    Run $rcedit @((Join-Path $Stage "NFSPOS.exe"), "--set-icon", $icoPath, "--set-version-string", "ProductName", "NFS-POS",
+      "--set-version-string", "FileDescription", "NFS-POS", "--set-version-string", "CompanyName", "NODEDR INFOTECH LIMITED",
       "--set-file-version", $PkgVersion, "--set-product-version", $PkgVersion)
     Ok "icon + version info applied"
   } else { Write-Host "    [warn] rcedit not found; exe keeps the Electron icon" -ForegroundColor Yellow }
   Push-Location $ShellWork
   try {
-    node -e "const f=require('@electron/fuses');f.flipFuses(process.argv[1],{version:f.FuseVersion.V1,strictlyRequireAllFuses:false,[f.FuseV1Options.RunAsNode]:false,[f.FuseV1Options.EnableNodeOptionsEnvironmentVariable]:false,[f.FuseV1Options.EnableNodeCliInspectArguments]:false}).then(()=>console.log('fuses flipped')).catch(e=>{console.error(e);process.exit(1)})" (Join-Path $Stage "NodeDRPOS.exe")
+    node -e "const f=require('@electron/fuses');f.flipFuses(process.argv[1],{version:f.FuseVersion.V1,strictlyRequireAllFuses:false,[f.FuseV1Options.RunAsNode]:false,[f.FuseV1Options.EnableNodeOptionsEnvironmentVariable]:false,[f.FuseV1Options.EnableNodeCliInspectArguments]:false}).then(()=>console.log('fuses flipped')).catch(e=>{console.error(e);process.exit(1)})" (Join-Path $Stage "NFSPOS.exe")
     if ($LASTEXITCODE -ne 0) { Die "flipping Electron fuses failed" }
   } finally { Pop-Location }
-  Assert-X64 (Join-Path $Stage "NodeDRPOS.exe")
-  Assert-X64 (Join-Path $Stage "resources\nodedr\runtime\node.exe")
-  Get-ChildItem (Join-Path $Stage "resources\nodedr\backend\node_modules") -Recurse -Filter *.node -ErrorAction SilentlyContinue | ForEach-Object {
+  Assert-X64 (Join-Path $Stage "NFSPOS.exe")
+  Assert-X64 (Join-Path $Stage "resources\nfs-pos\runtime\node.exe")
+  Get-ChildItem (Join-Path $Stage "resources\nfs-pos\backend\node_modules") -Recurse -Filter *.node -ErrorAction SilentlyContinue | ForEach-Object {
     $m = Get-PEMachine $_.FullName
     if ($m -ne 0x8664) { Die ("native addon {0} is not x64 (0x{1:X4})" -f $_.FullName, $m) }
   }
@@ -257,7 +257,7 @@ Ok "AppxManifest.xml written"
 
 Step "Pack"
 $makeappx = Find-SdkTool "makeappx.exe"
-$MsixName = "Nodedr-POS-$PkgVersion-x64.msix"
+$MsixName = "NFS-POS-POS-$PkgVersion-x64.msix"
 $MsixPath = Join-Path $OutPath $MsixName
 Run $makeappx @("pack", "/d", $Stage, "/p", $MsixPath, "/o")
 Ok "packed $MsixName"
@@ -265,20 +265,20 @@ Ok "packed $MsixName"
 if ($SelfSignForTesting) {
   Step "Self-sign for LOCAL TESTING ONLY (the Store submission is re-signed by Microsoft)"
   $signtool = Find-SdkTool "signtool.exe"
-  $pfx = Join-Path $OutPath "nodedr-pos-test.pfx"
-  $cerPath = Join-Path $OutPath "nodedr-pos-test.cer"
+  $pfx = Join-Path $OutPath "nfs-pos-test.pfx"
+  $cerPath = Join-Path $OutPath "nfs-pos-test.cer"
   if (-not (Test-Path $pfx)) {
-    $cert = New-SelfSignedCertificate -Type Custom -Subject $PublisherCn -KeyUsage DigitalSignature -FriendlyName "NodeDR POS test signing" `
+    $cert = New-SelfSignedCertificate -Type Custom -Subject $PublisherCn -KeyUsage DigitalSignature -FriendlyName "NFS-POS test signing" `
       -CertStoreLocation "Cert:\CurrentUser\My" -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
-    Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString -String "nodedr-pos-test" -Force -AsPlainText) | Out-Null
+    Export-PfxCertificate -Cert $cert -FilePath $pfx -Password (ConvertTo-SecureString -String "nfs-pos-test" -Force -AsPlainText) | Out-Null
     Export-Certificate -Cert $cert -FilePath $cerPath | Out-Null
   }
-  Run $signtool @("sign", "/fd", "SHA256", "/f", $pfx, "/p", "nodedr-pos-test", $MsixPath)
+  Run $signtool @("sign", "/fd", "SHA256", "/f", $pfx, "/p", "nfs-pos-test", $MsixPath)
   Ok "signed with a throwaway certificate ($cerPath) — never ship this one"
 }
 
 # Partner Center upload file: a zip containing the package.
-$upload = Join-Path $OutPath "Nodedr-POS-$PkgVersion-x64.msixupload"
+$upload = Join-Path $OutPath "NFS-POS-POS-$PkgVersion-x64.msixupload"
 if (Test-Path $upload) { Remove-Item $upload -Force }
 $tmpZip = "$upload.zip"
 if (Test-Path $tmpZip) { Remove-Item $tmpZip -Force }

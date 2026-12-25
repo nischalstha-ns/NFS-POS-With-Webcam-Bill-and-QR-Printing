@@ -1,4 +1,4 @@
-// "Is a newer NodeDR POS published?" + "update me now".
+// "Is a newer NFS-POS published?" + "update me now".
 //
 // Latest version = `version` in backend/package.json on the master branch.
 // Docker/CasaOS installs are then only told about it once the matching image
@@ -12,9 +12,9 @@
 // internal Docker network and only with UPDATER_TOKEN.
 const pkg = require('../../package.json');
 
-const REPO = process.env.UPDATE_REPO || 'Raktim94/nodedr-pos';
-const BRANCH = process.env.UPDATE_BRANCH || 'master';
-const IMAGE = process.env.UPDATE_IMAGE || `ghcr.io/${REPO.toLowerCase().split('/')[0]}/nodedr-pos-backend`;
+const REPO = process.env.UPDATE_REPO || 'nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing';
+const BRANCH = process.env.UPDATE_BRANCH || 'main';
+const IMAGE = process.env.UPDATE_IMAGE || `ghcr.io/${REPO.toLowerCase().split('/')[0]}/nfs-pos-backend`;
 const CACHE_MS = 10 * 60 * 1000;
 
 let cache = null; // { at, latest, error }
@@ -147,7 +147,7 @@ async function applyUpdate() {
       signal: AbortSignal.timeout(10000),
     });
   } catch {
-    throw fail('Could not reach the updater container. Is "nodedr-pos-updater" running?', 502);
+    throw fail('Could not reach the updater container. Is "nfs-pos-updater" running?', 502);
   }
   if (res.status === 401) throw fail('The updater rejected the request (UPDATER_TOKEN mismatch)', 502);
   if (res.status === 409) throw fail('An update is already in progress', 409);

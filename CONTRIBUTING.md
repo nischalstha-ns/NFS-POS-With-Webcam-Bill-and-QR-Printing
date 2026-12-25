@@ -1,6 +1,6 @@
-# Contributing to NodeDR POS
+# Contributing to NFS-POS
 
-Thanks for considering a contribution to NodeDR POS — a free, offline-first
+Thanks for considering a contribution to NFS-POS — a free, offline-first
 Point of Sale for small retail shops. This is a small, focused tool with a
 real production surface (Docker/CasaOS and a macOS app, all shipping from
 the same code), so this guide covers
@@ -33,7 +33,7 @@ participating, you agree to uphold it. Report unacceptable behavior to
 
 See [`MAINTAINERS.md`](./MAINTAINERS.md) — Raktim Ranjit is the lead
 maintainer; project copyright is held jointly by
-[Nodedr Infotech Private Limited](https://www.nodedr.com/) and Raktim
+[NFS-POS Infotech Private Limited](https://www.nfs-pos.com/) and Raktim
 Ranjit. By submitting a PR, you agree your contribution is licensed under
 the same [AGPL-3.0](./LICENSE) as the rest of the project; you retain
 copyright on your own contribution.
@@ -65,8 +65,8 @@ way to run two terminals for local dev without Docker.
 ### Option A — Docker (matches production)
 
 ```bash
-git clone https://github.com/Raktim94/nodedr-pos.git
-cd nodedr-pos
+git clone https://github.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing.git
+cd nfs-pos
 ./install.sh
 ```
 
@@ -110,7 +110,7 @@ A real test suite is a good first contribution if you want one.
 ## Project structure
 
 ```
-nodedr-pos/
+nfs-pos/
 ├── docker-compose.yml         # declares the nodedr-pos_data named volume
 ├── install.sh                 # one-command Docker install/upgrade
 ├── docs/screenshots/          # README images
@@ -256,7 +256,7 @@ Check the README's [Features](./README.md#features) list and this repo's
 existing issues first — a good rule of thumb is: does it fit "a single
 shop's offline counter," or does it start requiring a multi-location/
 cloud/subscription model? The latter is explicitly out of scope for this
-project (see [`nodedr-restaurant-pos`](https://github.com/Raktim94/nodedr-restaurant-pos)
+project (see [`nfs-pos-restaurant-pos`](https://github.com/Raktim94/nfs-pos-restaurant-pos)
 and other sister projects for adjacent, larger-scope tools). Small,
 additive proposals (a new report, a new payment method, a new printer
 transport) can go straight to a feature-request issue or a PR.

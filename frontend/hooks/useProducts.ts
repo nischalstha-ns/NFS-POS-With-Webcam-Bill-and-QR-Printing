@@ -23,6 +23,18 @@ export interface ProductInput {
   reorderPoint?: number;
   supplierId?: number | null;
   // Photo: data URL to set, null to remove, omitted to leave unchanged.
+  // Size/color/custom variants; omit to leave untouched on update.
+  reservedNfsCode?: string;
+  variants?: {
+    id?: number;
+    size?: string;
+    color?: string;
+    customName?: string;
+    customValue?: string;
+    barcode?: string;
+    sellingPrice?: number | null;
+    stock?: number;
+  }[];
   image?: string | null;
   // Online-lookup suggestion; the server fetches it (allow-listed hosts only).
   imageUrl?: string;

@@ -30,6 +30,7 @@ const { backfillNfs } = require('./lib/nfs');
 const orderRoutes = require('./routes/orders');
 const displayRoutes = require('./routes/display');
 const codesRoutes = require('./routes/codes');
+const searchRoutes = require('./routes/search');
 const announcementRoutes = require('./routes/announcements');
 const purchasingRoutes = require('./routes/purchasing');
 const emailReportRoutes = require('./routes/emailReports');
@@ -124,6 +125,7 @@ app.use('/api/webhooks', integrationRoutes.hook);
 app.use('/api/announcements', announcementRoutes);
 app.use('/api/display', displayRoutes);
 app.use('/api/codes', codesRoutes);
+app.use('/api/search', searchRoutes);
 app.use('/api/verifactu', verifactuRoutes);
 
 // MCP over Streamable HTTP — authenticated with an API key (Bearer), tools
@@ -148,7 +150,7 @@ app.use((err, req, res, next) => {
 // `netsh advfirewall` calls (which run once, at install time, under the
 // installer's own elevation). Under MSIX, opt in via MANAGE_FIREWALL=1 (set
 // only in the MSIX packaged-service env, never in Docker/Debian/dev/the EXE
-// install, which already gets its rules from nodedr-pos.nsi) and this
+// install, which already gets its rules from nfs-pos.nsi) and this
 // service — which already runs as LocalSystem, so no new elevation is
 // needed — registers the same two rules the installer would have, on every
 // startup. Delete-then-add makes it idempotent; failures are logged, never
@@ -159,8 +161,8 @@ function ensureFirewallRules() {
 
   const frontendPort = process.env.FRONTEND_PORT || '1994';
   const rules = [
-    { name: 'NodeDR POS Web', action: 'allow', port: frontendPort, extra: ['profile=private,domain'] },
-    { name: 'NodeDR POS API (internal only)', action: 'block', port: String(PORT), extra: [] },
+    { name: 'NFS-POS Web', action: 'allow', port: frontendPort, extra: ['profile=private,domain'] },
+    { name: 'NFS-POS API (internal only)', action: 'block', port: String(PORT), extra: [] },
   ];
 
   for (const rule of rules) {
@@ -182,7 +184,7 @@ function ensureFirewallRules() {
 // 127.0.0.1 so the API is never reachable from the network.
 const listenArgs = process.env.HOST ? [PORT, process.env.HOST] : [PORT];
 app.listen(...listenArgs, () => {
-  console.log(`nodedr-pos backend listening on ${process.env.HOST || '0.0.0.0'}:${PORT}`);
+  console.log(`nfs-pos backend listening on ${process.env.HOST || '0.0.0.0'}:${PORT}`);
   // Fill NFS codes for any product that predates the column (idempotent).
   backfillNfs().catch((err) => console.error('NFS backfill failed:', err.message));
   startScheduler();

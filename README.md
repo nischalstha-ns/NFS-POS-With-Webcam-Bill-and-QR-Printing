@@ -1,19 +1,24 @@
 <p align="center">
-  <img src="docs/logo.png" alt="NodeDR POS logo" width="160">
+  <img src="docs/logo.png" alt="NFS-POS logo" width="160">
 </p>
 
-# NodeDR POS: free POS software for small shops
+# NFS-POS: free POS software for small shops
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Docker Compose](https://img.shields.io/badge/deploy-docker%20compose-2496ED?logo=docker&logoColor=white)](docker-compose.yml)
 [![Node](https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white)](backend/Dockerfile)
 [![Offline-first](https://img.shields.io/badge/offline--first-yes-success)](#)
-[![CasaOS / ZimaOS](https://img.shields.io/badge/CasaOS%20%2F%20ZimaOS-one--click%20app-1F6FEB)](casaos/README.md)
+[![CasaOS / ZimaOS](https://img.shields.io/badge/CasaOS%20%2F%20ZimaOS-upstream%20app-1F6FEB)](casaos/README.md)
 
-**[Try NodeDR POS](https://pos.nodedr.com/)** · **[Case study](https://www.raktimranjit.com/projects/nodedr-pos)** · **[Maintainer: Raktim Ranjit](https://www.raktimranjit.com/)**
+> **NFS-POS** is the point-of-sale system for **Nischal Fancy Store**, built on
+> the open-source [NodeDR POS](https://github.com/Raktim94/nodedr-pos) by
+> **Raktim Ranjit** (AGPL-3.0) with an added NFS layer: permanent NFS-001
+> product codes, QR/barcode label printing, size/color variants, exchange at
+> checkout, Nepali language and global search. Upstream credit and licence
+> notices are preserved in [LICENSE](LICENSE), [NOTICE.md](NOTICE.md) and throughout the codebase.
 
 <p align="center">
-  <img src="docs/assets/hero-animated.svg" alt="NodeDR POS: animated overview with an illustrative sample screen" width="100%">
+  <img src="docs/assets/hero-animated.svg" alt="NFS-POS: animated overview with an illustrative sample screen" width="100%">
 </p>
 
 
@@ -35,6 +40,30 @@ label, right from the app.
 Access it at **`http://<machine>:1994`** — from the shop's own machine or any
 tablet/phone on the same network.
 
+## Minimum requirements (low-end tills)
+
+NFS-POS is built to run on an old shop PC:
+
+| | Minimum | Comfortable |
+| --- | --- | --- |
+| RAM | **2 GB** (use the low-end profile below) | 4 GB |
+| CPU | Dual-core (any 64-bit, ~2012+) | Quad-core |
+| Disk | 2 GB free (+ your product photos/backups) | SSD |
+| OS | Windows 10/11 (Docker Desktop), Linux, macOS | — |
+| Network | None for daily use (offline-first); internet only to install/update | — |
+
+On a 2 GB machine start with the low-end profile, which caps heap and
+container memory (backend + frontend + updater stay inside ~770 MB):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.lowend.yml up -d
+```
+
+Optional services (Caddy HTTPS, Cloudflare tunnel) are off by default —
+leave them off on a 2 GB till unless you need phone-camera scanning.
+Measured backend memory: ~220 MB at boot, ~260 MB under sale/search load
+with the low-end heap cap.
+
 ## Integrate with AI Coding Agents
 
 Use [`prompts/AI_INTEGRATION_PROMPT.md`](prompts/AI_INTEGRATION_PROMPT.md) to have a coding agent connect a store or dashboard to this POS (scoped API keys, SKU-linked stock, click-and-collect orders, MCP). See [`AGENTS.md`](AGENTS.md) and [`llms.txt`](llms.txt).
@@ -46,47 +75,48 @@ Use [`prompts/AI_INTEGRATION_PROMPT.md`](prompts/AI_INTEGRATION_PROMPT.md) to ha
 </p>
 
 
-NodeDR POS is a web app that runs on **one machine in your shop** (the "till"
+NFS-POS is a web app that runs on **one machine in your shop** (the "till"
 or a small server). Every phone, tablet or PC on the same Wi-Fi then opens it in
 a browser at `http://<that-machine>:1994`. Pick the option that matches that
 machine:
 
 | I have… | Best option | Needs |
 | --- | --- | --- |
-| 🖥️ **Windows 10 or 11** | [**Microsoft Store app**](https://apps.microsoft.com/store/detail/9N4D0GW2XZ37?cid=DevShareMCLPCS) | nothing else |
-| 🐧 **Ubuntu 24.04 / Debian 12+** (amd64, arm64) | [**One-line installer or .deb**](https://pos.nodedr.com/) — `curl -fsSL https://pos.nodedr.com/install-linux.sh \| sudo bash` | nothing else (sets up Docker) |
-| 🐳 **Docker host, NAS or VPS** | [**One-command Docker Compose install**](#one-click-install) | Docker |
-| 🏠 **CasaOS / ZimaOS box** | [**CasaOS app**](casaos/README.md) | nothing else |
+| 🖥️ **Windows 10 or 11** | **Double-click `NFS-POS.bat`** in this repo (detects Docker, starts the stack, opens the panel) | Docker Desktop |
+| 🐧 **Linux / macOS** | **`./start.sh`** in this repo, or Docker Compose directly | Docker |
+| 🐳 **Docker host, NAS or VPS** | [**Docker Compose install**](#one-click-install) | Docker |
+| 🏠 **CasaOS / ZimaOS box** | [CasaOS app](casaos/README.md) — ⚠️ currently installs **upstream NodeDR POS**, not NFS-POS | nothing else |
 
-These are the supported ways to install NodeDR POS. Standalone Windows, macOS,
-and Linux installer downloads are not distributed. Use Docker Compose on Mac
-or Linux.
+> ⚠️ The Microsoft Store app, the one-line installers at pos.nodedr.com and
+> the CasaOS listing are **upstream NodeDR POS** channels. They do **not**
+> contain the NFS layer. Install NFS-POS from this repository.
 
 ### One-command install (Windows, macOS, or Linux)
 
 Paste the command for your terminal. The quickstart checks requirements,
 installs Docker where supported if it is missing, then downloads and starts
-NodeDR POS. On first use, Windows may ask for one restart while it enables
+NFS-POS. On first use, Windows may ask for one restart while it enables
 WSL2; run the same command again after restarting.
 
 **Windows PowerShell**
 
 ```powershell
-irm https://raw.githubusercontent.com/Raktim94/nodedr-pos/master/scripts/quickstart.ps1 | iex
+# From a clone of this repository:
+.\NFS-POS.bat
 ```
 
 **macOS / Linux Terminal**
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Raktim94/nodedr-pos/master/scripts/quickstart.sh | bash
+# From a clone of this repository:
+./start.sh
 ```
 
 When installation finishes, open <http://localhost:1994>. On another phone,
 tablet, or computer on the same Wi-Fi, open `http://<computer-ip>:1994` using
-the address of the machine running NodeDR POS. On Linux, the installer may
+the address of the machine running NFS-POS. On Linux, the installer may
 need `sudo` to install Docker. On macOS, Homebrew is needed if Docker is not
-already installed. The Microsoft Store and CasaOS app remain the simplest
-options for those platforms.
+already installed. 
 
 For a VPS, copy `.env.example` to `.env`, set
 `FRONTEND_ORIGIN=https://pos.yourdomain.com`, `COOKIE_SECURE=true` and
@@ -95,9 +125,11 @@ app (see [Where to run it](#where-to-run-it)).
 
 ### Updating
 
-Docker and CasaOS installs include a small updater container
-(`nodedr-pos-updater`, see [`updater/`](updater/server.js)). When a newer
-version is published, admins see an **"Update available"** banner in the app.
+Docker installs include a small updater container
+(`nfs-pos-updater`, see [`updater/`](updater/server.js)). The update check
+is **off by default** (offline-first): set `UPDATE_CHECK_ENABLED=true` in
+`.env` to let the backend look for a newer version, after which admins see
+an **"Update available"** banner in the app.
 Go to **Settings → Updates**, click **Update now** and confirm your password —
 the updater downloads that exact version, swaps the two app containers (about
 a minute) and the page reloads. If the download fails (no internet) nothing is
@@ -109,8 +141,10 @@ single-purpose container reachable only over the internal Docker network and
 only with a per-install shared token. There is no default: generate one
 (`openssl rand -hex 32`) and set `UPDATER_TOKEN` in a root `.env` file
 (see `.env.example`) before using in-app updates; until then the updater
-rejects every request and the Update button stays disabled. To update by hand instead:
-`docker compose pull && docker compose up -d`.
+rejects every request and the Update button stays disabled. To update by hand instead, pull the latest code and rebuild the local
+images: `git pull && docker compose up -d --build` (NFS-POS images are
+built locally as `nfs-pos-*:latest`; there is no public NFS-POS registry
+to `docker compose pull` from yet).
 
 ### First launch
 
@@ -128,7 +162,7 @@ rejects every request and the Update button stays disabled. To update by hand in
 Printers, barcode scanners and other hardware: [Hardware setup](#hardware-setup).
 What is verified and what still needs real-device testing: [docs/ROADMAP.md](docs/ROADMAP.md).
 
-## How to use NodeDR POS
+## How to use NFS-POS
 
 Start at the dashboard, then follow this workflow. The [full step-by-step
 tutorial](TUTORIAL.md) includes the complete setup guide and screenshot gallery.
@@ -140,7 +174,7 @@ strong password. Enter your shop name and address, then choose the currency and
 tax options that fit your business. Finish setup to open the dashboard. Company
 and tax details can be changed later in **Settings**.
 
-![NodeDR POS dashboard showing sales, inventory alerts, and online orders](docs/screenshots/dashboard.png)
+![NFS-POS dashboard showing sales, inventory alerts, and online orders](docs/screenshots/dashboard.png)
 
 ### 2. Add products and set stock
 
@@ -239,7 +273,7 @@ All tutorial screenshots are in [`docs/screenshots/`](docs/screenshots/):
 ## Contents
 
 - [Install](#install)
-- [How to use NodeDR POS](#how-to-use-nodedr-pos)
+- [How to use NFS-POS](#how-to-use-nfs-pos)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
@@ -479,7 +513,7 @@ Requires [Docker](https://docs.docker.com/get-docker/) and Docker Compose
 ### One-click install
 
 Use the [one-command installer above](#one-command-install-windows-macos-or-linux)
-to install and start NodeDR POS from PowerShell or a macOS/Linux terminal. It
+to install and start NFS-POS from PowerShell or a macOS/Linux terminal. It
 downloads the project and runs the included setup for you.
 
 If you already cloned the repository and have Docker running, use
@@ -488,7 +522,7 @@ backend to report healthy, and print the URL to open:
 
 ```bash
 git clone https://github.com/Raktim94/nodedr-pos.git
-cd nodedr-pos
+cd nfs-pos
 ./install.sh
 ```
 
@@ -500,7 +534,7 @@ setup), here's exactly what it does, one command at a time:
 ```bash
 # 1. Get the code
 git clone https://github.com/Raktim94/nodedr-pos.git
-cd nodedr-pos
+cd nfs-pos
 
 # 2. Build the backend and frontend images (multi-stage, node:24-alpine).
 #    First run takes a few minutes; later runs are cached and fast.
@@ -1035,9 +1069,9 @@ way.
 To pull the latest code and redeploy:
 
 ```bash
-# 1. Get the latest commits. Run this from inside your nodedr-pos
+# 1. Get the latest commits. Run this from inside your nfs-pos
 #    directory — if you're not already there, cd into it first:
-#    cd nodedr-pos
+#    cd nfs-pos
 git pull
 
 # 2. Rebuild the images and recreate the containers with the new code.
@@ -1092,7 +1126,7 @@ current admin-account-preserving "factory reset" endpoint.
 ## Project structure
 
 ```
-nodedr-pos/
+nfs-pos/
 ├── docker-compose.yml         # declares the nodedr-pos_data named volume
 ├── docs/screenshots/          # README images
 ├── casaos/                    # CasaOS/ZimaOS app store manifest + assets — see casaos/README.md
@@ -1298,7 +1332,7 @@ the [Contributor Covenant](CODE_OF_CONDUCT.md).
 
 ## License
 
-Copyright © 2026 [Nodedr Infotech Private Limited](https://www.nodedr.com/)
+Copyright © 2026 [NFS-POS Infotech Private Limited](https://www.nfs-pos.com/)
 and Raktim Ranjit. Licensed under the
 [GNU Affero General Public License v3.0](LICENSE) (AGPL-3.0). In short:
 you're free to self-host, use, and modify this software for your shop. If
@@ -1313,10 +1347,10 @@ See [`MAINTAINERS.md`](MAINTAINERS.md) for project maintainers.
 
 ## Case study
 
-Read the [NodeDR POS case study](https://www.raktimranjit.com/projects/nodedr-pos) for the product background and design decisions.
+Read the [upstream NodeDR POS case study](https://www.raktimranjit.com/projects/nodedr-pos) for the original product background and design decisions.
 
 Maintainer: [Raktim Ranjit](https://www.raktimranjit.com/)
 
 ## Commercial licence
 
-Licensed under the AGPL-3.0. A [commercial licence](COMMERCIAL-LICENSE.md) is available on request for use without the AGPL obligations. The NodeDR POS name and logo are not covered by the AGPL.
+Licensed under the AGPL-3.0. A [commercial licence](COMMERCIAL-LICENSE.md) is available on request for use without the AGPL obligations. The NFS-POS name and logo are not covered by the AGPL.

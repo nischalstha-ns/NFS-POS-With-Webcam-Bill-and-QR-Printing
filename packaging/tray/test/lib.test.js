@@ -29,6 +29,6 @@ test('checkHealth reflects the backend', async () => {
 
 test('restart command per platform', () => {
   assert.equal(restartCommand('linux')[0], 'pkexec');
-  assert.deepEqual(restartCommand('darwin', 501), ['launchctl', ['kickstart', '-k', 'gui/501/com.nodedr.pos']]);
+  assert.deepEqual(restartCommand('darwin', 501), ['launchctl', ['kickstart', '-k', 'gui/501/com.nfs-pos.pos']]);
   assert.equal(restartCommand('win32')[0], 'powershell.exe');
 });

@@ -1,6 +1,11 @@
-# NodeDR POS for Windows (Microsoft Store edition)
+# Windows (Microsoft Store edition) — upstream NodeDR POS
 
-Install **Nodedr POS** from the Microsoft Store, open it from the Start menu, and it runs in its own window. Nothing else to install: no Docker, Node.js, database, browser setup, PowerShell or ports. It works offline.
+> ⚠️ The Microsoft Store edition is **upstream NodeDR POS**, not NFS-POS:
+> it has no NFS codes, Nepali language, or variants. This page is kept as
+> upstream reference. For NFS-POS on Windows, clone this repository and
+> double-click `NFS-POS.bat` (Docker Desktop required).
+
+Install the upstream app from the Microsoft Store, open it from the Start menu, and it runs in its own window. Nothing else to install: no Docker, Node.js, database, browser setup, PowerShell or ports. It works offline.
 
 ## Store edition vs Docker / self-hosted
 
@@ -20,7 +25,7 @@ The two editions never share files. Installing the Store app does not touch a Do
 ## Where your data lives
 
 ```
-%LOCALAPPDATA%\Packages\<package family name>\LocalState\NodeDRPOS\
+%LOCALAPPDATA%\Packages\<package family name>\LocalState\NFSPOS\
     pos.db          your database
     backups\        automatic copies taken before every database upgrade (last 5 kept)
     recovered\      anything set aside by a recovery, never deleted automatically
@@ -49,24 +54,24 @@ Importing never changes your Docker installation: it only reads from it.
    Stop the backend first so the copy is a consistent snapshot (copying a database that is being written can miss recent sales), copy into a **new, empty** folder, then start it again, even if the copy fails:
 
    ```powershell
-   docker stop nodedr-pos-backend
-   docker cp nodedr-pos-backend:/app/data C:\nodedr-docker-data
-   docker start nodedr-pos-backend
+   docker stop nfs-pos-backend
+   docker cp nfs-pos-backend:/app/data C:\nfs-pos-docker-data
+   docker start nfs-pos-backend
    ```
 
-   (`docker compose stop backend`, `docker compose cp backend:/app/data .\nodedr-docker-data`, `docker compose start backend` works too.) The folder must contain `pos.db`.
+   (`docker compose stop backend`, `docker compose cp backend:/app/data .\nfs-pos-docker-data`, `docker compose start backend` works too.) The folder must contain `pos.db`.
 3. Check the summary (shop name, products, invoices), confirm, and the app restarts with your data. An older database is upgraded automatically, with a backup first.
 
 Staff sign-ins, products, customers, invoices and settings come across. Everyone has to sign in again once.
 
-If you used an earlier Store version of NodeDR POS, the app offers to import its data the first time it starts. The old files are left where they are.
+If you used an earlier Store version of NFS-POS, the app offers to import its data the first time it starts. The old files are left where they are.
 
 ## If it does not start
 
 The window shows what went wrong and offers **Try again**, **Copy support report**, **Open logs folder**, and for a damaged database **Restore from a backup…**. The support report contains versions, paths and recent log lines. It never contains passwords, cookies or business data.
 
 Common causes:
-- *"The database is in use"*: another NodeDR POS window is open (check Task Manager), or security software is scanning the file. Close it and try again.
+- *"The database is in use"*: another NFS-POS window is open (check Task Manager), or security software is scanning the file. Close it and try again.
 - *"This data is from a newer version"*: update the app from the Store; the database is untouched.
 - *Port conflicts*: the app picks a free local port automatically and never connects to anything it did not start.
 

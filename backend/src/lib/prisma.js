@@ -25,6 +25,9 @@ const prisma = new PrismaClient({ adapter });
     'PRAGMA synchronous = NORMAL',
     'PRAGMA busy_timeout = 5000',
     'PRAGMA temp_store = MEMORY',
+    // Page cache cap (negative = KiB). Default 8 MiB keeps a 2 GB till
+    // comfortable; raise SQLITE_CACHE_KB on bigger machines.
+    `PRAGMA cache_size = ${Number(process.env.SQLITE_CACHE_KB) > 0 ? -Math.floor(Number(process.env.SQLITE_CACHE_KB)) : -8000}`,
   ]) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {

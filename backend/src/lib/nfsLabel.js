@@ -2,6 +2,7 @@
 // NFS code) plus the NFS number and the product's own barcode. No external
 // services; everything is generated on the fly.
 const QRCode = require('qrcode');
+const { esc: escapeHtml } = require('./format');
 
 // EAN-13 encoding per ISO/IEC 15420. The first digit selects the L/G parity
 // pattern for the six left digits; the six right digits always use R.
@@ -64,10 +65,6 @@ function ean13Svg(code, { width = 240, height = 80 } = {}) {
   svg += `<text x="${width / 2}" y="${height - 6}" font-family="monospace" font-size="16" text-anchor="middle" fill="#000">${digits}</text>`;
   svg += `</svg>`;
   return svg;
-}
-
-function escapeHtml(s) {
-  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 async function htmlLabelPage({ nfsCode, barcode, name, symbol = '' }) {

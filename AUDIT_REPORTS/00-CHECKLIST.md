@@ -74,30 +74,30 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] Performance basics: boot ≈2.2s w/ migrate, API 11–69ms, static bundle 2.8MB; 2GB hardware NOT TESTED
 - [ ] UI click-testing / webcam / physical printing — NOT TESTED (no browser/printer here; owner device)
 
-## Phase 3 — Owner's 8 features ⏳ PENDING (dependency order)
+## Phase 3 — Features (done 2026-12-25; reports 09–17; NOT pushed — approval needed)
 
-- [ ] 9. Rebrand NodeDR → NFS-POS (name, logo, images, install scripts, update channel; AGPL notices stay)
-- [ ] 10. Nepali language option (locale file + language option wiring)
-- [ ] 11. Size/color variants — product entry + selling (cloth size, color, custom options, optional)
-- [ ] 12. Dynamic sidebar barcode/QR — unique NFS-00x each time, admin panel only
-- [ ] 13. Exchange feature highlighted in POS checkout sidebar
-- [ ] 14. Global search — every word and section, not only sidebar
-- [ ] 15. Low-end support — 2 GB RAM / dual-core tuning (Windows, Linux, app); resource limits, bundle trimming
-- [ ] 16. `.bat` launcher — OS detection, opens panel directly
-- [ ] Hardening carried from Phase 1: CSP headers, Origin-check CSRF defence, webhook SSRF guard, non-root containers, root `.gitignore` + `.env.example`, VERI*FACTU removal decision
-- [ ] Individual report per feature → `09-features.md` (or one file per feature)
+- [x] 09 Rebrand NodeDR POS → NFS-POS (name/logo/README/containers; AGPL + author credit kept; upstream install channels marked) — `09-rebrand.md`
+- [x] 10 Nepali language (नेपाली, full 1393-key parity en/es/ne) — `10-nepali-language.md`
+- [x] 11 Size/color/custom variants, optional per product, per-variant stock + price override, sale/receipt/stock wired — `11-variants.md`
+- [x] 12 Dynamic sidebar NFS QR, admin-only, fresh reserved code per generation, consumed by next product — `12-sidebar-qr.md`
+- [x] 13 Exchange highlighted in POS checkout sidebar (pay extra / refund / due summary) — `13-exchange.md`
+- [x] 14 Global search: every word (multi-word cross-field incl. variants), products/customers/invoices/suppliers + all 13 sections, cashier-safe — `14-global-search.md`
+- [x] 15 Low-end 2 GB/dual-core: heap + container caps, `docker-compose.lowend.yml`, SQLite cache cap, min-requirements doc; backend RSS measured 217→257 MB; real hardware NOT TESTED — `15-low-end.md`
+- [x] 16 `NFS-POS.bat` (Windows, OS/Docker/RAM detection, opens panel) + `start.sh` (Linux/macOS); .bat NOT TESTED on Windows — `16-bat-launcher.md`
+- [x] 17 Regression: backend 113/114 (1 pre-existing VM-only failure), frontend 38/38, build pass (24 routes) — `17-phase3-regression.md`
 
-## Phase 4 — Final proof ⏳ PENDING
+## Phase 4 — Final proof ✅ DONE (2026-12-25)
 
-- [ ] 17. Full regression: rebuild + all tests after Phase 2/3 changes
-- [ ] 18. Documentation audit (README, install, config) for NFS-POS
-- [ ] `FINAL_AUDIT_REPORT.md`: totals, fixed/remaining, security + performance results, build/test summary, verified vs not-tested features with reasons, known limitations, final quality assessment
-- [ ] Push to GitHub only with owner approval
+- [x] 18. Final regression: backend 113/114 (1 VM-environmental), frontend 38/38, build + typecheck pass, lint 9/5 pre-existing, HTTP smoke 15/15, offline spot-check — `18-final-regression.md`
+- [x] 19. Remaining-issues sweep: 8 quick fixes applied+tested, rest deferred with reasons — `19-remaining-issues.md`
+- [x] 20. Documentation audit: README/TUTORIAL/docs/.env.example corrected (upstream channels, opt-in updates, manual update path) — `20-documentation.md`
+- [x] `FINAL_AUDIT_REPORT.md`: totals (88 points, 53+3 issues, Critical/High all fixed), security + performance, verified vs NOT TESTED with owner steps, deployment checklist
+- [x] `PUSH_MANIFEST.txt`: 149 files vs original commit, secret-scanned clean; push to GitHub only with owner approval
 
 ---
 
-## Known NOT TESTED items (carried forward)
+## Known NOT TESTED items (owner hardware — see FINAL_AUDIT_REPORT.md)
 
-- Everything runtime: build, tests, offline behaviour, webcam scanning, bill/label printing, USB printer, 2 GB hardware performance — Phase 2/3 + owner's shop hardware.
-- Dependency vulnerabilities by tooling (`npm audit`) — Phase 2.
+- Webcam scanning, bill/label printing, USB printer, 2 GB hardware, `NFS-POS.bat` on Windows, Docker Compose runtime, Nepali/UI visual checks.
+- Dependency vulnerabilities by tooling (`npm audit` — VM proxy blocks it; run on owner machine/CI).
 - WooCommerce/Shopify live-store integrations — explicitly untested upstream; staging required before any use.

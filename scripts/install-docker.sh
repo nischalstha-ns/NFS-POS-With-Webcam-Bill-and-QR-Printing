@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install Docker Engine on Linux (Ubuntu/Debian), then run nodedr-pos install.sh.
+# Install Docker Engine on Linux (Ubuntu/Debian), then run nfs-pos install.sh.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -56,5 +56,5 @@ else
   exit 0
 fi
 
-echo "==> Running nodedr-pos install.sh..."
+echo "==> Running nfs-pos install.sh..."
 ./install.sh

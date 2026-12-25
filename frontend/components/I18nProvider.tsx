@@ -4,6 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import {
   DEFAULT_LANGUAGE,
   LANGUAGE_COOKIE,
+  LANGUAGE_OPTIONS,
   LANGUAGE_STORAGE_KEY,
   translate,
   type Language,
@@ -44,7 +45,9 @@ export function I18nProvider({
   }, []);
 
   const toggleLanguage = useCallback(() => {
-    setLanguage(language === "en" ? "es" : "en");
+    const codes = LANGUAGE_OPTIONS.map((o) => o.code);
+    const next = codes[(codes.indexOf(language) + 1) % codes.length];
+    setLanguage(next);
   }, [language, setLanguage]);
 
   const t = useCallback(

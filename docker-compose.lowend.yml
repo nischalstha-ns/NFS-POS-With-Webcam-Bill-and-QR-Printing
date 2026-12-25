@@ -1,0 +1,22 @@
+# NFS-POS low-end override for 2 GB RAM / dual-core tills (old shop PCs,
+# mini-PCs, Raspberry-Pi-class boards running Docker).
+#
+#   docker compose -f docker-compose.yml -f docker-compose.lowend.yml up -d
+#
+# Tightens heap + container memory so backend + frontend + updater stay
+# inside ~700 MB, leaving room for the OS and Docker itself. Optional
+# services (Caddy HTTPS, Cloudflare tunnel) are already off by default via
+# profiles in docker-compose.yml — do not enable them on a 2 GB till
+# unless you need phone-camera scanning.
+services:
+  backend:
+    mem_limit: 320m
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=160"
+      SQLITE_CACHE_KB: "4000"
+  frontend:
+    mem_limit: 384m
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=256"
+  updater:
+    mem_limit: 64m

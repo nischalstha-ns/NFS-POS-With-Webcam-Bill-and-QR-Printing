@@ -62,7 +62,7 @@ catches you up.
 * Local desktop client (stdio), on the POS machine:
 
 ```json
-{ "mcpServers": { "nodedr-pos": {
+{ "mcpServers": { "nfs-pos": {
   "command": "node", "args": ["backend/src/mcp/stdio.js"],
   "env": { "NODEDR_API_KEY": "nk_live_…", "DATABASE_URL": "file:./data/pos.db" } } } }
 ```
@@ -79,6 +79,6 @@ Settings → Online stores → Connect. You get a webhook URL and a signing secr
 Stock changes here are pushed back (debounced, one call per SKU per ~2.5 s).
 **Order status is pushed back too:** WooCommerce orders are set to
 `processing` / `completed` / `cancelled` and get a customer note with the
-pickup code when ready; Shopify orders get a `nodedr-packing` / `nodedr-ready` /
-`nodedr-collected` tag (and are cancelled when cancelled here). Needs the
+pickup code when ready; Shopify orders get a `nfs-pos-packing` / `nfs-pos-ready` /
+`nfs-pos-collected` tag (and are cancelled when cancelled here). Needs the
 store's outbound credentials saved on the integration.

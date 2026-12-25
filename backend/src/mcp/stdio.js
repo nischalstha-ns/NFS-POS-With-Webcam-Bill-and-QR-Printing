@@ -21,10 +21,10 @@ async function main() {
     console.error('NODEDR_API_KEY is invalid or revoked.');
     process.exit(1);
   }
-  const server = new McpServer({ name: 'nodedr-pos', version: '1.2.0' });
+  const server = new McpServer({ name: 'nfs-pos', version: '1.2.0' });
   registerTools(server, { apiKey: record, scopes: parseScopes(record.scopes), baseUrl: process.env.PUBLIC_BASE_URL || 'http://localhost:1994' });
   await server.connect(new StdioServerTransport());
-  console.error(`nodedr-pos MCP ready (key "${record.name}")`);
+  console.error(`nfs-pos MCP ready (key "${record.name}")`);
 }
 
 main().catch((err) => {

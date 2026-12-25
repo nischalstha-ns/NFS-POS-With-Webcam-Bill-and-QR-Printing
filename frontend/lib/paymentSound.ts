@@ -2,7 +2,7 @@
 // "Payment received" line, played on the till when the cashier completes a
 // sale. Entirely in the browser (Web Audio + speech synthesis) — no hardware,
 // no network. The on/off choice is a per-device convenience kept in localStorage.
-const KEY = "nodedr-pos-payment-sound";
+const KEY = "nfs-pos-payment-sound";
 
 export function paymentSoundEnabled(): boolean {
   try {

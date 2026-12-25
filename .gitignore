@@ -1,0 +1,31 @@
+# NFS-POS root ignore rules (frontend/ and backend/ have their own too)
+
+# Dependencies and build output
+node_modules/
+.next/
+out/
+dist/
+*.tsbuildinfo
+next-env.d.ts
+
+# Environment files with real values (examples stay tracked)
+.env
+.env.*
+!.env.example
+!frontend/.env.local.example
+!backend/.env.example
+
+# Runtime data — shop database, keys, uploads. Back these up separately,
+# never commit them.
+backend/data/*
+!backend/data/.gitkeep
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Logs and OS/editor noise
+*.log
+.DS_Store
+.idea/
+.vscode/

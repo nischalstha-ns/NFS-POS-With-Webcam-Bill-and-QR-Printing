@@ -12,6 +12,7 @@ const verifactu = require('./verifactu/service');
 const { getSettings } = require('./settings');
 const { lacksStock, quantityByProduct } = require('./stock');
 const { netOfSale, allocateTender } = require('./settlement');
+const { variantLabel } = require('./variants');
 const { httpError } = require('./http');
 const checkoutSchema = z
   .object({
@@ -21,6 +22,9 @@ const checkoutSchema = z
       .array(
         z.object({
           productId: z.number().int().positive(),
+          // Size/color/custom variant being sold. Required when the
+          // product has variants; rejected when it has none.
+          variantId: z.number().int().positive().optional(),
           quantity: qtySchema,
           // IMEI / serial numbers for serial-tracked products — exactly
           // `quantity` of them, each an in-stock unit of that product.
@@ -127,6 +131,7 @@ async function performCheckout(body, ctx = {}) {
 async function collectReturns(tx, returns) {
   let returnValue = 0;
   const restock = new Map();
+  const restockVariants = new Map();
   const returnRecords = [];
   const returnSerials = [];
   for (const grp of returns) {
@@ -151,6 +156,9 @@ async function collectReturns(tx, returns) {
       groupRefund = round2(groupRefund + refund);
       returnValue = round2(returnValue + refund);
       restock.set(invItem.productId, (restock.get(invItem.productId) || 0) + rl.quantity);
+      if (invItem.variantId) {
+        restockVariants.set(invItem.variantId, (restockVariants.get(invItem.variantId) || 0) + rl.quantity);
+      }
       // If IMEIs were recorded on this line, the return must say which ones come back.
       const soldUnits = await tx.serialUnit.findMany({ where: { invoiceItemId: invItem.id, status: 'SOLD' } });
       if (soldUnits.length > 0) {
@@ -171,16 +179,23 @@ async function collectReturns(tx, returns) {
     }
     returnRecords.push({ invoiceId: original.id, customerId: original.customerId, groupRefund, lines, originalItems: original.items });
   }
-  return { returnValue, restock, returnRecords, returnSerials };
+  return { returnValue, restock, restockVariants, returnRecords, returnSerials };
 }
 
 // Loads the products being sold and refuses a line the shop can't cover.
 async function loadSaleLines(tx, settings, items) {
   const productIds = items.map((i) => i.productId);
-  const products = await tx.product.findMany({ where: { id: { in: productIds } } });
+  const products = await tx.product.findMany({
+    where: { id: { in: productIds } },
+    include: { variants: true },
+  });
   const productMap = new Map(products.map((p) => [p.id, p]));
 
   const wanted = quantityByProduct(items);
+  const wantedVariant = new Map();
+  for (const item of items) {
+    if (item.variantId) wantedVariant.set(item.variantId, (wantedVariant.get(item.variantId) || 0) + item.quantity);
+  }
   const lines = [];
   for (const item of items) {
     const product = productMap.get(item.productId);
@@ -188,7 +203,27 @@ async function loadSaleLines(tx, settings, items) {
     if (lacksStock(settings, product.stock, wanted.get(product.id))) {
       throw httpError(`Insufficient stock for "${product.name}" (have ${product.stock}, need ${wanted.get(product.id)})`, 409);
     }
-    lines.push({ product, quantity: item.quantity });
+    let variant = null;
+    if (product.variants.length > 0) {
+      if (!item.variantId) {
+        throw httpError(`"${product.name}" has size/color variants — pick a variant to sell`, 400);
+      }
+      variant = product.variants.find((v) => v.id === item.variantId) || null;
+      if (!variant) throw httpError(`Variant ${item.variantId} does not belong to "${product.name}"`, 400);
+      if (lacksStock(settings, variant.stock, wantedVariant.get(variant.id))) {
+        throw httpError(
+          `Insufficient stock for "${product.name}" (${variantLabel(variant)}) (have ${variant.stock}, need ${wantedVariant.get(variant.id)})`,
+          409
+        );
+      }
+    } else if (item.variantId) {
+      throw httpError(`"${product.name}" has no variants`, 400);
+    }
+    // Variant price override: pricing sees a product copy at the variant
+    // price; everything else (tax, discount, cost) stays the product's.
+    const priced =
+      variant && variant.sellingPrice != null ? { ...product, sellingPrice: variant.sellingPrice } : product;
+    lines.push({ product: priced, quantity: item.quantity, variant });
   }
   return lines;
 }
@@ -310,12 +345,18 @@ async function persistReturns(tx, { returnRecords, refundValue, refundMode, invo
 }
 
 // Returned units go back on the shelf; sold units come off it.
-async function moveStock(tx, { sold, restock }) {
+async function moveStock(tx, { sold, restock, restockVariants }) {
   for (const [productId, qty] of restock) {
     await tx.product.update({ where: { id: productId }, data: { stock: { increment: qty } } });
   }
+  for (const [variantId, qty] of restockVariants || []) {
+    await tx.productVariant.update({ where: { id: variantId }, data: { stock: { increment: qty } } });
+  }
   for (const item of sold) {
     await tx.product.update({ where: { id: item.productId }, data: { stock: { decrement: item.quantity } } });
+    if (item.variantId) {
+      await tx.productVariant.update({ where: { id: item.variantId }, data: { stock: { decrement: item.quantity } } });
+    }
   }
 }
 
@@ -392,7 +433,7 @@ async function performCheckoutOnce(body, ctx = {}) {
 
       assertDiscountAllowed(ctx.user, computed);
 
-      const { returnValue, restock, returnRecords, returnSerials } = await collectReturns(tx, body.returns);
+      const { returnValue, restock, restockVariants, returnRecords, returnSerials } = await collectReturns(tx, body.returns);
 
       // --- Store credit the customer spends on this bill -------------------
       // Capped at the balance AND at what's still owed after returns, so
@@ -482,7 +523,7 @@ async function performCheckoutOnce(body, ctx = {}) {
           apiKeyId: ctx.apiKeyId ?? null,
           cashierName: ctx.cashierName ?? null,
           shiftId: openShift?.id ?? null,
-          items: { create: computed.items.map((it, i) => ({ ...it, warrantyMonths: lines[i].product.warrantyMonths || 0, costPrice: lines[i].product.purchasePrice || 0 })) },
+          items: { create: computed.items.map((it, i) => ({ ...it, warrantyMonths: lines[i].product.warrantyMonths || 0, costPrice: lines[i].product.purchasePrice || 0, variantId: lines[i].variant?.id ?? null, variantLabel: variantLabel(lines[i].variant) })) },
         },
         include: { items: true },
       });
@@ -500,7 +541,7 @@ async function performCheckoutOnce(body, ctx = {}) {
       }
 
       await persistReturns(tx, { returnRecords, refundValue, refundMode, invoiceNumber, settings });
-      await moveStock(tx, { sold: body.items, restock });
+      await moveStock(tx, { sold: body.items, restock, restockVariants });
 
       if (customer) {
         await updateCustomerBalances(tx, { customer, computed, dueAmount, previousDuePaid, refundMode, refundValue, creditApplied });
