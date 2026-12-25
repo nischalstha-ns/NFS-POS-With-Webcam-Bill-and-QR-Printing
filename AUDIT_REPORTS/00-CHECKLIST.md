@@ -104,6 +104,10 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 23. Dynamic NFS QR removed from sidebar, moved to Codes page (`CodesNfsQr`, admin-only, API unchanged); `SidebarNfsQr.tsx` deleted locally (GitHub deletion pending web UI)
 - [x] 24. All logos replaced with owner's NFS monogram (512/180/64 PNGs, favicon, SVG, CasaOS/tray icons); binary upload via GitHub web UI pending; visual check NOT TESTED
 
+## Follow-up — quickstart one-line install on owner's GitHub (2026-12-25)
+
+- [x] 25. `scripts/quickstart.sh` + `quickstart.ps1` repointed from upstream `Raktim94/nodedr-pos` (master) to `nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing` (main); post-clone now runs zero-setup `start.sh` (was `install.sh`, no token/low-end/browser); README one-liners, in-app QuickstartCommand, llms.txt, CasaOS raw URL, install animation repointed; attribution kept; CasaOS/.deb upstream images/releases left (owner publishes none yet, already warned). Stub-tested clone+update+launcher; .ps1 NOT TESTED on Windows — `23-quickstart-own-github.md`
+
 ---
 
 ## Known NOT TESTED items (owner hardware — see FINAL_AUDIT_REPORT.md)

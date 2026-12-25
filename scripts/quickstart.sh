@@ -5,17 +5,19 @@
 # (Docker Desktop via Homebrew on macOS, Docker Engine via the official
 # get.docker.com script on Linux). Does the same for git (Homebrew on macOS,
 # the system package manager on Linux) if it's missing too. Then clones (or
-# updates) nfs-pos into ./nfs-pos and runs its installer.
+# updates) nfs-pos into ./nfs-pos and runs its zero-setup launcher
+# (start.sh: creates .env with a random updater token, starts the stack,
+# opens the panel).
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Raktim94/nodedr-pos/master/scripts/quickstart.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing/main/scripts/quickstart.sh | bash
 #
 # Safe to re-run: every step only acts if the previous one didn't already
 # succeed, and an existing ./nfs-pos checkout is updated in place rather
 # than clobbered.
 set -euo pipefail
 
-REPO_URL="https://github.com/Raktim94/nodedr-pos.git"
+REPO_URL="https://github.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing.git"
 REPO_DIR="nfs-pos"
 SUDO=""
 
@@ -130,4 +132,8 @@ fi
 
 cd "$REPO_DIR"
 echo "==> Installing and starting nfs-pos..."
-$SUDO ./install.sh
+# start.sh is the zero-setup launcher: it re-checks Docker, creates .env
+# with a random per-install UPDATER_TOKEN if missing, picks the low-end
+# profile on small-RAM machines, starts the stack and opens the panel.
+# (install.sh remains as a plain build-and-start alternative.)
+./start.sh

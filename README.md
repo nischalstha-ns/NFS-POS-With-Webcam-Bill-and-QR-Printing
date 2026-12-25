@@ -105,19 +105,22 @@ double-click `NFS-POS.bat` again after restarting; it continues by itself.
 The first time the panel opens it asks you to create your admin account —
 there is no default password.
 
-**Windows PowerShell**
+**Windows PowerShell** — one line, no clone needed (installs WSL2 + Docker
+Engine if missing; one restart may be needed the first time):
 
 ```powershell
-# From a clone of this repository:
-.\NFS-POS.bat
+irm https://raw.githubusercontent.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing/main/scripts/quickstart.ps1 | iex
 ```
 
-**macOS / Linux Terminal**
+**macOS / Linux Terminal** — one line, no clone needed (installs Docker
+and git if missing, clones into `./nfs-pos`, starts everything):
 
 ```sh
-# From a clone of this repository:
-./start.sh
+curl -fsSL https://raw.githubusercontent.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing/main/scripts/quickstart.sh | bash
 ```
+
+Already cloned this repository? Double-click `NFS-POS.bat` (Windows) or
+run `./start.sh` (macOS/Linux) instead — same zero-setup flow.
 
 The launcher opens <http://localhost:1994> for you when the panel is ready.
 On another phone, tablet, or computer on the same Wi-Fi, open
@@ -531,7 +534,7 @@ If you already cloned the repository and have Docker running, use
 backend to report healthy, and print the URL to open:
 
 ```bash
-git clone https://github.com/Raktim94/nodedr-pos.git
+git clone https://github.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing.git nfs-pos
 cd nfs-pos
 ./install.sh
 ```
@@ -543,7 +546,7 @@ setup), here's exactly what it does, one command at a time:
 
 ```bash
 # 1. Get the code
-git clone https://github.com/Raktim94/nodedr-pos.git
+git clone https://github.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing.git nfs-pos
 cd nfs-pos
 
 # 2. Build the backend and frontend images (multi-stage, node:24-alpine).
