@@ -1461,4 +1461,12 @@ export const ne: Record<TranslationKey, string> = {
   "globalSearch.suppliers": "आपूर्तिकर्ता",
   "globalSearch.placeholderAll": "सबै खोज्नुहोस् — सामान, साइज, रङ, ग्राहक, बिल…",
   "globalSearch.noMatchAll": "“{query}” सँग केही मिलेन।",
+  "pwa.installTitle": "NFS-POS लाई एपको रूपमा इन्स्टल गर्नुहोस्",
+  "pwa.installHint": "फुल-स्क्रिन बिलिङ र तुरुन्त खुल्ने बनाउन यो डिभाइसमा थप्नुहोस्। डाटा पसलकै डिभाइसमा रहन्छ।",
+  "pwa.install": "इन्स्टल गर्नुहोस्",
+  "pwa.dismiss": "अहिले होइन",
+  "pwa.updateTitle": "NFS-POS को नयाँ संस्करण तयार छ",
+  "pwa.update": "अपडेट गर्न रिलोड गर्नुहोस्",
+  "pwa.backendDown": "ब्याकेन्ड जडान भएको छैन — पसलको डिभाइस भेटिएन। त्यो अन छ र यो डिभाइस एउटै Wi-Fi मा छ कि छैन जाँच गर्नुहोस्। फेरि जडान भएपछि बिलिङ आफैँ सुरु हुन्छ।",
+  "pwa.backendRetry": "फेरि प्रयास गर्नुहोस्",
 };

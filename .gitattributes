@@ -1,0 +1,9 @@
+# Line endings per OS: batch/PowerShell need CRLF, shell needs LF.
+# Without this, a Windows clone with autocrlf can break start.sh and a
+# Linux checkout can break NFS-POS.bat.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.sh  text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

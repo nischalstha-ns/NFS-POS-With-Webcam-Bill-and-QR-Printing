@@ -19,7 +19,44 @@ const STORE_BUILD = process.env.NODEDR_STORE_BUILD === "1";
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // gzip/brotli for HTML/JS/CSS on the standalone server (default on;
+  // stated explicitly so the PWA shell stays small on slow shop Wi-Fi).
+  compress: true,
   ...(STORE_BUILD ? { images: { unoptimized: true } } : {}),
+  async headers() {
+    return [
+      {
+        // Service worker must never be HTTP-cached, or updates stall.
+        source: "/sw.js",
+        headers: [
+          { key: "Cache-Control", value: "no-cache, no-store, must-revalidate" },
+          { key: "Service-Worker-Allowed", value: "/" },
+        ],
+      },
+      {
+        source: "/manifest.webmanifest",
+        headers: [
+          { key: "Content-Type", value: "application/manifest+json" },
+          { key: "Cache-Control", value: "public, max-age=3600" },
+        ],
+      },
+      {
+        // PWA icons/logo: stable names, week-long cache + SW precache.
+        source: "/:file(icon-192.png|icon-512.png|icon-maskable-512.png|logo.png|logo.svg)",
+        headers: [{ key: "Cache-Control", value: "public, max-age=604800, stale-while-revalidate=86400" }],
+      },
+      {
+        source: "/offline.html",
+        headers: [{ key: "Cache-Control", value: "public, max-age=3600" }],
+      },
+      {
+        // Hashed build assets are immutable (Next sets this too; explicit
+        // here so the intent survives framework default changes).
+        source: "/_next/static/:path*",
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      },
+    ];
+  },
   async rewrites() {
     return [
       {

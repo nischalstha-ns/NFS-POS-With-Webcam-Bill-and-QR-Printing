@@ -115,3 +115,12 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - Webcam scanning, bill/label printing, USB printer, 2 GB hardware, `NFS-POS.bat` on Windows, Docker Compose runtime, Nepali/UI visual checks.
 - Dependency vulnerabilities by tooling (`npm audit` — VM proxy blocks it; run on owner machine/CI).
 - WooCommerce/Shopify live-store integrations — explicitly untested upstream; staging required before any use.
+
+## Follow-up — PWA + cross-OS (2026-12-25)
+
+- [x] 26. PWA analysis: manifest was customer-portal ("My receipts"), SW registered only on `/me`, no install/update UI, no theme-color — `24-pwa-and-cross-os.md`
+- [x] 27. Caching/secure-context/Vercel analysis: no cache headers; hosted shell failed silently; LAN install needs Caddy HTTPS profile
+- [x] 28. PWA core: NFS-POS manifest + maskable icons, SW v2 (shell precache, offline page, /api network-only + 503 JSON, consent-based updates), `PwaManager` install/update/backend-down banners, en/es/ne parity 1403; frontend tests 41/41, build pass; device install NOT TESTED
+- [x] 29. Cache headers + compression verified by curl on prod standalone server (SW no-store, static immutable, gzip)
+- [x] 30. Backend-local clarity: health-poll banner (also Vercel state), README "Install as an app (PWA)" per-OS steps
+- [x] 31. Cross-OS: `.gitattributes` line endings, AGENTS.md branch master→main; real-OS Docker NOT TESTED

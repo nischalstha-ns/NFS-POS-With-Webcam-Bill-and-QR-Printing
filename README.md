@@ -172,6 +172,61 @@ to `docker compose pull` from yet).
    It is **off by default**; when on, the IMEI is asked **when you sell** a product (nothing is entered into stock beforehand).
 5. *Optional:* connect your online store (**Settings → Online stores / Integrations**) — see [docs/API.md](docs/API.md).
 
+### Install as an app (PWA) — Windows, macOS, Linux, Android, iOS
+
+NFS-POS is an installable **Progressive Web App**. The **backend installs
+and runs only on the local shop device** (the till PC / mini-PC / NAS);
+every counter screen — that same PC, a laptop, a tablet, a phone — just
+installs the PWA shell and talks to the shop device over your Wi-Fi.
+Billing data never leaves the shop.
+
+The PWA uses the browser cache properly: the app shell and static assets
+are cached by a service worker, so the installed app opens instantly and
+shows a clear offline screen if the shop device is unreachable. **API
+data is never cached** — sales, stock and login are always live.
+
+**Where install works (secure-context rule):** browsers only offer PWA
+install on `https://` origins or `http://localhost`. That means:
+
+- **On the shop device itself** — open `http://localhost:1994`, install
+  works immediately on every OS.
+- **On other devices over the LAN** — plain `http://<lan-ip>:1994` will
+  *not* offer install (and blocks the camera). Turn on the bundled HTTPS
+  front door, then open `https://<lan-ip>` on the other device:
+
+  ```bash
+  docker compose --profile https up -d
+  ```
+
+  Caddy's certificate is self-signed, so each device shows a one-time
+  "not trusted" warning to accept. After accepting, Chrome/Edge offer
+  install and the camera works. See
+  [Camera scanning over HTTPS](#camera-scanning-over-https) for details
+  and the no-warning Cloudflare Tunnel alternative.
+
+**Install steps per OS** (after opening the app as above):
+
+- **Windows (Chrome/Edge):** click the install icon in the address bar,
+  or the in-app "Install NFS-POS as an app" banner → **Install**. It gets
+  a Start-menu entry and its own window.
+- **macOS (Chrome/Edge):** install icon in the address bar → **Install**.
+  Safari: **File → Add to Dock**.
+- **Linux (Chrome/Edge/Chromium):** install icon in the address bar →
+  **Install**. It appears in the app launcher.
+- **Android (Chrome):** in-app install banner, or menu **⋮ → Install app /
+  Add to Home screen**.
+- **iPhone/iPad (Safari):** **Share → Add to Home Screen → Add**. (iOS has
+  no automatic install prompt; this manual step is Apple's rule.)
+
+**Updates:** when a new version is deployed, the installed app shows
+"A new version of NFS-POS is ready" — tap **Reload to update** when no
+checkout is in progress.
+
+**Hosted shell (e.g. Vercel):** the frontend can be hosted online as a
+demo shell, but without the shop backend it cannot log in or bill — it
+now says so clearly ("Backend not connected") instead of failing
+mysteriously. Real billing always runs on the shop device.
+
 Printers, barcode scanners and other hardware: [Hardware setup](#hardware-setup).
 What is verified and what still needs real-device testing: [docs/ROADMAP.md](docs/ROADMAP.md).
 

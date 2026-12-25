@@ -1461,4 +1461,12 @@ export const es: Record<TranslationKey, string> = {
   "globalSearch.suppliers": "Proveedores",
   "globalSearch.placeholderAll": "Busca todo: productos, tallas, colores, clientes, facturas…",
   "globalSearch.noMatchAll": "Nada coincide con «{query}».",
+  "pwa.installTitle": "Instalar NFS-POS como aplicación",
+  "pwa.installHint": "Añádela a este dispositivo para facturar a pantalla completa y abrir al instante. Los datos quedan en el equipo de la tienda.",
+  "pwa.install": "Instalar",
+  "pwa.dismiss": "Ahora no",
+  "pwa.updateTitle": "Hay una nueva versión de NFS-POS",
+  "pwa.update": "Recargar para actualizar",
+  "pwa.backendDown": "Sin conexión con el servidor: no se alcanza el equipo de la tienda. Comprueba que esté encendido y que este dispositivo esté en la misma Wi-Fi. La facturación se reanuda sola al reconectar.",
+  "pwa.backendRetry": "Reintentar",
 };

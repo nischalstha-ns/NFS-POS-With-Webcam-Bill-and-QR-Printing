@@ -1459,6 +1459,14 @@ export const en = {
   "globalSearch.suppliers": "Suppliers",
   "globalSearch.placeholderAll": "Search everything — products, sizes, colors, customers, bills…",
   "globalSearch.noMatchAll": "Nothing matches “{query}”.",
+  "pwa.installTitle": "Install NFS-POS as an app",
+  "pwa.installHint": "Add it to this device for full-screen billing and instant opening. Data stays on the shop device.",
+  "pwa.install": "Install",
+  "pwa.dismiss": "Not now",
+  "pwa.updateTitle": "A new version of NFS-POS is ready",
+  "pwa.update": "Reload to update",
+  "pwa.backendDown": "Backend not connected — the shop device is unreachable. Check it is switched on and this device is on the same Wi-Fi. Billing resumes automatically when it reconnects.",
+  "pwa.backendRetry": "Retry",
 } as const;
 
 export type TranslationKey = keyof typeof en;

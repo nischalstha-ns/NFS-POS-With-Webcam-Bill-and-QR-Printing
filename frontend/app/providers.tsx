@@ -7,6 +7,7 @@ import { AuthGate } from "@/components/AuthGate";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { PasswordConfirmProvider } from "@/components/PasswordConfirm";
 import { I18nProvider } from "@/components/I18nProvider";
+import { PwaManager } from "@/components/PwaManager";
 import type { Language } from "@/lib/i18n";
 
 export function Providers({ children, initialLanguage }: { children: React.ReactNode; initialLanguage: Language }) {
@@ -19,6 +20,7 @@ export function Providers({ children, initialLanguage }: { children: React.React
           <ToastProvider>
             <PasswordConfirmProvider>
               <AuthGate>{children}</AuthGate>
+              <PwaManager />
             </PasswordConfirmProvider>
           </ToastProvider>
         </QueryClientProvider>
