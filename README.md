@@ -83,7 +83,7 @@ machine:
 | I have… | Best option | Needs |
 | --- | --- | --- |
 | 🖥️ **Windows 10 or 11** | **Double-click `NFS-POS.bat`** — it installs Docker Desktop automatically if missing, creates settings, starts everything and opens the panel. No manual setup. | nothing (internet on first run) |
-| 🐧 **Linux / macOS** | **`./start.sh`** — installs Docker automatically if missing, creates settings, starts everything and opens the panel | nothing (internet on first run; macOS auto-install needs Homebrew) |
+| 🐧 **Linux / macOS** | **`bash start.sh`** — installs Docker automatically if missing, creates settings, starts everything and opens the panel | nothing (internet on first run; macOS auto-install needs Homebrew) |
 | 🐳 **Docker host, NAS or VPS** | [**Docker Compose install**](#one-click-install) | Docker |
 | 🏠 **CasaOS / ZimaOS box** | [CasaOS app](casaos/README.md) — ⚠️ currently installs **upstream NodeDR POS**, not NFS-POS | nothing else |
 
@@ -120,7 +120,7 @@ curl -fsSL https://raw.githubusercontent.com/nischalstha-ns/NFS-POS-With-Webcam-
 ```
 
 Already cloned this repository? Double-click `NFS-POS.bat` (Windows) or
-run `./start.sh` (macOS/Linux) instead — same zero-setup flow.
+run `bash start.sh` (macOS/Linux) instead — same zero-setup flow.
 
 The launcher opens <http://localhost:1994> for you when the panel is ready.
 On another phone, tablet, or computer on the same Wi-Fi, open
@@ -128,7 +128,7 @@ On another phone, tablet, or computer on the same Wi-Fi, open
 On Linux, the launcher may ask for your `sudo` password to install Docker
 (one time). On macOS, Homebrew is needed if Docker is not already installed.
 Daily use after the first run is fully offline — just double-click
-`NFS-POS.bat` / run `./start.sh` again.
+`NFS-POS.bat` / run `bash start.sh` again.
 
 For a VPS, copy `.env.example` to `.env`, set
 `FRONTEND_ORIGIN=https://pos.yourdomain.com`, `COOKIE_SECURE=true` and

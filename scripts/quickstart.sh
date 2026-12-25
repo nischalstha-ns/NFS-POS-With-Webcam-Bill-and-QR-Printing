@@ -136,4 +136,4 @@ echo "==> Installing and starting nfs-pos..."
 # with a random per-install UPDATER_TOKEN if missing, picks the low-end
 # profile on small-RAM machines, starts the stack and opens the panel.
 # (install.sh remains as a plain build-and-start alternative.)
-./start.sh
+bash ./start.sh
