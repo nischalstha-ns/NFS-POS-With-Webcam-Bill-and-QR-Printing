@@ -35,7 +35,6 @@ import { useMe } from "@/hooks/useAuth";
 import { useLowStock } from "@/hooks/useProducts";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { BrandFooter } from "@/components/BrandFooter";
-import { SidebarNfsQr } from "@/components/SidebarNfsQr";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { UpdateBanner } from "@/components/UpdateBanner";
@@ -124,7 +123,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-screen flex-1 flex-col lg:flex-row">
       <header className="flex items-center justify-between border-b border-border-subtle bg-surface px-4 py-3 lg:hidden">
         <div className="flex items-center gap-2">
-          <Image src="/logo.png" alt="" width={28} height={28} className="h-7 w-7 shrink-0 rounded-full" aria-hidden="true" />
+          <Image src="/logo.png" alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" aria-hidden="true" />
           <span className="truncate font-semibold text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>
         <div className="flex items-center gap-1">
@@ -165,7 +164,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex items-center gap-2.5 border-b border-border-subtle px-5 py-5">
           <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft">
-            <Image src="/logo.png" alt="" width={22} height={22} className="h-[22px] w-[22px] rounded-md" aria-hidden="true" />
+            <Image src="/logo.png" alt="" width={22} height={22} className="h-[22px] w-[22px] object-contain" aria-hidden="true" />
           </span>
           <span className="truncate font-semibold tracking-tight text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>
@@ -194,7 +193,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-        {isAdmin(me) && <SidebarNfsQr />}
         <div className="border-t border-border-subtle p-3">
           {me && (
             <div className="mb-2 px-3 py-1.5">

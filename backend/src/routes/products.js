@@ -134,9 +134,20 @@ function normalizeDiscount(data) {
 // existing rows missing from the list are deleted — refused with 409 if a
 // past sale references them. Product.stock becomes the sum of variant
 // stocks so every existing total/report stays correct.
-async function syncVariants(tx, productId, rawList) {
+async function syncVariants(tx, productId, rawList, fallbackStock) {
   const variants = normalizeVariants(rawList);
   const existing = await tx.productVariant.findMany({ where: { productId } });
+  // Empty list on a product that never had variants is NOT "set stock to
+  // the sum of nothing" — the product form always sends `variants: []`
+  // for plain products, and overwriting stock with 0 here silently wiped
+  // every stock create/edit from the Inventory page. Leave stock as the
+  // create/update payload set it.
+  if (variants.length === 0 && existing.length === 0) {
+    return tx.product.findUnique({
+      where: { id: productId },
+      include: { variants: { orderBy: { id: 'asc' } } },
+    });
+  }
   const existingIds = new Set(existing.map((v) => v.id));
   const keepIds = new Set();
   for (const v of variants) {
@@ -163,7 +174,13 @@ async function syncVariants(tx, productId, rawList) {
     }
     await tx.productVariant.delete({ where: { id: old.id } });
   }
-  const totalStock = variants.reduce((sum, v) => sum + v.stock, 0);
+  // Removing every variant: the product becomes plain again, so its stock
+  // is the payload's stock field when supplied, else the previous variant
+  // total (units don't vanish just because size/color tracking stopped).
+  const totalStock =
+    variants.length === 0
+      ? (fallbackStock ?? existing.reduce((sum, v) => sum + v.stock, 0))
+      : variants.reduce((sum, v) => sum + v.stock, 0);
   await tx.product.update({ where: { id: productId }, data: { stock: totalStock } });
   return tx.product.findUnique({
     where: { id: productId },
@@ -303,7 +320,7 @@ router.post('/', requirePerm('inventory'), async (req, res) => {
     return res.status(err.status || 400).json({ error: err.message });
   }
   // Permanent NFS identifier, allocated server-side and never reused.
-  // An admin may instead consume a code reserved from the sidebar QR
+  // An admin may instead consume a code reserved from the Codes page QR
   // (pre-printed label): it must exist, be unused, and the caller must be
   // admin — NFS codes are admin-only, so a cashier supplying one is refused
   // rather than silently ignored.
@@ -320,7 +337,7 @@ router.post('/', requirePerm('inventory'), async (req, res) => {
       if (reservedCode) {
         const reserved = await tx.reservedNfsCode.findUnique({ where: { code: reservedCode } });
         if (!reserved) {
-          throw Object.assign(new Error(`Reserved NFS code ${reservedCode} not found — generate one from the admin sidebar`), { status: 400 });
+          throw Object.assign(new Error(`Reserved NFS code ${reservedCode} not found — generate one from the Codes page`), { status: 400 });
         }
         if (reserved.usedByProductId) {
           throw Object.assign(new Error(`Reserved NFS code ${reservedCode} was already used`), { status: 409 });
@@ -336,7 +353,7 @@ router.post('/', requirePerm('inventory'), async (req, res) => {
           data: { usedByProductId: created.id, usedAt: new Date() },
         });
       }
-      if (rawVariants !== undefined) return syncVariants(tx, created.id, rawVariants);
+      if (rawVariants !== undefined) return syncVariants(tx, created.id, rawVariants, data.stock);
       return tx.product.findUnique({ where: { id: created.id }, include: { variants: true } });
     });
     res.status(201).json(withNfs(req.user, product));
@@ -361,10 +378,22 @@ router.put('/:id', requirePerm('inventory'), async (req, res) => {
     return res.status(err.status || 400).json({ error: err.message });
   }
   const rawVariants = extractVariants(req.body);
+  // A stock-only update (Inventory "adjust stock") on a variant product
+  // would desync Product.stock from the variant stocks the POS actually
+  // sells against, and the next variant save would silently overwrite it.
+  // Refuse with a clear message; adjust per variant instead.
+  if (rawVariants === undefined && 'stock' in data) {
+    const variantCount = await prisma.productVariant.count({ where: { productId: id } });
+    if (variantCount > 0) {
+      return res.status(409).json({
+        error: 'This product has size/color variants — adjust stock per variant, not as a single total',
+      });
+    }
+  }
   try {
     const product = await prisma.$transaction(async (tx) => {
       await tx.product.update({ where: { id }, data });
-      if (rawVariants !== undefined) return syncVariants(tx, id, rawVariants);
+      if (rawVariants !== undefined) return syncVariants(tx, id, rawVariants, data.stock);
       return tx.product.findUnique({ where: { id }, include: { variants: { orderBy: { id: 'asc' } } } });
     });
     if ('stock' in data && product.sku) {

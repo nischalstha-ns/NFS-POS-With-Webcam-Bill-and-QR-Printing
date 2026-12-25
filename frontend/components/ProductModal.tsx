@@ -122,7 +122,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
   // (edit) or the user added rows (add) — sending [] for a product whose
   // variants weren't loaded would wipe them.
   const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>(() => variantDraftsFrom(product));
-  // Reserved NFS code (admin sidebar QR) to consume on create.
+  // Reserved NFS code (Codes page QR) to consume on create.
   const [reservedNfsCode, setReservedNfsCode] = useState("");
   const { data: reservedCodes } = useQuery({
     queryKey: ["codes", "reserved"],
@@ -130,6 +130,9 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
     enabled: mode === "add" && !!canSeeNfs,
   });
   const variantsLoaded = mode === "add" || product?.variants !== undefined;
+  const activeVariantDrafts = variantDrafts.filter((v) => v.size.trim() || v.color.trim() || v.customValue.trim());
+  const hasVariantDrafts = activeVariantDrafts.length > 0;
+  const variantStockTotal = activeVariantDrafts.reduce((sum, v) => sum + (Number(v.stock) || 0), 0);
   // An online photo chosen via "Use photo" (or pre-filled from the lookup).
   const [chosenOnline, setChosenOnline] = useState<string | null>(null);
   const onlineImage = chosenOnline ?? (mode === "add" ? prefill?.imageUrl ?? null : null);
@@ -147,9 +150,12 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
     try {
       const payload: ProductInput = { ...values };
       if (mode === "add" && reservedNfsCode) payload.reservedNfsCode = reservedNfsCode;
-      if (variantsLoaded) {
-        payload.variants = variantDrafts
-          .filter((v) => v.size.trim() || v.color.trim() || v.customValue.trim())
+      const activeDrafts = variantDrafts.filter((v) => v.size.trim() || v.color.trim() || v.customValue.trim());
+      // Only send variants when there are some, or when removing the ones
+      // the product had. Sending `variants: []` for a plain product used
+      // to make the server overwrite stock with the (zero) variant sum.
+      if (variantsLoaded && (activeDrafts.length > 0 || (product?.variants?.length ?? 0) > 0)) {
+        payload.variants = activeDrafts
           .map((v) => ({
             ...(v.id ? { id: v.id } : {}),
             size: v.size.trim(),
@@ -160,6 +166,9 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
             sellingPrice: v.sellingPrice.trim() === "" ? null : Number(v.sellingPrice),
             stock: Number(v.stock) || 0,
           }));
+        // With variants, total stock is their sum — the stock field is
+        // read-only in the form; keep the payload consistent anyway.
+        if (activeDrafts.length > 0) payload.stock = variantStockTotal;
       }
       if (newImage !== undefined) payload.image = newImage;
       else if (onlineImage) payload.imageUrl = onlineImage;
@@ -389,15 +398,29 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
             )}
           </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field
-              label={t("productModal.stockQuantity")}
-              type="number"
-              min={0}
-              step="0.001"
-              autoFocus={mode === "edit"}
-              error={errors.stock?.message}
-              {...register("stock", { valueAsNumber: true })}
-            />
+            {hasVariantDrafts ? (
+              <div>
+                <Field
+                  label={t("productModal.stockQuantity")}
+                  type="number"
+                  value={variantStockTotal}
+                  readOnly
+                  disabled
+                  className="opacity-60"
+                />
+                <p className="mt-1 text-xs text-foreground/60">{t("productModal.stockFromVariants")}</p>
+              </div>
+            ) : (
+              <Field
+                label={t("productModal.stockQuantity")}
+                type="number"
+                min={0}
+                step="0.001"
+                autoFocus={mode === "edit"}
+                error={errors.stock?.message}
+                {...register("stock", { valueAsNumber: true })}
+              />
+            )}
             {gst && (
               <Field
                 label={t("productModal.gstRate")}

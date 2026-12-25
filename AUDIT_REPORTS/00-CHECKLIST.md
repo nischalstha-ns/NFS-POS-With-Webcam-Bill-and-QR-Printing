@@ -98,6 +98,12 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 
 - [x] 21. `NFS-POS.bat` + `start.sh` directly install Docker (winget/official installer; get.docker.com + distro fallback; brew cask on macOS), auto-create `.env` with random `UPDATER_TOKEN` (never overwritten), zero manual setup; start.sh stub-tested 16/16, .bat NOT TESTED on Windows — `21-launcher-auto-install.md`
 
+## Follow-up — stock fix, QR to Codes, new logo (2026-12-25)
+
+- [x] 22. Stock update bug fixed: empty `variants: []` no longer wipes plain-product stock to 0; stock-only adjust on variant products refused (409) + per-variant adjust UI; regression test added — `22-stock-qr-logo-fixes.md`
+- [x] 23. Dynamic NFS QR removed from sidebar, moved to Codes page (`CodesNfsQr`, admin-only, API unchanged); `SidebarNfsQr.tsx` deleted locally (GitHub deletion pending web UI)
+- [x] 24. All logos replaced with owner's NFS monogram (512/180/64 PNGs, favicon, SVG, CasaOS/tray icons); binary upload via GitHub web UI pending; visual check NOT TESTED
+
 ---
 
 ## Known NOT TESTED items (owner hardware — see FINAL_AUDIT_REPORT.md)

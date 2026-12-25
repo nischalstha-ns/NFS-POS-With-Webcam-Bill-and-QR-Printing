@@ -10,6 +10,7 @@ import { useMe } from "@/hooks/useAuth";
 import { isAdmin } from "@/lib/perm";
 import { api, ApiError } from "@/lib/api";
 import { useTranslation } from "@/components/I18nProvider";
+import { CodesNfsQr } from "@/components/CodesNfsQr";
 
 interface CodeRow {
   id: number;
@@ -76,6 +77,8 @@ export default function CodesPage() {
           {generating ? t("codes.printing") : t("codes.new")}
         </Button>
       </div>
+
+      <CodesNfsQr />
 
       <Card className="p-5">
         <div className="mb-4 flex flex-wrap items-center gap-2">

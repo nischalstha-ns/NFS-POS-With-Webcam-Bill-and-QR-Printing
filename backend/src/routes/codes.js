@@ -32,7 +32,7 @@ router.post('/generate', async (req, res) => {
 });
 
 // POST /api/codes/reserve — allocate a fresh NFS code AND reserve it for
-// the next product entry (admin sidebar dynamic QR). Every call returns a
+// the next product entry (Codes page dynamic QR). Every call returns a
 // different, never-before-issued code. The reservation is consumed when a
 // product is created with `reservedNfsCode`; until then it stays reserved
 // and is never handed out again.
