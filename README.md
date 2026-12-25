@@ -82,8 +82,8 @@ machine:
 
 | I have… | Best option | Needs |
 | --- | --- | --- |
-| 🖥️ **Windows 10 or 11** | **Double-click `NFS-POS.bat`** in this repo (detects Docker, starts the stack, opens the panel) | Docker Desktop |
-| 🐧 **Linux / macOS** | **`./start.sh`** in this repo, or Docker Compose directly | Docker |
+| 🖥️ **Windows 10 or 11** | **Double-click `NFS-POS.bat`** — it installs Docker Desktop automatically if missing, creates settings, starts everything and opens the panel. No manual setup. | nothing (internet on first run) |
+| 🐧 **Linux / macOS** | **`./start.sh`** — installs Docker automatically if missing, creates settings, starts everything and opens the panel | nothing (internet on first run; macOS auto-install needs Homebrew) |
 | 🐳 **Docker host, NAS or VPS** | [**Docker Compose install**](#one-click-install) | Docker |
 | 🏠 **CasaOS / ZimaOS box** | [CasaOS app](casaos/README.md) — ⚠️ currently installs **upstream NodeDR POS**, not NFS-POS | nothing else |
 
@@ -93,10 +93,17 @@ machine:
 
 ### One-command install (Windows, macOS, or Linux)
 
-Paste the command for your terminal. The quickstart checks requirements,
-installs Docker where supported if it is missing, then downloads and starts
-NFS-POS. On first use, Windows may ask for one restart while it enables
-WSL2; run the same command again after restarting.
+No setup needed: the launcher installs Docker automatically if it is
+missing (Windows: winget or the official Docker Desktop installer, with an
+administrator prompt; Linux: Docker's official install script with a distro
+package fallback), creates a `.env` settings file with a random per-install
+updater token on first run (an existing `.env` is never overwritten), picks
+the low-end profile automatically on machines with ≤3 GB RAM, starts the
+stack, and opens the panel in your browser. On first use, Windows may need
+one restart while it enables WSL2 — the launcher tells you, and you just
+double-click `NFS-POS.bat` again after restarting; it continues by itself.
+The first time the panel opens it asks you to create your admin account —
+there is no default password.
 
 **Windows PowerShell**
 
@@ -112,11 +119,13 @@ WSL2; run the same command again after restarting.
 ./start.sh
 ```
 
-When installation finishes, open <http://localhost:1994>. On another phone,
-tablet, or computer on the same Wi-Fi, open `http://<computer-ip>:1994` using
-the address of the machine running NFS-POS. On Linux, the installer may
-need `sudo` to install Docker. On macOS, Homebrew is needed if Docker is not
-already installed. 
+The launcher opens <http://localhost:1994> for you when the panel is ready.
+On another phone, tablet, or computer on the same Wi-Fi, open
+`http://<computer-ip>:1994` using the address of the machine running NFS-POS.
+On Linux, the launcher may ask for your `sudo` password to install Docker
+(one time). On macOS, Homebrew is needed if Docker is not already installed.
+Daily use after the first run is fully offline — just double-click
+`NFS-POS.bat` / run `./start.sh` again.
 
 For a VPS, copy `.env.example` to `.env`, set
 `FRONTEND_ORIGIN=https://pos.yourdomain.com`, `COOKIE_SECURE=true` and
@@ -138,10 +147,11 @@ changed and the error is shown. Your data volume is never touched.
 The updater does nothing on its own and only ever touches the backend and
 frontend containers. It needs the Docker socket, which is why it is a separate,
 single-purpose container reachable only over the internal Docker network and
-only with a per-install shared token. There is no default: generate one
-(`openssl rand -hex 32`) and set `UPDATER_TOKEN` in a root `.env` file
-(see `.env.example`) before using in-app updates; until then the updater
-rejects every request and the Update button stays disabled. To update by hand instead, pull the latest code and rebuild the local
+only with a per-install shared token. There is no shared default: the
+launcher generates a random `UPDATER_TOKEN` into `.env` on first run
+(manual installs: `openssl rand -hex 32`, see `.env.example`); while the
+token is empty the updater rejects every request and the Update button
+stays disabled. To update by hand instead, pull the latest code and rebuild the local
 images: `git pull && docker compose up -d --build` (NFS-POS images are
 built locally as `nfs-pos-*:latest`; there is no public NFS-POS registry
 to `docker compose pull` from yet).

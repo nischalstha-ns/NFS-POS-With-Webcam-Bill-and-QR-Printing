@@ -94,6 +94,10 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] `FINAL_AUDIT_REPORT.md`: totals (88 points, 53+3 issues, Critical/High all fixed), security + performance, verified vs NOT TESTED with owner steps, deployment checklist
 - [x] `PUSH_MANIFEST.txt`: 149 files vs original commit, secret-scanned clean; push to GitHub only with owner approval
 
+## Follow-up — launcher auto-install (2026-12-25)
+
+- [x] 21. `NFS-POS.bat` + `start.sh` directly install Docker (winget/official installer; get.docker.com + distro fallback; brew cask on macOS), auto-create `.env` with random `UPDATER_TOKEN` (never overwritten), zero manual setup; start.sh stub-tested 16/16, .bat NOT TESTED on Windows — `21-launcher-auto-install.md`
+
 ---
 
 ## Known NOT TESTED items (owner hardware — see FINAL_AUDIT_REPORT.md)
