@@ -162,3 +162,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 54. Infra/PWA/printing audit (static; execution BLOCKED in cluster) — `40d-audit-infra-pwa-printing.md`
 - [x] 55. Final fixes: shift split-cash/refunds, products P2029, quickstart.ps1 exit code; backend 148/149, frontend 155/155, bridge 28/28 — `41-system-audit-final.md`
 - [ ] Updater image publishing, print-bridge Docker wiring, shifts UI, real hardware — owner decision/device
+
+## POS step-wise Enter (2026-12-27)
+- [x] 56. Enter step-wise 1 Products -> 2 Cart -> 3 Payment -> 4 Confirm; empty-cart Enter hint only, never payment/review; Backspace/Esc back one step; step indicator + per-step hints; frontend 159/159 + tsc + build — `42-pos-stepwise-enter.md`
+- [ ] Real browser/scanner check on shop device — NOT TESTED

@@ -21,11 +21,13 @@ import { openReceiptPrint } from "@/lib/print";
 import { effectivePrice, quoteSale } from "@/lib/quote";
 import { postDisplay } from "@/lib/display";
 import { paymentSoundEnabled, playPaymentConfirmation, playScanFeedback, scanBeepEnabled, setPaymentSoundEnabled, setScanBeepEnabled } from "@/lib/paymentSound";
-import { transition, isReviewState, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
+import { transition, isReviewState, isPaymentState, checkoutStep, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
 import { clearCartDraft, hasDraftContent, loadCartDraft, saveCartDraft } from "@/lib/cartDraft";
 import { shouldIgnoreDuplicateScan, type LastScan } from "@/lib/scanDetector";
 import { productImageSrc } from "@/lib/productImage";
 import { PaymentReview } from "@/components/pos/PaymentReview";
+import { PaymentStep } from "@/components/pos/PaymentStep";
+import { CheckoutSteps } from "@/components/pos/CheckoutSteps";
 import { resolveScan } from "@/lib/scanResolve";
 import { readScaleKg, scaleSupported } from "@/lib/scale";
 import { SerialPrompt } from "@/components/pos/SerialPrompt";
@@ -86,9 +88,11 @@ export default function PosPage() {
   useEffect(() => setSoundOn(paymentSoundEnabled()), []);
   const [beepOn, setBeepOn] = useState(true);
   useEffect(() => { queueMicrotask(() => setBeepOn(scanBeepEnabled())); }, []);
-  // Explicit checkout state machine (lib/checkoutMachine.ts): scanner/search
-  // Enter adds, cashier Enter opens PAYMENT_REVIEW, Backspace cancels review
-  // preserving the cart, final Enter submits exactly once.
+  // Step-wise checkout state machine (lib/checkoutMachine.ts, audit 42):
+  // Step 1 products (scan/search Enter adds) -> Step 2 cart review ->
+  // Step 3 payment method/amount -> Step 4 confirm review. Enter advances
+  // exactly one step, Backspace/Esc goes back one step preserving
+  // everything, final Enter submits exactly once.
   const [checkoutState, setCheckoutState] = useState<CheckoutState>("IDLE");
   const checkoutStateRef = useRef<CheckoutState>("IDLE");
   const dispatch = useCallback((event: CheckoutEvent) => {
@@ -98,6 +102,10 @@ export default function PosPage() {
     return next;
   }, []);
   const reviewVisible = isReviewState(checkoutState) || checkoutState === "PAYMENT_PROCESSING";
+  const paymentVisible = isPaymentState(checkoutState);
+  const currentStep = checkoutStep(checkoutState);
+  // Shown when Enter is pressed with an empty cart: never opens payment.
+  const [emptyHint, setEmptyHint] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewEntryActive, setReviewEntryActive] = useState(false);
   const [lastScan, setLastScan] = useState<{ product: Product; variant?: ProductVariant; quantity: number } | null>(null);
@@ -140,7 +148,7 @@ export default function PosPage() {
   const { ref: customerListNavRef, onKeyDown: customerListNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "vertical", manageTabIndex: false });
   const { ref: paymentGroupNavRef, onKeyDown: paymentGroupNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
   // -1 = nothing highlighted yet (empty-query suggestions): Enter then
-  // reviews payment instead of adding a suggestion nobody chose.
+  // advances one step instead of adding a suggestion nobody chose.
   const [highlight, setHighlight] = useState(-1);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const cartRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
@@ -278,6 +286,7 @@ export default function PosPage() {
             : 1,
       }));
       playScanFeedback(true);
+      setEmptyHint(false);
       dispatch({ type: "PRODUCT_ADDED" });
     },
     [show, shop?.allowNegativeStock, shop?.serialTracking, t, dispatch]
@@ -377,6 +386,11 @@ export default function PosPage() {
   // A bill is submittable if it sells something, returns something, or
   // collects a previous due — the last case lets a customer walk in only to
   // pay off their udhaar, with no purchase, straight from the register.
+  const focusCartRow = useCallback((idx: number) => {
+    setCartFocusIdx(idx);
+    requestAnimationFrame(() => cartRowRefs.current[idx]?.focus());
+  }, []);
+
   const canFinalize = cart.length > 0 || returnLines.length > 0 || dueToClear > 0;
 
   const finalizeSale = useCallback(async () => {
@@ -502,21 +516,39 @@ export default function PosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gstin, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
 
-  const openReview = useCallback(() => {
-    if (!canFinalize) return;
-    if (paymentMethod === "SPLIT" && !splitValid) {
+  // Enter / Continue: advance exactly one step. Empty bill only shows the
+  // scan-to-begin hint; invalid split blocks Step 3 -> 4 in place.
+  const advanceCheckout = useCallback(() => {
+    const state = checkoutStateRef.current;
+    if (state === "PAYMENT_METHOD" && paymentMethod === "SPLIT" && !splitValid) {
       show(t("pos.splitInvalid"), "error");
       return;
     }
-    setReviewError(null);
-    setReviewEntryActive(false);
-    dispatch({ type: "OPEN_REVIEW", canFinalize });
-  }, [canFinalize, paymentMethod, splitValid, show, t, dispatch]);
+    if (state === "PAYMENT_METHOD") {
+      setReviewError(null);
+      setReviewEntryActive(false);
+    }
+    const next = dispatch({ type: "ADVANCE", canFinalize });
+    if (next.action === "hint-empty") {
+      setEmptyHint(true);
+      show(t("pos.cartEmpty"), "info");
+      focusSearch();
+    } else if (next.action === "focus-cart") {
+      setEmptyHint(false);
+      if (cart.length > 0) focusCartRow(activeCartIdx >= 0 ? activeCartIdx : 0);
+    }
+  }, [canFinalize, paymentMethod, splitValid, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow]);
 
-  const cancelReview = useCallback(() => {
-    const next = dispatch({ type: "BACKSPACE", editable: false, reviewEntryActive: false });
-    if (next.action === "close-review") focusSearch();
-  }, [dispatch, focusSearch]);
+  // Backspace/Esc/Back button: back exactly one step, nothing cleared.
+  const stepBack = useCallback(() => {
+    const next = dispatch({ type: "STEP_BACK" });
+    if (next.action === "focus-search") focusSearch();
+    else if (next.action === "close-payment" && cart.length > 0)
+      focusCartRow(activeCartIdx >= 0 ? activeCartIdx : 0);
+    // close-review lands on Step 3 payment, which focuses itself.
+  }, [dispatch, focusSearch, focusCartRow, cart.length, activeCartIdx]);
+
+  const cancelReview = stepBack;
 
   const confirmPayment = useCallback(
     (repeat = false) => {
@@ -528,19 +560,19 @@ export default function PosPage() {
 
   // Hardware scanner: disabled while review/modals own the keyboard, so a
   // scan can never add items to a bill being paid. Cashier Enter (deliberate,
-  // non-editable, detector-approved) opens review — it never submits.
+  // non-editable, detector-approved) advances one step — it never submits.
   useBarcodeScanner({
     onScan: handleScan,
-    enabled: !reviewVisible && !cameraScannerOpen && !variantFor && !serialFor && !displayLinkOpen,
+    enabled: !reviewVisible && !paymentVisible && !cameraScannerOpen && !variantFor && !serialFor && !displayLinkOpen,
     onManualEnter: (event) => {
       const target = event.target as HTMLElement | null;
       const editable =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
       if (editable) return;
       // Enter on a focused button/link activates it natively; cart rows
-      // handle their own Enter. Only a bare Enter opens payment review.
+      // handle their own Enter. Only a bare Enter advances one step.
       if (target?.closest('button, a, select, [role="button"], [data-pos-cart-line]')) return;
-      openReview();
+      advanceCheckout();
     },
   });
 
@@ -573,11 +605,11 @@ export default function PosPage() {
             if (!trimmed) setReviewEntryActive(false);
             return trimmed;
           });
-        } else if (next.action === "close-review") focusSearch();
+        }
+        // close-review = back to Step 3 payment, which focuses itself.
       } else if (event.key === "Escape") {
         event.preventDefault();
-        const next = dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
-        if (next.action === "close-review") focusSearch();
+        dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
       } else if (["F2", "F3", "F4", "F5", "F6"].includes(event.key)) {
         event.preventDefault();
         if (paymentMethod !== "SPLIT") {
@@ -603,11 +635,51 @@ export default function PosPage() {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [reviewVisible, reviewEntryActive, paymentMethod, nepalMethods, cart.length, canFinalize, confirmPayment, dispatch, focusSearch]);
 
+  // Step 3 payment keyboard: ENTER advances to confirm review, ESC back to
+  // cart, BACKSPACE back to cart when not editing digits (empty amount field
+  // or focus outside inputs), F2-F6 method. Capture phase so Enter can
+  // never activate a focused button behind the overlay instead.
+  useEffect(() => {
+    if (!paymentVisible) return;
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const editable =
+        target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable;
+      if (event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) advanceCheckout();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        stepBack();
+      } else if (event.key === "Backspace") {
+        const emptyField = editable && !(target as HTMLInputElement).value;
+        if (!editable || emptyField) {
+          event.preventDefault();
+          event.stopPropagation();
+          stepBack();
+        }
+      } else if (["F2", "F3", "F4", "F5", "F6"].includes(event.key)) {
+        event.preventDefault();
+        if (paymentMethod !== "SPLIT") {
+          const next = tenderMethodForFKey(event.key, nepalMethods.map((c) => c.method));
+          if (next) {
+            setPaymentMethod(next);
+            if (next !== "CARD") setTerminalPaymentId(null);
+          }
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [paymentVisible, advanceCheckout, stepBack, paymentMethod, nepalMethods]);
+
   // F2-F6 tender shortcuts on the main POS screen too (the review overlay
   // has its own handler above): F2 Cash, F3 eSewa, F4 FonePay, F5 QR,
   // F6 Card; disabled Nepal methods no-op. Modals own the keyboard.
   useEffect(() => {
-    if (reviewVisible || cameraScannerOpen || variantFor || serialFor || displayLinkOpen) return;
+    if (reviewVisible || paymentVisible || cameraScannerOpen || variantFor || serialFor || displayLinkOpen) return;
     function onKey(event: KeyboardEvent) {
       if (!["F2", "F3", "F4", "F5", "F6"].includes(event.key)) return;
       event.preventDefault();
@@ -620,7 +692,7 @@ export default function PosPage() {
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reviewVisible, cameraScannerOpen, variantFor, serialFor, displayLinkOpen, paymentMethod, nepalMethods]);
+  }, [reviewVisible, paymentVisible, cameraScannerOpen, variantFor, serialFor, displayLinkOpen, paymentMethod, nepalMethods]);
 
   // Cart draft: restore once on load, then persist every change (24h TTL in
   // lib/cartDraft). Cleared on successful sale via resetSale.
@@ -698,11 +770,6 @@ export default function PosPage() {
     if (cur) setQuantity(key, cur.quantity + delta);
   };
 
-  const focusCartRow = useCallback((idx: number) => {
-    setCartFocusIdx(idx);
-    requestAnimationFrame(() => cartRowRefs.current[idx]?.focus());
-  }, []);
-
   const removeCartLine = useCallback(
     (item: CartItem, idx: number, opts: { confirm?: boolean; refocus?: boolean } = {}) => {
       if (opts.confirm && shouldConfirmRemove(item.quantity) &&
@@ -722,7 +789,7 @@ export default function PosPage() {
   );
 
   // Add a search result (Enter or click) and put the cashier back in search
-  // with the dropdown closed: next keystrokes search again, Enter reviews.
+  // with the dropdown closed: next keystrokes search again, Enter advances.
   // If a variant/serial prompt is about to open it owns focus instead; its
   // close/pick handlers restore search focus.
   const pickSearchResult = useCallback(
@@ -771,9 +838,9 @@ export default function PosPage() {
         if (picked) pickSearchResult(picked);
         break;
       }
-      case "open-review":
+      case "advance":
         setSearchOpen(false);
-        openReview();
+        advanceCheckout();
         break;
       case "close-dropdown":
         setSearchOpen(false);
@@ -809,7 +876,7 @@ export default function PosPage() {
         break;
       }
       case "remove-line": removeCartLine(item, idx, { confirm: true, refocus: true }); break;
-      case "open-review": openReview(); break;
+      case "advance": advanceCheckout(); break;
       case "focus-search": focusSearch(); break;
     }
   };
@@ -839,7 +906,7 @@ export default function PosPage() {
       paymentStatus:
         checkoutState === "PAYMENT_PROCESSING"
           ? "processing"
-          : isReviewState(checkoutState)
+          : isReviewState(checkoutState) || isPaymentState(checkoutState)
             ? "review"
             : completedSale
               ? "done"
@@ -900,6 +967,43 @@ export default function PosPage() {
         </div>
       </div>
 
+      {paymentVisible && (
+        <PaymentStep
+          shopName={shop?.shopName ?? ""}
+          money={money}
+          collectTotal={collectTotal}
+          refundValue={refundValue}
+          itemCount={cart.reduce((n, i) => n + i.quantity, 0)}
+          customerName={customerName}
+          paymentMethod={paymentMethod}
+          onPaymentMethod={(m) => { setPaymentMethod(m); if (m !== "CARD") setTerminalPaymentId(null); }}
+          tenderMethods={tenderMethods}
+          nepalMethods={nepalMethods}
+          amountPaid={amountPaid}
+          onAmountPaid={setAmountPaid}
+          amountLabel={payCurrency && fxRate ? t("pos.amountReceivedCurrency", { currency: payCurrency }) : t("pos.amountReceived")}
+          onPaidInFull={() => setAmountPaid(String(payCurrency && fxRate ? round2(collectTotal / fxRate) : collectTotal))}
+          changeDue={changeDue}
+          shortNow={shortNow}
+          splitAmounts={splitAmounts}
+          onSplitAmount={(m, v) => setSplitAmounts((prev) => ({ ...prev, [m]: v }))}
+          onSplitPaidInFull={(m) =>
+            setSplitAmounts((prev) => ({ ...prev, [m]: String(round2((Number(prev[m]) || 0) + splitRemaining)) }))
+          }
+          splitRemaining={splitRemaining}
+          splitValid={splitValid}
+          error={reviewError}
+          terminalNode={
+            shop?.terminalProvider && shop.terminalProvider !== "none" && collectTotal > 0 ? (
+              <div className="mx-auto w-full max-w-md">
+                <TerminalCharge amount={collectTotal} reference="POS" paymentId={terminalPaymentId} onPaid={setTerminalPaymentId} />
+              </div>
+            ) : undefined
+          }
+          onContinue={advanceCheckout}
+          onBack={stepBack}
+        />
+      )}
       {reviewVisible && (
         <PaymentReview
           shopName={shop?.shopName ?? ""}
@@ -998,6 +1102,13 @@ export default function PosPage() {
             </Button>
           </div>
         </Card>
+      )}
+
+      <CheckoutSteps step={currentStep} />
+      {emptyHint && cart.length === 0 && returnLines.length === 0 && dueToClear === 0 && (
+        <p role="status" aria-live="polite" className="rounded-lg bg-warning/10 px-4 py-3 text-center text-sm font-semibold text-warning">
+          {t("pos.cartEmpty")}
+        </p>
       )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -1660,8 +1771,8 @@ export default function PosPage() {
               <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
             )}
             <Button
-              onClick={openReview}
-              disabled={!canFinalize || isCheckingOut}
+              onClick={advanceCheckout}
+              disabled={isCheckingOut}
               className="mt-2 w-full"
             >
               {isCheckingOut

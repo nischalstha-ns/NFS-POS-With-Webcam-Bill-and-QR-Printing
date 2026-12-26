@@ -1,9 +1,9 @@
 "use client";
 
-// Full-screen payment confirmation (PAYMENT_REVIEW state). The grand total is
+// Step 4 full-screen payment confirmation (PAYMENT_REVIEW state). The grand total is
 // the dominant element — readable from across the counter. Keyboard contract
 // (owned by the POS page + checkoutMachine): ENTER confirms once, BACKSPACE
-// cancels back to the untouched cart, digits type the cash received amount
+// steps back to payment (Step 3) with everything preserved, digits type the cash received amount
 // (Backspace then edits those digits first), F2 Cash, F3 eSewa, F4 FonePay,
 // F5 QR (Nepal methods only when the admin enabled them), F6 Card.
 // Buttons mirror every key for touch/mouse cashiers.
@@ -14,6 +14,7 @@ import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodKey } from "@/lib/enumLabels";
 import { isNepalMethod, TENDER_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
 import { NepalQrPanel } from "./NepalQrPanel";
+import { CheckoutSteps } from "./CheckoutSteps";
 import type { PaymentMethod } from "@/lib/types";
 import { useFocusTrap } from "@/hooks/useKeyboard";
 
@@ -90,6 +91,7 @@ export function PaymentReview(p: PaymentReviewProps) {
       aria-label={t("pos.reviewTitle")}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 overflow-y-auto px-6 py-8">
+        <CheckoutSteps step={4} />
         <header className="text-center">
           <p className="text-sm font-semibold uppercase tracking-[0.3em] text-foreground/50">
             {p.shopName || "Nischal Fancy Store"}
@@ -201,7 +203,7 @@ export function PaymentReview(p: PaymentReviewProps) {
             className="flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-4 text-base font-semibold text-foreground/80 transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50"
           >
             <Undo2 className="h-5 w-5" aria-hidden="true" />
-            {t("pos.cancelReturn")}
+            {t("pos.backStep")}
           </button>
           <button
             type="button"

@@ -83,12 +83,12 @@ test("search Enter never guesses and never checks out mid-search", () => {
   // Empty query, suggestions showing, nothing chosen: review, not a random add.
   assert.equal(
     decideSearchKey("Enter", { open: true, hasHighlight: false, hasQuery: false }),
-    "open-review"
+    "advance"
   );
   // Dropdown closed with Esc: Enter is the cashier's review key.
   assert.equal(
     decideSearchKey("Enter", { open: false, hasHighlight: false, hasQuery: true }),
-    "open-review"
+    "advance"
   );
 });
 
@@ -138,7 +138,7 @@ test("cart keys on the row: qty, remove, review, back to search", () => {
   assert.equal(decideCartKey("ArrowRight", row), "qty-inc");
   assert.equal(decideCartKey("ArrowLeft", row), "qty-dec");
   assert.equal(decideCartKey("Delete", row), "remove-line");
-  assert.equal(decideCartKey("Enter", row), "open-review");
+  assert.equal(decideCartKey("Enter", row), "advance");
   assert.equal(decideCartKey("Escape", row), "focus-search");
   assert.equal(decideCartKey("Home", row), "first-line");
   assert.equal(decideCartKey("End", row), "last-line");
@@ -155,7 +155,7 @@ test("cart text editing is not hijacked inside qty/discount inputs", () => {
   // …but line movement and review still work from the input.
   assert.equal(decideCartKey("ArrowDown", input), "next-line");
   assert.equal(decideCartKey("ArrowUp", input), "prev-line");
-  assert.equal(decideCartKey("Enter", input), "open-review");
+  assert.equal(decideCartKey("Enter", input), "advance");
 });
 
 test("Enter on a cart button activates the button, not payment review", () => {

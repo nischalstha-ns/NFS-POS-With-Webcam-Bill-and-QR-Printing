@@ -6,13 +6,13 @@
 //   search combobox — ↑/↓ move the highlighted result (wrapping, skipping
 //     out-of-stock rows), Enter adds the highlighted result, Esc closes the
 //     dropdown first (a second Esc clears the query). Enter with nothing
-//     highlighted (empty query, suggestions merely showing) opens payment
-//     review instead of adding a suggestion the cashier never chose.
+//     highlighted (empty query, suggestions merely showing) advances one
+//     checkout step (audit 42) instead of adding an unchosen suggestion.
 //   cart lines — ↑/↓ move between lines, +/− (and ←/→ outside text fields)
-//     adjust quantity, Delete removes the line, Enter opens payment review,
+//     adjust quantity, Delete removes the line, Enter advances one checkout step,
 //     Esc returns focus to search. Text editing is never hijacked: inside a
 //     qty/discount input, ←/→/Delete/+/− keep their editing meaning and only
-//     ↑/↓ (line move) and Enter (review) are claimed.
+//     ↑/↓ (line move) and Enter (advance) are claimed.
 
 export type DisabledFlags = readonly boolean[] | undefined;
 
@@ -63,7 +63,7 @@ export function nextHighlight(
  * Keep a highlight valid after the result list changes underneath it
  * (debounced fetch landing, list shrinking, highlighted row going out of
  * stock). -1 ("nothing chosen yet") is preserved — suggestions showing with
- * no highlight is a deliberate state, so Enter can mean "review" there.
+ * no highlight is a deliberate state, so Enter can mean "advance" there.
  * An out-of-range index clamps to the nearest end; a disabled index moves
  * forward to the next enabled entry (wrapping).
  */
@@ -98,7 +98,7 @@ export type SearchKeyAction =
   | "highlight-first"
   | "highlight-last"
   | "add-highlighted"
-  | "open-review"
+  | "advance"
   | "close-dropdown"
   | "clear-query"
   | "none";
@@ -115,8 +115,8 @@ export interface SearchKeyContext {
 /**
  * What a key means in the product-search combobox. Enter integrity is the
  * point: it adds *only* a highlighted result while the dropdown is open;
- * with the dropdown closed (Esc) or nothing highlighted it opens payment
- * review; with a typed query but no highlight yet (results still loading /
+ * with the dropdown closed (Esc) or nothing highlighted it advances one
+ * checkout step; with a typed query but no highlight yet (results loading /
  * no match) it does nothing rather than guessing.
  */
 export function decideSearchKey(key: string, ctx: SearchKeyContext): SearchKeyAction {
@@ -132,7 +132,7 @@ export function decideSearchKey(key: string, ctx: SearchKeyContext): SearchKeyAc
     case "Enter":
       if (ctx.open && ctx.hasHighlight) return "add-highlighted";
       if (ctx.open && ctx.hasQuery) return "none"; // still searching / no match
-      return "open-review";
+      return "advance";
     case "Escape":
       if (ctx.open) return "close-dropdown";
       return ctx.hasQuery ? "clear-query" : "none";
@@ -149,7 +149,7 @@ export type CartKeyAction =
   | "qty-inc"
   | "qty-dec"
   | "remove-line"
-  | "open-review"
+  | "advance"
   | "focus-search"
   | "none";
 
@@ -188,8 +188,8 @@ export function decideCartKey(key: string, ctx: CartKeyContext): CartKeyAction {
     case "Delete":
       return ctx.editable ? "none" : "remove-line";
     case "Enter":
-      // On a button, Enter activates that button (native) — never review.
-      return ctx.onButton ? "none" : "open-review";
+      // On a button, Enter activates that button (native) — never advance.
+      return ctx.onButton ? "none" : "advance";
     case "Escape":
       return "focus-search";
     default:
