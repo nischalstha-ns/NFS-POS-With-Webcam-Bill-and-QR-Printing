@@ -3,6 +3,7 @@ const { z } = require('zod');
 const prisma = require('../lib/prisma');
 const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
 const { generateApiKey, generateWebhookSecret, SCOPES, parseScopes } = require('../lib/apiKey');
+const { encrypt } = require('../lib/secretBox');
 
 const router = express.Router();
 // Managing integrations is an admin-only, always-authenticated action —
@@ -56,7 +57,7 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
   const webhookSecret = webhookUrl ? generateWebhookSecret() : null;
 
   const created = await prisma.apiKey.create({
-    data: { name, canWrite, scopes: scopes.join(','), webhookUrl: webhookUrl || null, webhookSecret, keyPrefix, keyHash },
+    data: { name, canWrite, scopes: scopes.join(','), webhookUrl: webhookUrl || null, webhookSecret: webhookSecret ? encrypt(webhookSecret) : null, keyPrefix, keyHash },
   });
 
   res.status(201).json({ ...publicView(created), apiKey: plaintext, webhookSecret });
@@ -99,15 +100,19 @@ router.put('/:id', requirePasswordConfirm, async (req, res) => {
   }
   // Changing the webhook URL invalidates the old signature relationship —
   // rotate the secret so a stale/compromised old secret can't still verify.
+  let rotatedSecret = null;
   if ('webhookUrl' in data) {
     data.webhookUrl = data.webhookUrl || null;
-    data.webhookSecret = data.webhookUrl ? generateWebhookSecret() : null;
+    rotatedSecret = data.webhookUrl ? generateWebhookSecret() : null;
+    // Encrypted at rest like every other stored secret (lib/secretBox.js);
+    // the plaintext is shown once in the response below.
+    data.webhookSecret = rotatedSecret ? encrypt(rotatedSecret) : null;
   }
 
   try {
     const updated = await prisma.apiKey.update({ where: { id }, data });
     const body = publicView(updated);
-    if (data.webhookSecret) body.webhookSecret = data.webhookSecret; // shown once, same as creation
+    if (rotatedSecret) body.webhookSecret = rotatedSecret; // shown once, same as creation
     res.json(body);
   } catch {
     res.status(404).json({ error: 'API key not found' });

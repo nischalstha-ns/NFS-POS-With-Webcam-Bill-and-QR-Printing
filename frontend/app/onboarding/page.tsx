@@ -77,7 +77,7 @@ export default function OnboardingPage() {
   const accountForm = useForm<AccountForm>({ resolver: zodResolver(accountSchema) });
   const shopForm = useForm<ShopForm>({
     resolver: zodResolver(shopSchema),
-    defaultValues: { currencyCode: "INR", lowStockAlert: 5, defaultTaxRate: 0 },
+    defaultValues: { currencyCode: "NPR", lowStockAlert: 5, defaultTaxRate: 0 },
   });
 
   async function onAccountSubmit(values: AccountForm) {
@@ -222,9 +222,8 @@ export default function OnboardingPage() {
 
             {serverError && <p role="alert" className="text-sm text-danger">{serverError}</p>}
             <div className="flex gap-3">
-              <Button type="button" variant="secondary" onClick={() => setStep(0)} className="flex-1">
-                {t("onboarding.back")}
-              </Button>
+              {/* No Back here: the admin account already exists, so
+                  returning to step 1 could only fail re-registering. */}
               <Button type="submit" disabled={shopForm.formState.isSubmitting} className="flex-1">
                 {t("onboarding.continue")}
               </Button>

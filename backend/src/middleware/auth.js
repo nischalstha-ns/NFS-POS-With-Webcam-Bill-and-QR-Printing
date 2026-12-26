@@ -162,7 +162,9 @@ function recordFailedAttempt(userId) {
 }
 
 async function verifyPassword(userId, password) {
-  if (!password) return false;
+  // Non-string JSON values (object/number/array confirmPassword) made
+  // bcrypt.compare throw, turning a bad confirm into a 500.
+  if (typeof password !== 'string' || !password) return false;
   if (tooManyFailedAttempts(userId)) return false;
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return false;

@@ -401,7 +401,7 @@ export default function PosPage() {
       // Idempotency: one key per bill content. A retry after a lost
       // response reuses it (server returns the original invoice, stock
       // deducted once); editing the bill mints a fresh key.
-      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, splitPayments, dueToClear, creditUse });
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, payCurrency, terminalPaymentId });
       if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
         checkoutKeyRef.current = {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,

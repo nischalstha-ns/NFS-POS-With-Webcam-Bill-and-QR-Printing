@@ -633,6 +633,7 @@ export const en = {
   "orders.handOverBill": "Hand over & bill",
   "orders.moveTo": "Move to {status}",
   "orders.cancelAria": "Cancel order {code}",
+  "orders.cancelConfirm": "Cancel order {code}? The customer will not be able to collect it.",
   "orders.emptyTitle": "No orders yet",
   "orders.emptyHint": "Orders from your website, WooCommerce or Shopify store appear here. Connect a store in Settings → Online stores, or connect your own website through the API.",
   "orders.moveFailed": "Could not move the order",
@@ -847,6 +848,8 @@ export const en = {
   "branches.secretOnce": "once",
   "branches.copy": "Copy",
   "branches.copied": "Copied",
+  "branches.copyFailed": "Copy failed — select the secret and copy it manually.",
+  "branches.cancelConfirm": "Cancel this transfer?",
   "branches.confirmAdd": "add this branch",
   "branches.couldNotAdd": "Could not add",
   "branches.codeLabel": "Branch code (2–20 letters/digits)",
@@ -1217,6 +1220,8 @@ export const en = {
   "settings.saver.saved": "Settings saved",
 
   "common.loading": "Loading",
+  "common.loadFailed": "Could not load — check your connection and try again.",
+  "common.retry": "Retry",
   "common.closeDialog": "Close dialog",
   "common.close": "Close",
 

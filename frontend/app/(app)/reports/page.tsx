@@ -28,7 +28,7 @@ export default function ReportsPage() {
   const [cmp, setCmp] = useState<"day" | "week" | "month">("week");
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const { data, isLoading, error } = useOverview(days);
-  const { data: compare } = useCompare(cmp);
+  const { data: compare, isError: compareError } = useCompare(cmp);
   const { ref: rangeNavRef, onKeyDown: rangeNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
   const { ref: compareNavRef, onKeyDown: compareNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
 
@@ -123,6 +123,7 @@ export default function ReportsPage() {
               ))}
             </div>
           </div>
+          {compareError && <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>}
           {compare && (
             <dl className="space-y-3 text-sm">
               {([[t("reports.revenue"), compare.current.revenue, compare.previous.revenue, compare.deltas.revenue, true], [t("reports.grossProfit"), compare.current.grossProfit, compare.previous.grossProfit, compare.deltas.grossProfit, true], [t("reports.bills"), compare.current.bills, compare.previous.bills, compare.deltas.bills, false]] as const).map(([label, cur, prev, d, isMoney]) => (
@@ -157,11 +158,11 @@ export default function ReportsPage() {
             <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" />
           </label>
           {(["b2cs", "b2b", "hsn", "docs", "cdn"] as const).map((sec) => (
-            <a key={sec} href={`/api/reports/gstr1.csv?month=${month}&section=${sec}`} download className={buttonClasses("secondary")}>
+            <a key={sec} href={/^\d{4}-\d{2}$/.test(month) ? `/api/reports/gstr1.csv?month=${month}&section=${sec}` : undefined} aria-disabled={!/^\d{4}-\d{2}$/.test(month)} download className={`${buttonClasses("secondary")} ${/^\d{4}-\d{2}$/.test(month) ? "" : "pointer-events-none opacity-50"}`}>
               <FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> GSTR-1 {sec.toUpperCase()}
             </a>
           ))}
-          <a href={`/api/reports/tax-summary.csv?from=${month}-01&to=${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`} download className={buttonClasses("secondary")}>
+          <a href={/^\d{4}-\d{2}$/.test(month) ? `/api/reports/tax-summary.csv?from=${month}-01&to=${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}` : undefined} aria-disabled={!/^\d{4}-\d{2}$/.test(month)} download className={`${buttonClasses("secondary")} ${/^\d{4}-\d{2}$/.test(month) ? "" : "pointer-events-none opacity-50"}`}>
             <Download className="h-4 w-4" aria-hidden="true" /> {t("reports.taxSummary")}
           </a>
         </div>

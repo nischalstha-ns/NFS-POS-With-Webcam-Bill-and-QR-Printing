@@ -28,7 +28,7 @@ const PERMS: { key: Permission; label: TranslationKey; hint: TranslationKey | ""
 const PASTELS = ["#e8f3ea", "#fdf0d5", "#e3eef9", "#f6e3ee", "#ece6f7", "#e0f3f0"];
 
 export default function TeamPage() {
-  const { data: users = [], isLoading } = useUsers();
+  const { data: users = [], isLoading, isError, refetch } = useUsers();
   const { data: me } = useMe();
   const { t } = useTranslation();
   const [open, setOpen] = useState<AuthUser | "new" | null>(null);
@@ -38,6 +38,12 @@ export default function TeamPage() {
     <div>
       <PageHeader title={t("team.title")} subtitle={t("team.subtitle")} actions={<Button onClick={() => setOpen("new")}><UserPlus className="h-4 w-4" aria-hidden="true" /> {t("team.addMember")}</Button>} />
       {isLoading && <p className="text-foreground-muted">{t("team.loading")}</p>}
+      {isError && (
+        <div className="py-6 text-center">
+          <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
+          <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
+        </div>
+      )}
       <ul ref={gridNavRef} onKeyDown={gridNavKeyDown} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {users.map((u, i) => (
           <li key={u.id} className="rise" style={{ "--i": i } as React.CSSProperties}>
@@ -60,7 +66,7 @@ export default function TeamPage() {
           </li>
         ))}
       </ul>
-      {!isLoading && users.length === 0 && <EmptyState title={t("team.empty")} />}
+      {!isLoading && !isError && users.length === 0 && <EmptyState title={t("team.empty")} />}
       {open && <MemberDrawer user={open === "new" ? null : open} isSelf={open !== "new" && open.id === me?.id} onClose={() => setOpen(null)} />}
     </div>
   );

@@ -8,6 +8,11 @@ const router = express.Router();
 router.use(requireAuth);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+// Multer errors (oversize file, wrong field) are client errors, not 500s.
+const uploadFile = (req, res, next) =>
+  upload.single('file')(req, res, (err) =>
+    err ? res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'File too large (max 25 MB)' : 'Upload failed' }) : next()
+  );
 
 // Bulk reference data (HSN/SAC codes, PIN codes, IFSC codes) is admin-
 // imported from CSV rather than bundled with the app — see README >
@@ -29,7 +34,7 @@ function parseCsv(buffer) {
 // on createMany, so a messy source CSV with repeated keys would otherwise
 // crash the import on a unique-constraint error — de-dupe here instead
 // (last occurrence of a given key wins).
-async function chunkedCreateMany(model, rows, keyFn, chunkSize = 200) {
+async function chunkedCreateMany(model, rows, keyFn, chunkSize = 200) { // model may be a transaction client
   const deduped = [...new Map(rows.map((r) => [keyFn(r), r])).values()];
   for (let i = 0; i < deduped.length; i += chunkSize) {
     await model.createMany({ data: deduped.slice(i, i + chunkSize) });
@@ -50,7 +55,7 @@ router.get('/summary', async (req, res) => {
 
 // POST /api/masters/tax-codes/import?type=HSN|SAC  (multipart, field name "file")
 // CSV columns: code,description,gstRate (gstRate optional)
-router.post('/tax-codes/import', requireAdmin, upload.single('file'), async (req, res) => {
+router.post('/tax-codes/import', requireAdmin, uploadFile, async (req, res) => {
   const type = (req.query.type || '').toString().toUpperCase();
   if (type !== 'HSN' && type !== 'SAC') return res.status(400).json({ error: 'type must be HSN or SAC' });
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
@@ -71,9 +76,18 @@ router.post('/tax-codes/import', requireAdmin, upload.single('file'), async (req
       gstRate: r.gstrate ? Number(r.gstrate) : null,
     }));
   if (data.length === 0) return res.status(400).json({ error: 'No valid rows found (expected a "code" column)' });
+  // NaN/Infinity gstRate used to be stored as NULL, silently replacing good
+  // reference data with rate-less rows. Reject the file before touching the DB.
+  if (data.some((r) => r.gstRate !== null && (!Number.isFinite(r.gstRate) || r.gstRate < 0 || r.gstRate > 1000))) {
+    return res.status(400).json({ error: 'Invalid gstRate value in CSV' });
+  }
 
-  await prisma.taxCode.deleteMany({ where: { type } });
-  const imported = await chunkedCreateMany(prisma.taxCode, data, (r) => `${r.type}:${r.code}`);
+  // Delete+insert atomically: a failure mid-import must not leave the
+  // dataset wiped or half-loaded.
+  const imported = await prisma.$transaction(async (tx) => {
+    await tx.taxCode.deleteMany({ where: { type } });
+    return chunkedCreateMany(tx.taxCode, data, (r) => `${r.type}:${r.code}`);
+  });
   res.json({ imported, type });
 });
 
@@ -95,7 +109,7 @@ router.get('/tax-codes/search', async (req, res) => {
 
 // POST /api/masters/pincodes/import (multipart, field name "file")
 // CSV columns: pincode,area,district,state
-router.post('/pincodes/import', requireAdmin, upload.single('file'), async (req, res) => {
+router.post('/pincodes/import', requireAdmin, uploadFile, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   let rows;
@@ -115,8 +129,10 @@ router.post('/pincodes/import', requireAdmin, upload.single('file'), async (req,
     }));
   if (data.length === 0) return res.status(400).json({ error: 'No valid rows found (expected a "pincode" column)' });
 
-  await prisma.pinCode.deleteMany({});
-  const imported = await chunkedCreateMany(prisma.pinCode, data, (r) => r.pincode);
+  const imported = await prisma.$transaction(async (tx) => {
+    await tx.pinCode.deleteMany({});
+    return chunkedCreateMany(tx.pinCode, data, (r) => r.pincode);
+  });
   res.json({ imported });
 });
 
@@ -129,7 +145,7 @@ router.get('/pincodes/:pincode', async (req, res) => {
 
 // POST /api/masters/ifsc/import (multipart, field name "file")
 // CSV columns: ifsc,bank,branch,address,district,state
-router.post('/ifsc/import', requireAdmin, upload.single('file'), async (req, res) => {
+router.post('/ifsc/import', requireAdmin, uploadFile, async (req, res) => {
   if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
 
   let rows;
@@ -151,8 +167,10 @@ router.post('/ifsc/import', requireAdmin, upload.single('file'), async (req, res
     }));
   if (data.length === 0) return res.status(400).json({ error: 'No valid rows found (expected an "ifsc" column)' });
 
-  await prisma.ifscCode.deleteMany({});
-  const imported = await chunkedCreateMany(prisma.ifscCode, data, (r) => r.ifsc);
+  const imported = await prisma.$transaction(async (tx) => {
+    await tx.ifscCode.deleteMany({});
+    return chunkedCreateMany(tx.ifscCode, data, (r) => r.ifsc);
+  });
   res.json({ imported });
 });
 

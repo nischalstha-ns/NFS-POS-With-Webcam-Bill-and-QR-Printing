@@ -92,12 +92,27 @@ function computeSale(lines, opts) {
 
   // Prorate the cart discount over post-item-discount bases, then back GST
   // out of each line's post-discount inclusive amount (informational —
-  // it's a component, not an addition).
+  // it's a component, not an addition). Rounding each prorated line to
+  // paise independently left sum(items.total) a paisa off the bill total in
+  // ~29% of multi-line discounted carts (receipt lines didn't add up, and
+  // return refunds prorate off line totals), so the rounding residue is
+  // put on the largest line: line totals always sum to subtotal - discount.
+  const discountedBases = lines.map((l, i) => {
+    const share = postItemSubtotal > 0 ? postItemBases[i] / postItemSubtotal : 0;
+    return round2(postItemBases[i] - cartDiscountAmount * share);
+  });
+  if (discountedBases.length > 0) {
+    const residue = round2(subtotal - discountAmount - discountedBases.reduce((a, b) => a + b, 0));
+    if (residue !== 0) {
+      let idx = 0;
+      for (let i = 1; i < discountedBases.length; i++) if (postItemBases[i] > postItemBases[idx]) idx = i;
+      const adjusted = round2(discountedBases[idx] + residue);
+      if (adjusted >= 0 && adjusted <= bases[idx]) discountedBases[idx] = adjusted;
+    }
+  }
   const items = lines.map((l, i) => {
     const base = bases[i];
-    const share = postItemSubtotal > 0 ? postItemBases[i] / postItemSubtotal : 0;
-    const lineDiscount = round2(itemDiscounts[i] + cartDiscountAmount * share);
-    const discountedBase = round2(base - lineDiscount); // still inclusive — the actual line charge
+    const discountedBase = discountedBases[i]; // still inclusive — the actual line charge
     const rate = gstEnabled ? l.product.taxRate || 0 : 0;
     const taxAmount = rate > 0 ? round2(discountedBase - discountedBase / (1 + rate / 100)) : 0;
     return {
@@ -118,7 +133,13 @@ function computeSale(lines, opts) {
   const loyaltyEnabled = !!settings?.loyaltyEnabled;
   const pointValue = loyaltyEnabled ? settings.pointValue || 0 : 0;
   const preLoyaltyTotal = round2(subtotal - discountAmount);
-  const redeemPoints = loyaltyEnabled ? Math.max(0, Math.floor(pointsRedeemed)) : 0;
+  // Never burn more points than the discount needs: redeeming 100 points
+  // at Rs.10/point against a Rs.100 bill used to deduct all 100 for a
+  // Rs.100 discount that 10 points cover (and with pointValue 0 it deducted
+  // points for no discount at all). Cap at the points that reach the total.
+  const requestedPoints = loyaltyEnabled ? Math.max(0, Math.floor(pointsRedeemed)) : 0;
+  const redeemPoints =
+    pointValue > 0 ? Math.min(requestedPoints, Math.ceil(preLoyaltyTotal / pointValue - 1e-9)) : 0;
   let loyaltyDiscount = round2(redeemPoints * pointValue);
   if (loyaltyDiscount > preLoyaltyTotal) loyaltyDiscount = preLoyaltyTotal;
 

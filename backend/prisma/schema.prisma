@@ -365,11 +365,14 @@ model Return {
   customerId   Int?
   totalRefund  Float
   refundMethod String // new refunds: "CASH" | "CARD" | "ESEWA" | "FONEPAY" | "QR" | "DUE_ADJUST"; "UPI" = legacy historical rows only
+  shiftId      Int? // set only for standalone refunds (drawer cash-out); exchange returns leave null
   note         String?
   createdAt    DateTime     @default(now())
   invoice      Invoice      @relation(fields: [invoiceId], references: [id])
   customer     Customer?    @relation(fields: [customerId], references: [id])
   items        ReturnItem[]
+
+  @@index([shiftId])
 }
 
 model ReturnItem {

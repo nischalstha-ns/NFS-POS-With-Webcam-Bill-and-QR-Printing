@@ -20,7 +20,6 @@ export default function CustomerPortal() {
   const { t } = useTranslation();
   const [data, setData] = useState<Portal | null>(null);
   const [errKey, setErrKey] = useState<TranslationKey | "">("");
-  const [errRaw, setErrRaw] = useState("");
 
   useEffect(() => {
     fetch(`/api/public/customer/${encodeURIComponent(token)}`)
@@ -31,11 +30,11 @@ export default function CustomerPortal() {
         }
         setData(await r.json());
       })
-      .catch((e) => setErrRaw(e.message));
+      .catch(() => setErrKey("common.loadFailed"));
     if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
   }, [token]);
 
-  if (errKey || errRaw) return <main className="mx-auto max-w-md p-6"><p role="alert" className="rounded-xl bg-danger-soft p-4 text-danger">{errKey ? t(errKey) : errRaw}</p></main>;
+  if (errKey) return <main className="mx-auto max-w-md p-6"><p role="alert" className="rounded-xl bg-danger-soft p-4 text-danger">{t(errKey)}</p></main>;
   if (!data) return <main className="mx-auto max-w-md p-6 text-foreground-muted">{t("me.loading")}</main>;
   const sym = data.shop.currencySymbol;
 
@@ -54,7 +53,7 @@ export default function CustomerPortal() {
         <div className="card-surface p-4">
           <Wallet className="mb-2 h-5 w-5 text-brand" aria-hidden="true" />
           <p className="num-xl">{sym} {(data.customer.creditBalance - data.customer.totalDue).toFixed(2)}</p>
-          <p className="text-xs text-foreground-muted">{data.customer.totalDue > 0 ? t("me.balanceOwed") : t("me.storeCredit")}</p>
+          <p className="text-xs text-foreground-muted">{data.customer.creditBalance - data.customer.totalDue < 0 ? t("me.balanceOwed") : t("me.storeCredit")}</p>
         </div>
       </div>
 

@@ -8,6 +8,11 @@ const router = express.Router();
 router.use(requireAuth, requireAdmin);
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 256 * 1024, files: 1 } });
+// Multer errors (oversize certificate) are client errors, not 500s.
+const uploadFile = (req, res, next) =>
+  upload.single('file')(req, res, (err) =>
+    err ? res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? 'Certificate file too large (max 256 KB)' : 'Upload failed' }) : next()
+  );
 
 const handle = (fn) => async (req, res) => {
   try {
@@ -23,7 +28,7 @@ router.get('/settings', handle(() => vf.getSettings()));
 router.put('/settings', requirePasswordConfirm, handle((req) => vf.saveSettings(req.body || {})));
 router.post(
   '/certificate',
-  upload.single('file'), // runs first so the form's confirmPassword field is parsed
+  uploadFile, // runs first so the form's confirmPassword field is parsed
   requirePasswordConfirm,
   handle((req) => {
     if (!req.file) throw httpError('Choose the .p12 or .pfx certificate file.', 400);

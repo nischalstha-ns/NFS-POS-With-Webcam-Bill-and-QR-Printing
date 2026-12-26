@@ -28,13 +28,13 @@ const pct = (cur?: number, prev?: number) => (cur == null || prev == null || pre
 export default function DashboardPage() {
   const router = useRouter();
   const { t, language } = useTranslation();
-  const locale = language === "es" ? "es-ES" : "en-US";
+  const locale = language === "es" ? "es-ES" : language === "ne" ? "ne-NP" : "en-US";
   const { data: me } = useMe();
   const { data: shop } = useShopSettings();
   const { data: lowStock } = useLowStock();
-  const { data: summary } = useSalesSummary();
+  const { data: summary, isLoading: summaryLoading, isError: summaryError } = useSalesSummary();
   const { data: invoices } = useInvoices();
-  const { data: analytics } = useSalesAnalytics();
+  const { data: analytics, isError: analyticsError } = useSalesAnalytics();
   const { data: dueSummary } = useDueSummary();
   const { data: topDue } = useTopDueCustomers(5);
   const wantsOrders = can(me, "orders");
@@ -72,10 +72,13 @@ export default function DashboardPage() {
         actions={<a href="/api/invoices/export.csv" download className={buttonClasses("secondary")}><Download className="h-4 w-4" aria-hidden="true" /> {t("dashboard.salesCsv")}</a>}
       />
 
+      {(summaryError || analyticsError) && (
+        <p role="alert" className="mb-4 rounded-lg bg-danger-soft px-3 py-2 text-sm text-danger">{t("common.loadFailed")}</p>
+      )}
       {/* Bento: short KPI tiles, a larger chart, a ring, then lists. */}
       <div className="grid grid-cols-12 gap-4">
-        <Kpi i={0} span="col-span-6 lg:col-span-3" accent icon={TrendingUp} label={t("dashboard.todaysRevenue")} value={money(summary?.todaysRevenue ?? 0)} sub={revDelta != null && <span className="text-white/80">{revDelta >= 0 ? "▲" : "▼"} {Math.abs(revDelta)}% {t("dashboard.vsYesterday")}</span>} />
-        <Kpi i={1} span="col-span-6 lg:col-span-3" icon={ShoppingBag} label={t("dashboard.todaysBills")} value={String(summary?.todaysCount ?? 0)} sub={salesDelta != null && <Delta value={salesDelta} />} />
+        <Kpi i={0} span="col-span-6 lg:col-span-3" accent icon={TrendingUp} label={t("dashboard.todaysRevenue")} value={summaryLoading ? "…" : money(summary?.todaysRevenue ?? 0)} sub={revDelta != null && <span className="text-white/80">{revDelta >= 0 ? "▲" : "▼"} {Math.abs(revDelta)}% {t("dashboard.vsYesterday")}</span>} />
+        <Kpi i={1} span="col-span-6 lg:col-span-3" icon={ShoppingBag} label={t("dashboard.todaysBills")} value={summaryLoading ? "…" : String(summary?.todaysCount ?? 0)} sub={salesDelta != null && <Delta value={salesDelta} />} />
         <Kpi i={2} span="col-span-6 lg:col-span-3" icon={AlertTriangle} label={t("dashboard.lowStock")} value={String(lowStock?.products.length ?? 0)} tone={lowStock?.products.length ? "warn" : undefined} sub={<Link href="/inventory" className="underline-offset-2 hover:underline">{t("dashboard.reviewStock")}</Link>} />
         <Kpi i={3} span="col-span-6 lg:col-span-3" icon={CircleDollarSign} label={t("dashboard.customerDues")} value={money(dueSummary?.totalDue ?? 0)} tone={dueSummary?.totalDue ? "bad" : undefined} sub={t("dashboard.customersCount", { count: dueSummary?.customersWithDue ?? 0 })} />
 

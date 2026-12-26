@@ -118,10 +118,18 @@ async function ensureAllNfsMirrors(db = prisma) {
     select: { id: true, nfsCode: true },
   });
   if (products.length === 0) return 0;
-  const existing = await db.productCode.findMany({
-    where: { type: 'NFS', value: { in: products.map((p) => p.nfsCode) } },
-    select: { value: true },
-  });
+  // Chunked: one IN list for the whole catalog risks the query-parameter
+  // limit on large shops (same class as the lastPrintedMap P2029).
+  const existing = [];
+  const codes = products.map((p) => p.nfsCode);
+  for (let i = 0; i < codes.length; i += 500) {
+    existing.push(
+      ...(await db.productCode.findMany({
+        where: { type: 'NFS', value: { in: codes.slice(i, i + 500) } },
+        select: { value: true },
+      }))
+    );
+  }
   const have = new Set(existing.map((e) => e.value));
   const missing = products.filter((p) => !have.has(p.nfsCode));
   for (const p of missing) await ensureNfsMirror(p, db);

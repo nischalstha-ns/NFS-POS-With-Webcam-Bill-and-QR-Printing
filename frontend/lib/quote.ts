@@ -91,10 +91,24 @@ export function quoteSale({ cart, discountType, discountValue, pointsRedeemed, s
   cartDiscountAmount = Math.max(0, Math.min(cartDiscountAmount, afterItemDiscounts));
   const discountAmount = round2(itemDiscountAmount + cartDiscountAmount);
 
+  // Mirror backend pricing.js: prorated line bases are reconciled so they
+  // sum to subtotal - discountAmount (rounding residue on the largest line).
+  const discountedBases = cart.map((c, i) => {
+    const share = afterItemDiscounts > 0 ? netBases[i] / afterItemDiscounts : 0;
+    return round2(netBases[i] - cartDiscountAmount * share); // still inclusive
+  });
+  if (discountedBases.length > 0) {
+    const residue = round2(subtotal - discountAmount - discountedBases.reduce((a, b) => a + b, 0));
+    if (residue !== 0) {
+      let idx = 0;
+      for (let i = 1; i < discountedBases.length; i++) if (netBases[i] > netBases[idx]) idx = i;
+      const adjusted = round2(discountedBases[idx] + residue);
+      if (adjusted >= 0 && adjusted <= bases[idx]) discountedBases[idx] = adjusted;
+    }
+  }
   let taxAmount = 0;
   cart.forEach((c, i) => {
-    const share = afterItemDiscounts > 0 ? netBases[i] / afterItemDiscounts : 0;
-    const discountedBase = round2(netBases[i] - round2(cartDiscountAmount * share)); // still inclusive
+    const discountedBase = discountedBases[i];
     const rate = gstEnabled ? c.product.taxRate || 0 : 0;
     const lineTax = rate > 0 ? round2(discountedBase - discountedBase / (1 + rate / 100)) : 0;
     taxAmount = round2(taxAmount + lineTax);

@@ -77,21 +77,27 @@ router.get('/status', async (req, res) => {
 
 // POST /api/auth/register — only allowed once, during onboarding Step 1 (creates the admin)
 router.post('/register', registerLimiter, async (req, res) => {
-  const existing = await prisma.user.count();
-  if (existing > 0) {
+  if ((await prisma.user.count()) > 0) {
     return res.status(403).json({ error: 'An admin account already exists' });
   }
-
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
   const { name, email, password } = parsed.data;
 
+  // Hash BEFORE the transaction, then count+create inside it: checking the
+  // count, awaiting bcrypt, and only then creating let concurrent first-boot
+  // requests each pass the "no users yet" check and all become admins
+  // (verified: 5 parallel registers created 5 admin accounts).
   const passwordHash = await bcrypt.hash(password, 12);
-  const user = await prisma.user.create({
-    data: { name, email, password: passwordHash, role: 'admin' },
+  const user = await prisma.$transaction(async (tx) => {
+    if ((await tx.user.count()) > 0) return null;
+    return tx.user.create({ data: { name, email, password: passwordHash, role: 'admin' } });
   });
+  if (!user) {
+    return res.status(403).json({ error: 'An admin account already exists' });
+  }
 
   const token = issueToken(user);
   setSessionCookie(res, token);

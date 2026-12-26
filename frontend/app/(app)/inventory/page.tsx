@@ -37,7 +37,7 @@ export default function InventoryPage() {
   const { data: me } = useMe();
   const canEdit = can(me, "inventory");
   const { data: shop } = useShopSettings();
-  const { data: products, isLoading } = useProducts(search);
+  const { data: products, isLoading, isError, refetch } = useProducts(search);
   const deleteProduct = useDeleteProduct();
   const { show } = useToast();
   const { t } = useTranslation();
@@ -75,7 +75,7 @@ export default function InventoryPage() {
     [show, t]
   );
 
-  useBarcodeScanner({ onScan: handleScan, enabled: modal === null && stockTarget === null && !importOpen && !lookupOpen });
+  useBarcodeScanner({ onScan: handleScan, enabled: canEdit && modal === null && stockTarget === null && !importOpen && !lookupOpen });
 
   async function handleDelete(product: Product) {
     if (!window.confirm(t("inventory.confirmDelete", { name: product.name }))) return;
@@ -132,6 +132,11 @@ export default function InventoryPage() {
 
         {isLoading ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("inventory.loading")}</p>
+        ) : isError ? (
+          <div className="py-10 text-center">
+            <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
+            <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
+          </div>
         ) : !products || products.length === 0 ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("inventory.empty")}</p>
         ) : (
@@ -163,14 +168,18 @@ export default function InventoryPage() {
                             <ImageIcon className="h-4 w-4 text-foreground/25" aria-hidden="true" />
                           )}
                         </span>
-                        <button
-                          type="button"
-                          data-kb-open
-                          onClick={() => setModal({ mode: "edit", product })}
-                          className="rounded font-medium text-foreground hover:text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
-                        >
-                          {product.name}
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            data-kb-open
+                            onClick={() => setModal({ mode: "edit", product })}
+                            className="rounded font-medium text-foreground hover:text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                          >
+                            {product.name}
+                          </button>
+                        ) : (
+                          <span className="font-medium text-foreground">{product.name}</span>
+                        )}
                         {product.unit && <span className="ml-1.5 text-xs text-foreground/40">({product.unit})</span>}
                         {shop?.serialTracking && product.trackSerial && (
                           <span className="ml-1.5 rounded-full bg-brand-soft px-1.5 py-0.5 text-[10px] font-medium text-brand" title={t("inventory.imeiTitle", { months: product.warrantyMonths })}>
@@ -203,21 +212,27 @@ export default function InventoryPage() {
                         )}
                       </td>
                       <td className="py-2.5 pr-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setStockTarget(product)}
-                          title={t("inventory.adjustStock")}
-                          className={
-                            low
-                              ? "rounded-full bg-warning/10 px-2.5 py-1 text-xs font-semibold text-warning hover:bg-warning/20"
-                              : "rounded-full px-2.5 py-1 text-foreground/70 hover:bg-surface-muted"
-                          }
-                        >
-                          {Math.round(product.stock * 1000) / 1000}
-                        </button>
+                        {canEdit ? (
+                          <button
+                            type="button"
+                            onClick={() => setStockTarget(product)}
+                            title={t("inventory.adjustStock")}
+                            className={
+                              low
+                                ? "rounded-full bg-warning/10 px-2.5 py-1 text-xs font-semibold text-warning hover:bg-warning/20"
+                                : "rounded-full px-2.5 py-1 text-foreground/70 hover:bg-surface-muted"
+                            }
+                          >
+                            {Math.round(product.stock * 1000) / 1000}
+                          </button>
+                        ) : (
+                          <span className={low ? "rounded-full bg-warning/10 px-2.5 py-1 text-xs font-semibold text-warning" : "px-2.5 py-1 text-foreground/70"}>
+                            {Math.round(product.stock * 1000) / 1000}
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 text-right">
-                        <div className="flex items-center justify-end gap-3">
+                        {canEdit && (<div className="flex items-center justify-end gap-3">
                           <a href={`/api/print/label/${product.id}?language=zpl&copies=1`} download aria-label={`${t("inventory.zplLabel")} — ${product.name}`} title={t("inventory.zplLabel")} className="rounded-md p-1 text-foreground/40 hover:bg-surface-muted hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
                             <Tag className="h-4 w-4" aria-hidden="true" />
                           </a>
@@ -257,7 +272,7 @@ export default function InventoryPage() {
                           >
                             <Trash2 className="h-4 w-4" aria-hidden="true" />
                           </button>
-                        </div>
+                        </div>)}
                       </td>
                     </tr>
                   );

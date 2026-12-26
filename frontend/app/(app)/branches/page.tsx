@@ -28,7 +28,7 @@ interface Transfer { id: number; fromBranchId: number; toBranchId: number; statu
 // Franchisor accounts see this read-only (buttons are hidden, the server
 // refuses writes regardless).
 export default function BranchesPage() {
-  const { data: shop } = useShopSettings();
+  const { data: shop, isLoading: shopLoading } = useShopSettings();
   const sym = currencySymbolOf(shop);
   const { data: me } = useMe();
   const readOnly = isFranchisor(me);
@@ -48,6 +48,8 @@ export default function BranchesPage() {
   const { data: transfers = [] } = useQuery({ queryKey: ["hub", "transfers"], queryFn: () => api.get<Transfer[]>("/hub/transfers"), enabled });
   const branchName = (id: number) => ov?.branches.find((b) => b.id === id)?.name ?? `#${id}`;
 
+  // Settings still loading is not "not a hub" — wait before judging.
+  if (shopLoading) return <p className="text-foreground-muted">{t("common.loading")}…</p>;
   if (!enabled) return <EmptyState title={t("branches.notHub")} hint={t("branches.notHubHint")} />;
 
   return (
@@ -109,7 +111,7 @@ export default function BranchesPage() {
             <li key={tr.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
               <span>#{tr.id} · {branchName(tr.fromBranchId)} → {branchName(tr.toBranchId)} · {tr.items.map((i) => `${i.quantity}× ${i.name}`).join(", ")}</span>
               <span className="flex items-center gap-2"><Badge tone={tr.status === "RECEIVED" ? "good" : tr.status === "SHIPPED" ? "brand" : "neutral"}>{transferStatusLabel(t, tr.status)}</Badge>
-                {!readOnly && tr.status === "PENDING" && <Button variant="ghost" onClick={() => api.post(`/hub/transfers/${tr.id}/cancel`).then(() => qc.invalidateQueries({ queryKey: queryKeys.hub }))}>{t("branches.cancel")}</Button>}</span>
+                {!readOnly && tr.status === "PENDING" && <Button variant="ghost" onClick={async () => { if (!window.confirm(t("branches.cancelConfirm"))) return; try { await api.post(`/hub/transfers/${tr.id}/cancel`); qc.invalidateQueries({ queryKey: queryKeys.hub }); } catch (e) { show(describeApiError(e, t("common.loadFailed")), "error"); } }}>{t("branches.cancel")}</Button>}</span>
             </li>
           ))}
           {transfers.length === 0 && <li className="py-4 text-foreground-muted">{t("branches.noTransfers")}</li>}
@@ -121,7 +123,7 @@ export default function BranchesPage() {
         <Modal title={t("branches.createdTitle", { code: secret.code })} onClose={() => setSecret(null)} size="sm" closeOnBackdrop={false}>
           <p className="mb-2 text-sm">{t("branches.secretHint1")}<b>{t("branches.secretSettings")}</b>{t("branches.secretHint2")}<b>{t("branches.secretOnce")}</b>.</p>
           <code className="block break-all rounded-lg bg-surface-muted p-3 font-mono text-xs">{secret.secret}</code>
-          <Button className="mt-3 w-full" variant="secondary" onClick={() => { navigator.clipboard?.writeText(secret.secret); show(t("branches.copied"), "success"); }}><Copy className="h-4 w-4" aria-hidden="true" /> {t("branches.copy")}</Button>
+          <Button className="mt-3 w-full" variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(secret.secret); show(t("branches.copied"), "success"); } catch { show(t("branches.copyFailed"), "error"); } }}><Copy className="h-4 w-4" aria-hidden="true" /> {t("branches.copy")}</Button>
         </Modal>
       )}
       {xfer && ov && <TransferDialog row={xfer} branches={ov.branches} onClose={() => setXfer(null)} onDone={() => { setXfer(null); qc.invalidateQueries({ queryKey: queryKeys.hub }); }} />}
@@ -173,7 +175,7 @@ function TransferDialog({ row, branches, onClose, onDone }: { row: InvRow; branc
           </label>
         ))}
         <Field label={t("branches.quantity")} type="number" min={0.001} step="0.001" value={qty} onChange={(e) => setQty(e.target.value)} />
-        <Button type="submit" disabled={run.isPending || from === to}>{t("branches.createTransfer")}</Button>
+        <Button type="submit" disabled={run.isPending || !from || !to || from === to || !(Number(qty) > 0)}>{t("branches.createTransfer")}</Button>
       </form>
     </Modal>
   );

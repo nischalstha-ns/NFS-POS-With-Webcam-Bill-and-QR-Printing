@@ -635,6 +635,7 @@ export const es: Record<TranslationKey, string> = {
   "orders.handOverBill": "Entregar y facturar",
   "orders.moveTo": "Mover a {status}",
   "orders.cancelAria": "Cancelar el pedido {code}",
+  "orders.cancelConfirm": "¿Cancelar el pedido {code}? El cliente no podrá recogerlo.",
   "orders.emptyTitle": "Aún no hay pedidos",
   "orders.emptyHint": "Los pedidos de tu web, tienda WooCommerce o Shopify aparecen aquí. Conecta una tienda en Ajustes → Tiendas en línea, o conecta tu propio sitio mediante la API.",
   "orders.moveFailed": "No se pudo mover el pedido",
@@ -849,6 +850,8 @@ export const es: Record<TranslationKey, string> = {
   "branches.secretOnce": "una sola vez",
   "branches.copy": "Copiar",
   "branches.copied": "Copiado",
+  "branches.copyFailed": "No se pudo copiar — selecciona el secreto y cópialo manualmente.",
+  "branches.cancelConfirm": "¿Cancelar esta transferencia?",
   "branches.confirmAdd": "añadir esta sucursal",
   "branches.couldNotAdd": "No se pudo añadir",
   "branches.codeLabel": "Código de sucursal (2–20 letras/dígitos)",
@@ -1219,6 +1222,8 @@ export const es: Record<TranslationKey, string> = {
   "settings.saver.saved": "Configuración guardada",
 
   "common.loading": "Cargando",
+  "common.loadFailed": "No se pudo cargar — revisa tu conexión e inténtalo de nuevo.",
+  "common.retry": "Reintentar",
   "common.closeDialog": "Cerrar diálogo",
   "common.close": "Cerrar",
 

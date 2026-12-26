@@ -635,6 +635,7 @@ export const ne: Record<TranslationKey, string> = {
   "orders.handOverBill": "हस्तान्तरण र बिल",
   "orders.moveTo": "{status} मा सार्नुहोस्",
   "orders.cancelAria": "अर्डर {code} रद्द गर्नुहोस्",
+  "orders.cancelConfirm": "अर्डर {code} रद्द गर्ने? ग्राहकले यो लिन सक्नेछैनन्।",
   "orders.emptyTitle": "अहिलेसम्म अर्डर छैन",
   "orders.emptyHint": "तपाईंको वेबसाइट, WooCommerce वा Shopify पसलबाट आएका अर्डर यहाँ देखिन्छन्। सेटिङ → अनलाइन पसलहरूमा पसल जोड्नुहोस्, वा API बाट आफ्नै वेबसाइट जोड्नुहोस्।",
   "orders.moveFailed": "अर्डर सार्न सकिएन",
@@ -849,6 +850,8 @@ export const ne: Record<TranslationKey, string> = {
   "branches.secretOnce": "एकपटक मात्र",
   "branches.copy": "कपि गर्नुहोस्",
   "branches.copied": "कपि भयो",
+  "branches.copyFailed": "कपि भएन — गोप्य कुञ्जी छानेर आफैं कपि गर्नुहोस्।",
+  "branches.cancelConfirm": "यो स्थानान्तरण रद्द गर्ने?",
   "branches.confirmAdd": "यो शाखा थप्न",
   "branches.couldNotAdd": "थप्न सकिएन",
   "branches.codeLabel": "शाखा कोड (२–२० अक्षर/अङ्क)",
@@ -1219,6 +1222,8 @@ export const ne: Record<TranslationKey, string> = {
   "settings.saver.saved": "सेटिङ सेभ भयो",
 
   "common.loading": "लोड हुँदैछ",
+  "common.loadFailed": "लोड गर्न सकिएन — आफ्नो जडान जाँच गरी फेरि प्रयास गर्नुहोस्।",
+  "common.retry": "फेरि प्रयास गर्नुहोस्",
   "common.closeDialog": "संवाद बन्द गर्नुहोस्",
   "common.close": "बन्द गर्नुहोस्",
 

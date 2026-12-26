@@ -102,6 +102,47 @@ const checkoutSchema = z
   );
 
 
+// An idempotency key identifies ONE bill. A retry of that bill returns the
+// original invoice; the same key carrying different goods is a client bug
+// (stale key reuse) and must fail loudly — silently returning the old
+// invoice would show the cashier a "successful" bill for goods that were
+// never sold or stock-deducted. Compared: sold lines, returned lines and
+// the customer phone (tender amounts may legitimately be re-sent).
+function soldLinesKey(items) {
+  return (items || [])
+    .map((i) => `${i.productId}:${i.variantId ?? ''}:${i.quantity}`)
+    .sort()
+    .join('|');
+}
+async function assertSameBill(prior, body) {
+  const sameItems = soldLinesKey(prior.items) === soldLinesKey(body.items);
+  const samePhone = (prior.customerPhone || '') === (body.customerPhone || '');
+  const wantReturns = (body.returns || [])
+    .flatMap((g) => g.items.map((l) => `${l.invoiceItemId}:${l.quantity}`))
+    .sort()
+    .join('|');
+  let sameReturns = wantReturns === '' && !(prior.returnValue > 0);
+  if (!sameReturns && wantReturns !== '') {
+    // Exchange returns are persisted under the new bill's number as note.
+    const rows = await prisma.return.findMany({
+      where: { note: `Bill ${prior.invoiceNumber}` },
+      include: { items: true },
+    });
+    const gotReturns = rows
+      .flatMap((r) => r.items.map((l) => `${l.invoiceItemId}:${l.quantity}`))
+      .sort()
+      .join('|');
+    sameReturns = gotReturns === wantReturns;
+  }
+  if (!sameItems || !samePhone || !sameReturns) {
+    throw httpError(
+      'This checkout key was already used for a different bill — start a new bill instead of retrying with the same key',
+      409
+    );
+  }
+  return prior;
+}
+
 async function nextInvoiceNumber(tx) {
   const count = await tx.invoice.count();
   const year = new Date().getFullYear();
@@ -130,14 +171,14 @@ async function performCheckout(body, ctx = {}) {
           where: { checkoutKey: body.checkoutKey },
           include: { items: true, payments: true },
         });
-        if (prior) return { invoice: prior, deduplicated: true };
+        if (prior) return { invoice: await assertSameBill(prior, body), deduplicated: true };
       }
       if (ctx.apiKeyId && body.externalRef && /externalRef/.test(JSON.stringify(e.meta ?? {}))) {
         const prior = await prisma.invoice.findUnique({
           where: { apiKeyId_externalRef: { apiKeyId: ctx.apiKeyId, externalRef: body.externalRef } },
           include: { items: true, payments: true },
         });
-        if (prior) return { invoice: prior, deduplicated: true };
+        if (prior) return { invoice: await assertSameBill(prior, body), deduplicated: true };
       }
       if (attempt >= 3) throw e;
     }
@@ -417,7 +458,7 @@ async function performCheckoutOnce(body, ctx = {}) {
       where: { checkoutKey: body.checkoutKey },
       include: { items: true, payments: true },
     });
-    if (prior) return { invoice: prior, deduplicated: true };
+    if (prior) return { invoice: await assertSameBill(prior, body), deduplicated: true };
   }
   // Idempotent API bills: a retry with the same (apiKey, externalRef)
   // returns the invoice already created instead of billing twice.
@@ -426,7 +467,7 @@ async function performCheckoutOnce(body, ctx = {}) {
       where: { apiKeyId_externalRef: { apiKeyId: ctx.apiKeyId, externalRef: body.externalRef } },
       include: { items: true, payments: true },
     });
-    if (prior) return { invoice: prior, deduplicated: true };
+    if (prior) return { invoice: await assertSameBill(prior, body), deduplicated: true };
   }
 
   // Card terminal payment: confirmed with the provider BEFORE the DB

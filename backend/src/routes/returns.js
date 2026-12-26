@@ -93,10 +93,12 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
         }
       }
 
+      const openShift = await tx.shift.findFirst({ where: { userId: req.user.id, closedAt: null }, select: { id: true } });
       const created = await tx.return.create({
         data: {
           invoiceId: invoice.id,
           customerId: invoice.customerId,
+          shiftId: openShift?.id ?? null,
           totalRefund,
           refundMethod: body.refundMethod,
           note: body.note || null,

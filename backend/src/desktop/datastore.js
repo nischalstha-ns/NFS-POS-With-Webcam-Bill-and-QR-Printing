@@ -17,7 +17,7 @@ const { zipSync, unzipSync } = require('fflate');
 const { listMigrations, planMigrations, applyMigrations, appliedMigrations } = require('./migrate');
 
 const DB_FILE = 'pos.db';
-const ASSET_DIRS = ['signatures', 'product-images'];
+const ASSET_DIRS = ['signatures', 'product-images', 'payment-qr'];
 const ASSET_FILES = ['display-key'];
 const REQUIRED_TABLES = ['User', 'ShopSettings', 'Product', 'Invoice'];
 const KEEP_PRE_MIGRATION_BACKUPS = 5;
@@ -281,7 +281,7 @@ function createBackup({ dataDir, destFile, appVersion = 'unknown', now = () => n
   }
 }
 
-const SAFE_ENTRY = /^(manifest\.json|pos\.db|display-key|(signatures|product-images)\/[^/\\]+(\/[^/\\]+)*)$/;
+const SAFE_ENTRY = /^(manifest\.json|pos\.db|display-key|(signatures|product-images|payment-qr)\/[^/\\]+(\/[^/\\]+)*)$/;
 const hasDotSegment = (name) => name.split('/').some((seg) => seg === '.' || seg === '..');
 
 /** Copy a source (zip, raw db file, or folder) into a scratch folder with a normalised layout. */

@@ -39,9 +39,9 @@ export default function PurchasingPage() {
   const { ref: ordersNavRef, onKeyDown: ordersNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const { ref: suppliersNavRef, onKeyDown: suppliersNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "grid", manageTabIndex: false });
 
-  const { data: reorder = [] } = useQuery({ queryKey: queryKeys.reorder, queryFn: () => api.get<ReorderGroup[]>("/purchasing/reorder") });
-  const { data: orders = [] } = useQuery({ queryKey: queryKeys.pos, queryFn: () => api.get<PO[]>("/purchasing/orders") });
-  const { data: suppliers = [] } = useQuery({ queryKey: queryKeys.suppliers, queryFn: () => api.get<Supplier[]>("/purchasing/suppliers") });
+  const { data: reorder = [], isLoading: reorderLoading, isError: reorderError, refetch: refetchReorder } = useQuery({ queryKey: queryKeys.reorder, queryFn: () => api.get<ReorderGroup[]>("/purchasing/reorder") });
+  const { data: orders = [], isLoading: ordersLoading, isError: ordersError, refetch: refetchOrders } = useQuery({ queryKey: queryKeys.pos, queryFn: () => api.get<PO[]>("/purchasing/orders") });
+  const { data: suppliers = [], isLoading: suppliersLoading, isError: suppliersError, refetch: refetchSuppliers } = useQuery({ queryKey: queryKeys.suppliers, queryFn: () => api.get<Supplier[]>("/purchasing/suppliers") });
 
   const createPo = useMutation({
     mutationFn: (g: ReorderGroup) => api.post<PO>("/purchasing/orders", { supplierId: g.supplierId, items: g.items.map((i) => ({ productId: i.productId, quantity: i.suggestedQty, unitCost: i.unitCost })) }),
@@ -66,19 +66,21 @@ export default function PurchasingPage() {
 
       {tab === "reorder" && (
         <div className="space-y-4">
-          {reorder.length === 0 && <EmptyState icon={<PackageCheck className="h-8 w-8" />} title={t("purchasing.nothingToReorder")} hint={t("purchasing.nothingToReorderHint")} />}
+          {reorderLoading && <p className="text-foreground-muted">{t("common.loading")}…</p>}
+          {reorderError && <div className="py-6 text-center"><p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p><Button variant="secondary" className="mt-3" onClick={() => refetchReorder()}>{t("common.retry")}</Button></div>}
+          {!reorderLoading && !reorderError && reorder.length === 0 && <EmptyState icon={<PackageCheck className="h-8 w-8" />} title={t("purchasing.nothingToReorder")} hint={t("purchasing.nothingToReorderHint")} />}
           {reorder.map((g) => (
             <section key={g.supplierName} className="rise card-surface p-5">
               <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="flex items-center gap-2 font-semibold"><Truck className="h-4 w-4 text-foreground-muted" aria-hidden="true" />{g.supplierName}</h2>
                 <Button disabled={!g.supplierId || createPo.isPending} title={g.supplierId ? undefined : t("purchasing.assignSupplierFirst")} onClick={() => createPo.mutate(g)}>{t("purchasing.createPurchaseOrder")}</Button>
               </header>
-              <table className="w-full text-left text-sm">
+              <div className="overflow-x-auto"><table className="w-full min-w-[420px] text-left text-sm">
                 <thead className="text-xs text-foreground-muted"><tr><th className="py-1.5">{t("purchasing.colProduct")}</th><th className="py-1.5 text-right">{t("purchasing.colStock")}</th><th className="py-1.5 text-right">{t("purchasing.colReorderAt")}</th><th className="py-1.5 text-right">{t("purchasing.colSuggest")}</th></tr></thead>
                 <tbody className="divide-y divide-border">
                   {g.items.map((i) => (<tr key={i.productId}><td className="py-2 font-medium">{i.name}</td><td className="tabular py-2 text-right text-danger">{i.stock}</td><td className="tabular py-2 text-right">{i.reorderPoint}</td><td className="tabular py-2 text-right font-semibold">{i.suggestedQty}{i.unit ? ` ${i.unit}` : ""}</td></tr>))}
                 </tbody>
-              </table>
+              </table></div>
             </section>
           ))}
         </div>
@@ -105,7 +107,9 @@ export default function PurchasingPage() {
               ))}
             </tbody>
           </table>
-          {orders.length === 0 && <EmptyState title={t("purchasing.noPosYet")} />}
+          {ordersLoading && <p className="p-4 text-foreground-muted">{t("common.loading")}…</p>}
+          {ordersError && <div className="py-6 text-center"><p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p><Button variant="secondary" className="mt-3" onClick={() => refetchOrders()}>{t("common.retry")}</Button></div>}
+          {!ordersLoading && !ordersError && orders.length === 0 && <EmptyState title={t("purchasing.noPosYet")} />}
         </div>
       )}
 
@@ -121,7 +125,9 @@ export default function PurchasingPage() {
               {s.gstin && <p className="mt-1 font-mono text-xs text-foreground-muted">{t("purchasing.gstin")} {s.gstin}</p>}
             </li>
           ))}
-          {suppliers.length === 0 && <EmptyState title={t("purchasing.noSuppliersYet")} hint={t("purchasing.noSuppliersHint")} />}
+          {suppliersLoading && <p className="text-foreground-muted">{t("common.loading")}…</p>}
+          {suppliersError && <div className="py-6 text-center"><p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p><Button variant="secondary" className="mt-3" onClick={() => refetchSuppliers()}>{t("common.retry")}</Button></div>}
+          {!suppliersLoading && !suppliersError && suppliers.length === 0 && <EmptyState title={t("purchasing.noSuppliersYet")} hint={t("purchasing.noSuppliersHint")} />}
         </ul>
       )}
 
@@ -238,7 +244,7 @@ function ReceiveDialog({ id, onClose }: { id: number; onClose: () => void }) {
   const qc = useQueryClient();
   const { show } = useToast();
   const { t } = useTranslation();
-  const { data: po } = useQuery({ queryKey: ["po", id], queryFn: () => api.get<PODetail>(`/purchasing/orders/${id}`) });
+  const { data: po, isError: poError, refetch: refetchPo } = useQuery({ queryKey: ["po", id], queryFn: () => api.get<PODetail>(`/purchasing/orders/${id}`) });
   const [qty, setQty] = useState<Record<number, string>>({});
 
   const receive = useMutation({
@@ -254,17 +260,19 @@ function ReceiveDialog({ id, onClose }: { id: number; onClose: () => void }) {
 
   return (
     <Modal title={po ? t("purchasing.receiveTitle", { number: po.number }) : t("purchasing.receive")} onClose={onClose} size="lg">
-      {!po ? <p>{t("purchasing.loading")}</p> : (
+      {poError ? (
+        <div className="py-4 text-center"><p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p><Button variant="secondary" className="mt-3" onClick={() => refetchPo()}>{t("common.retry")}</Button></div>
+      ) : !po ? <p>{t("purchasing.loading")}</p> : (
         <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); receive.mutate(); }}>
           {po.items.map((i) => (
             <div key={i.id} className="rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-medium">{i.name}<span className="ml-2 text-xs font-normal text-foreground-muted">{t("purchasing.orderedReceived", { ordered: i.quantity, received: i.receivedQty })}</span></p>
-                <input aria-label={t("purchasing.qtyReceivedFor", { name: i.name })} type="number" min={0} step="0.001" value={qty[i.id] ?? String(Math.max(0, i.quantity - i.receivedQty))} onChange={(e) => setQty({ ...qty, [i.id]: e.target.value })} className="tabular w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
+                <input aria-label={t("purchasing.qtyReceivedFor", { name: i.name })} type="number" min={0} max={Math.max(0, i.quantity - i.receivedQty)} step="0.001" value={qty[i.id] ?? String(Math.max(0, i.quantity - i.receivedQty))} onChange={(e) => setQty({ ...qty, [i.id]: e.target.value })} className="tabular w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
               </div>
             </div>
           ))}
-          <Button type="submit" disabled={receive.isPending}>{receive.isPending ? t("purchasing.saving") : t("purchasing.addToStock")}</Button>
+          <Button type="submit" disabled={receive.isPending || po.items.every((i) => !(Number(qty[i.id] ?? i.quantity - i.receivedQty) > 0))}>{receive.isPending ? t("purchasing.saving") : t("purchasing.addToStock")}</Button>
         </form>
       )}
     </Modal>

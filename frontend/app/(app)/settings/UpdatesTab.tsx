@@ -19,7 +19,7 @@ const POLL_MS = 3000;
 const GIVE_UP_MS = 6 * 60_000;
 
 export function UpdatesTab() {
-  const { data, isLoading, isFetching, refetch } = useUpdateStatus(true);
+  const { data, isLoading, isFetching } = useUpdateStatus(true);
   const qc = useQueryClient();
   const { show } = useToast();
   const { t } = useTranslation();

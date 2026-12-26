@@ -86,6 +86,10 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
 
 Write-Host "==> Installing and starting nfs-pos inside WSL2 (Docker Engine and git are installed automatically in there if needed)..."
 wsl.exe -d $distroName -u root -- bash -lc "curl -fsSL $linuxQuickstartUrl | bash"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "nfs-pos install/start FAILED inside WSL2 (exit code $LASTEXITCODE). See the error above, fix it, then re-run this command." -ForegroundColor Red
+    exit $LASTEXITCODE
+}
 
 Write-Host ""
 Write-Host "nfs-pos is up and running." -ForegroundColor Green

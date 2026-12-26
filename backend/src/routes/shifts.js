@@ -13,16 +13,37 @@ router.use(requireAuth);
 async function shiftTotals(shift) {
   const invoices = await prisma.invoice.findMany({
     where: { shiftId: shift.id },
-    select: { paymentMethod: true, amountPaid: true, previousDuePaid: true, refundValue: true, refundMode: true, totalAmount: true },
+    select: {
+      id: true, paymentMethod: true, amountPaid: true, previousDuePaid: true,
+      refundValue: true, refundMode: true, totalAmount: true,
+      payments: { select: { method: true, amount: true } },
+    },
   });
   let cashSales = 0;
   let cashRefunds = 0;
   const byMethod = {};
   for (const i of invoices) {
-    byMethod[i.paymentMethod] = round2((byMethod[i.paymentMethod] || 0) + i.totalAmount);
-    if (i.paymentMethod === 'CASH') cashSales += i.amountPaid + i.previousDuePaid;
+    if (i.payments.length > 0) {
+      // Per-tender rows cover split bills: cash portion counts toward drawer.
+      for (const pay of i.payments) {
+        byMethod[pay.method] = round2((byMethod[pay.method] || 0) + pay.amount);
+        if (pay.method === 'CASH') cashSales += pay.amount;
+      }
+    } else {
+      // Legacy invoices without payment rows.
+      byMethod[i.paymentMethod] = round2((byMethod[i.paymentMethod] || 0) + i.totalAmount);
+      if (i.paymentMethod === 'CASH') cashSales += i.amountPaid + i.previousDuePaid;
+    }
     if (i.refundMode === 'CASH') cashRefunds += i.refundValue;
   }
+  // Standalone cash refunds paid out during this shift (exchange refunds are
+  // already counted via invoice refundValue above; those Return rows carry
+  // no shiftId, standalone ones do).
+  const standaloneRefunds = await prisma.return.aggregate({
+    where: { shiftId: shift.id, refundMethod: 'CASH' },
+    _sum: { totalRefund: true },
+  });
+  cashRefunds += standaloneRefunds._sum.totalRefund || 0;
   const movements = await prisma.shiftMovement.findMany({ where: { shiftId: shift.id }, orderBy: { id: 'asc' } });
   const cashIn = movements.filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0);
   const cashOut = movements.filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0);

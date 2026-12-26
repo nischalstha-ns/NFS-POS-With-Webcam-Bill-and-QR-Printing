@@ -21,7 +21,7 @@ import { focusFirstKeyboardRow, useFocusTrap, useRovingNavigation } from "@/hook
 export default function SalesPage() {
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const { data: invoices, isLoading } = useInvoices(search);
+  const { data: invoices, isLoading, isError, refetch } = useInvoices(search);
   const { data: shop } = useShopSettings();
   const { t } = useTranslation();
   const sym = currencySymbolOf(shop);
@@ -50,6 +50,11 @@ export default function SalesPage() {
 
         {isLoading ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("sales.loading")}</p>
+        ) : isError ? (
+          <div className="py-10 text-center">
+            <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
+            <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
+          </div>
         ) : !invoices || invoices.length === 0 ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("sales.empty")}</p>
         ) : (
@@ -96,7 +101,7 @@ export default function SalesPage() {
 }
 
 function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose: () => void }) {
-  const { data: invoice, isLoading } = useInvoice(id);
+  const { data: invoice, isLoading, isError, refetch } = useInvoice(id);
   const { data: returns } = useReturnsForInvoice(id);
   const createReturn = useCreateReturn();
   const { withPasswordConfirm } = usePasswordConfirm();
@@ -173,7 +178,12 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
           </button>
         </div>
 
-        {isLoading || !invoice ? (
+        {isError ? (
+          <div>
+            <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
+            <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
+          </div>
+        ) : isLoading || !invoice ? (
           <p className="text-sm text-foreground/50">{t("sales.loading")}</p>
         ) : (
           <div className="flex flex-col gap-4 text-sm">
@@ -275,6 +285,9 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
                     >
                       <option value="CASH">{t("sales.refundCash")}</option>
                       <option value="CARD">{t("sales.refundCard")}</option>
+                      <option value="ESEWA">{paymentMethodLabel(t, "ESEWA")}</option>
+                      <option value="FONEPAY">{paymentMethodLabel(t, "FONEPAY")}</option>
+                      <option value="QR">{paymentMethodLabel(t, "QR")}</option>
                       <option value="DUE_ADJUST" disabled={!invoice.customerId}>
                         {t("sales.adjustDue")}
                       </option>

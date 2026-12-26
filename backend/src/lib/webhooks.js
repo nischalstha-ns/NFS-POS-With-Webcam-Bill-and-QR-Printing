@@ -1,5 +1,14 @@
 const crypto = require('crypto');
 const prisma = require('./prisma');
+const { decrypt } = require('./secretBox');
+
+// ApiKey.webhookSecret is AES-GCM encrypted at rest; rows written before
+// that change hold the plaintext hex secret, which is used as-is until the
+// admin next rotates it by changing the webhook URL.
+function webhookSecretOf(stored) {
+  if (!stored) return null;
+  return stored.startsWith('v1.') ? decrypt(stored) : stored;
+}
 
 // Fires a signed "a linked product's stock changed" event at every
 // registered integration's webhookUrl, so a connected storefront (or any
@@ -35,8 +44,9 @@ async function notifyStockChange(changes) {
   });
 
   for (const target of targets) {
-    if (!target.webhookUrl || !target.webhookSecret) continue;
-    sendOne(target.webhookUrl, target.webhookSecret, payload).catch((err) => {
+    const secret = webhookSecretOf(target.webhookSecret);
+    if (!target.webhookUrl || !secret) continue;
+    sendOne(target.webhookUrl, secret, payload).catch((err) => {
       // Logged only — a dead webhook target must never surface as an error
       // to whatever POS action triggered this (checkout, restock, etc.).
       console.error(`notifyStockChange: delivery to "${target.name}" failed:`, err.message);
@@ -91,9 +101,10 @@ async function notifyEvent(event, data, { apiKeyId } = {}) {
   }
   const payload = JSON.stringify({ event, timestamp: new Date().toISOString(), data });
   for (const t of targets) {
-    if (!t.webhookUrl || !t.webhookSecret) continue;
-    sendWithRetry(t.webhookUrl, t.webhookSecret, payload).catch((err) => console.error(`notifyEvent: delivery to "${t.name}" failed:`, err.message));
+    const secret = webhookSecretOf(t.webhookSecret);
+    if (!t.webhookUrl || !secret) continue;
+    sendWithRetry(t.webhookUrl, secret, payload).catch((err) => console.error(`notifyEvent: delivery to "${t.name}" failed:`, err.message));
   }
 }
 
-module.exports = { notifyStockChange, notifyEvent };
+module.exports = { notifyStockChange, notifyEvent, webhookSecretOf };

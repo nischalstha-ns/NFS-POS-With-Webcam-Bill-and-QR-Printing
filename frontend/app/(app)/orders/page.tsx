@@ -46,7 +46,7 @@ export default function OrdersPage() {
   // as its keyboard equivalent; arrows just make reaching it faster).
   const { ref: boardNavRef, onKeyDown: boardNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "grid", manageTabIndex: false });
 
-  const { data: orders = [], isLoading } = useQuery({
+  const { data: orders = [], isLoading, isError, refetch } = useQuery({
     queryKey: queryKeys.orders,
     queryFn: () => api.get<Order[]>("/orders?status=NEW,PACKING,READY,COLLECTED&limit=200"),
     refetchInterval: 15_000,
@@ -111,7 +111,12 @@ export default function OrdersPage() {
       />
       <p className="sr-only" role="status" aria-live="polite">{announce}</p>
 
-      {isLoading ? (
+      {isError ? (
+        <div className="py-10 text-center">
+          <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
+          <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
+        </div>
+      ) : isLoading ? (
         <p className="text-foreground-muted">{t("orders.loading")}</p>
       ) : (
         <div ref={boardNavRef} onKeyDown={boardNavKeyDown} className="-mx-4 flex snap-x gap-4 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0 xl:grid xl:grid-cols-4 xl:overflow-visible">
@@ -166,7 +171,7 @@ export default function OrdersPage() {
                         >
                           {NEXT[o.status] === "COLLECTED" ? <><CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" /> {o.paid ? t("orders.handOver") : t("orders.handOverBill")}</> : <>{t("orders.moveTo", { status: NEXT[o.status] ? orderStatusLabel(t, NEXT[o.status]!) : "" })} <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" /></>}
                         </Button>
-                        <Button variant="ghost" aria-label={t("orders.cancelAria", { code: o.pickupCode })} className="!px-2.5 !py-1.5" onClick={() => move.mutate({ id: o.id, status: "CANCELLED" })}>
+                        <Button variant="ghost" aria-label={t("orders.cancelAria", { code: o.pickupCode })} className="!px-2.5 !py-1.5" onClick={() => { if (window.confirm(t("orders.cancelConfirm", { code: o.pickupCode }))) move.mutate({ id: o.id, status: "CANCELLED" }); }}>
                           <XCircle className="h-4 w-4 text-danger" aria-hidden="true" />
                         </Button>
                       </div>
@@ -178,7 +183,7 @@ export default function OrdersPage() {
           ))}
         </div>
       )}
-      {!isLoading && orders.length === 0 && <EmptyState icon={<ClipboardList className="h-8 w-8" />} title={t("orders.emptyTitle")} hint={t("orders.emptyHint")} />}
+      {!isLoading && !isError && orders.length === 0 && <EmptyState icon={<ClipboardList className="h-8 w-8" />} title={t("orders.emptyTitle")} hint={t("orders.emptyHint")} />}
 
       {collecting && <CollectDialog order={collecting} sym={sym} onClose={() => setCollecting(null)} onDone={() => { setCollecting(null); qc.invalidateQueries({ queryKey: queryKeys.orders }); qc.invalidateQueries({ queryKey: queryKeys.products }); }} />}
     </div>

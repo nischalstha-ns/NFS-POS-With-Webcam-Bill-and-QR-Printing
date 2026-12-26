@@ -205,11 +205,21 @@ router.get('/', async (req, res) => {
       ? { OR: [{ name: { contains: q } }, { barcode: { contains: q } }, { category: { contains: q } }] }
       : undefined,
     orderBy: { name: 'asc' },
-    include: { variants: { orderBy: { id: 'asc' } } },
     take: Math.min(Number(req.query.limit) || 2000, 5000),
     skip: Math.max(Number(req.query.offset) || 0, 0),
   });
-  res.json(products.map((p) => withNfs(req.user, p)));
+  // Variants fetched in chunks: a relation include over >~1000 products
+  // exceeds SQLite's bound-variable limit (Prisma P2029 -> HTTP 500).
+  const variantsByProduct = new Map(products.map((p) => [p.id, []]));
+  for (let i = 0; i < products.length; i += 500) {
+    const ids = products.slice(i, i + 500).map((p) => p.id);
+    const variants = await prisma.productVariant.findMany({
+      where: { productId: { in: ids } },
+      orderBy: { id: 'asc' },
+    });
+    for (const v of variants) variantsByProduct.get(v.productId)?.push(v);
+  }
+  res.json(products.map((p) => withNfs(req.user, { ...p, variants: variantsByProduct.get(p.id) || [] })));
 });
 
 // GET /api/products/pos-search?q=&limit= — ranked POS product search.

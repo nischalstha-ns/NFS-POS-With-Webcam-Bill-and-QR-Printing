@@ -31,7 +31,7 @@ export default function CustomersPage() {
   const [showForm, setShowForm] = useState(false);
   const [settleTarget, setSettleTarget] = useState<Customer | null>(null);
   const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
-  const { data: customers, isLoading } = useCustomers(search);
+  const { data: customers, isLoading, isError, refetch } = useCustomers(search);
   const { data: shop } = useShopSettings();
   const createCustomer = useCreateCustomer();
   const settleDue = useSettleDue();
@@ -111,13 +111,15 @@ export default function CustomersPage() {
             {shop?.loyaltyEnabled ? t("customers.subtitleLoyalty") : t("customers.subtitle")}
           </p>
         </div>
-        <Button aria-expanded={showForm} onClick={() => setShowForm((s) => !s)}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {t("customers.add")}
-        </Button>
+        {canEdit && (
+          <Button aria-expanded={showForm} onClick={() => setShowForm((s) => !s)}>
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {t("customers.add")}
+          </Button>
+        )}
       </div>
 
-      {showForm && (
+      {showForm && canEdit && (
         <Card className="p-6">
           <form onSubmit={handleSubmit(onCreate)} noValidate className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <Field label={t("customers.name")} error={errors.name?.message} {...register("name")} />
@@ -150,6 +152,11 @@ export default function CustomersPage() {
 
         {isLoading ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("customers.loading")}</p>
+        ) : isError ? (
+          <div className="py-10 text-center">
+            <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
+            <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
+          </div>
         ) : !customers || customers.length === 0 ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("customers.empty")}</p>
         ) : (
@@ -175,7 +182,9 @@ export default function CustomersPage() {
                     <td className="py-2.5 pr-4 text-right text-foreground/70">{c.visits}</td>
                     <td className="py-2.5 pr-4 text-right text-foreground/70">{formatMoney(c.totalSpent, sym)}</td>
                     <td className="py-2.5 pr-4 text-right">
-                      {c.totalDue >= 0.01 ? (
+                      {c.totalDue >= 0.01 && !canEdit ? (
+                        <span className="rounded-full bg-danger/10 px-2.5 py-1 text-xs font-semibold text-danger">{formatMoney(c.totalDue, sym)}</span>
+                      ) : c.totalDue >= 0.01 ? (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"

@@ -4,31 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  LayoutDashboard,
-  ScanBarcode,
-  Package,
-  Users,
-  ReceiptText,
-  Settings,
-  LogOut,
-  Menu,
-  X,
-  Search,
-  Bell,
-  ChevronDown,
-  Cloud,
-  CloudOff,
-  CalendarRange,
-  ShoppingBag,
-  BarChart3,
-  Truck,
-  ShieldCheck,
-  UserCog,
-  Network,
-  MoreHorizontal,
-  Keyboard,
-} from "lucide-react";
+import { Settings, LogOut, Menu, X, Search, Bell, ChevronDown, Cloud, CloudOff, CalendarRange, MoreHorizontal, Keyboard } from "lucide-react";
 import { clsx } from "clsx";
 import { api } from "@/lib/api";
 import { useShopSettings } from "@/hooks/useShopSettings";
@@ -43,33 +19,14 @@ import { describeTarget, isModalOpen, useMenuKeyboard, useRovingNavigation } fro
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { useUpdateStatus } from "@/hooks/useUpdate";
-import { can, isAdmin, isFranchisor } from "@/lib/perm";
+import { isAdmin } from "@/lib/perm";
+import { visibleNavItems } from "@/lib/nav";
+import { useQueryClient } from "@tanstack/react-query";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { useTranslation } from "@/components/I18nProvider";
 import { roleLabel } from "@/lib/enumLabels";
-import type { TranslationKey } from "@/lib/i18n";
-import type { Permission } from "@/lib/types";
 import { currencySymbolOf } from "@/lib/format";
 
-type NavItem = { href: string; labelKey: TranslationKey; shortKey?: TranslationKey; icon: typeof LayoutDashboard; adminOnly?: boolean; perm?: Permission; hubOnly?: boolean; staffOnly?: boolean; primary?: boolean; serialOnly?: boolean };
-
-// staffOnly = hidden from read-only franchisor accounts (they get Reports +
-// Branches only). perm = needs that granular right (admins always pass).
-const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, staffOnly: true, primary: true },
-  { href: "/pos", labelKey: "nav.pos", shortKey: "nav.posShort", icon: ScanBarcode, staffOnly: true, primary: true },
-  { href: "/orders", labelKey: "nav.orders", shortKey: "nav.ordersShort", icon: ShoppingBag, perm: "orders", primary: true },
-  { href: "/inventory", labelKey: "nav.inventory", icon: Package, staffOnly: true, primary: true },
-  { href: "/purchasing", labelKey: "nav.purchasing", icon: Truck, perm: "purchasing" },
-  { href: "/customers", labelKey: "nav.customers", icon: Users, staffOnly: true },
-  { href: "/sales", labelKey: "nav.sales", icon: ReceiptText, staffOnly: true },
-  { href: "/warranty", labelKey: "nav.warranty", icon: ShieldCheck, staffOnly: true, serialOnly: true },
-  { href: "/reports", labelKey: "nav.reports", icon: BarChart3, perm: "reports" },
-  { href: "/team", labelKey: "nav.team", icon: UserCog, adminOnly: true },
-  { href: "/codes", labelKey: "nav.codes", icon: ScanBarcode, adminOnly: true },
-  { href: "/branches", labelKey: "nav.branches", icon: Network, hubOnly: true },
-  { href: "/settings", labelKey: "nav.settings", icon: Settings, adminOnly: true },
-];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -90,20 +47,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { ref: bottomNavRef, onKeyDown: bottomNavKeyDown } = useRovingNavigation({ itemSelector: "a[href],button", orientation: "horizontal", manageTabIndex: false });
   const { t } = useTranslation();
 
-  const isHub = shop?.syncRole === "hub";
-  const visibleItems = NAV_ITEMS.filter((item) => {
-    if (!me) return false;
-    if (item.serialOnly && !shop?.serialTracking) return false;
-    if (item.hubOnly) return isHub && (isAdmin(me) || isFranchisor(me));
-    if (item.adminOnly) return isAdmin(me);
-    if (item.staffOnly) return me.role !== "franchisor";
-    if (item.perm) return can(me, item.perm);
-    return true;
-  });
+  const visibleItems = visibleNavItems(me, shop);
   const primaryItems = visibleItems.filter((i) => i.primary);
 
+  const queryClient = useQueryClient();
   async function handleLogout() {
-    await api.post("/auth/logout");
+    try {
+      await api.post("/auth/logout");
+    } catch {
+      // Server unreachable: still drop the local session view below —
+      // staying on a signed-in screen would be worse.
+    }
+    // Never let the next person on this device see the previous user's
+    // cached shop/customer/sales data.
+    queryClient.clear();
     router.replace("/login");
   }
 

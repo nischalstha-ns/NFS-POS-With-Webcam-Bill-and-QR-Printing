@@ -27,6 +27,9 @@ import { api } from "@/lib/api";
 import type { Product } from "@/lib/types";
 import { moveIndex } from "@/lib/keyboard";
 import { useFocusTrap } from "@/hooks/useKeyboard";
+import { useMe } from "@/hooks/useAuth";
+import { useShopSettings } from "@/hooks/useShopSettings";
+import { visibleNavItems } from "@/lib/nav";
 
 // Every app section is searchable by name (not only the sidebar favourites).
 const SHORTCUTS = [
@@ -69,7 +72,9 @@ export function GlobalSearch({ onClose, sym }: { onClose: () => void; sym: strin
   // Focus trap + Esc + focus restore to the search button that opened us.
   const panelRef = useFocusTrap<HTMLDivElement>(onClose, { initialFocus: "input" });
 
-  const { data: results, isFetching } = useQuery({
+  const { data: me } = useMe();
+  const { data: shop } = useShopSettings();
+  const { data: results, isFetching, isError } = useQuery({
     queryKey: ["global-search", committed],
     queryFn: () => api.get<SearchResults>(`/search?q=${encodeURIComponent(committed)}`),
     enabled: committed.length >= 2,
@@ -82,8 +87,13 @@ export function GlobalSearch({ onClose, sym }: { onClose: () => void; sym: strin
     setTimeout(() => document.getElementById("main-content")?.focus(), 60);
   };
 
-  const shortcuts = SHORTCUTS.filter((s) =>
-    t(s.labelKey).toLowerCase().includes(query.trim().toLowerCase())
+  // Same visibility rules as the sidebar: never offer a section this
+  // user cannot open (Settings/Team/Codes for a cashier, etc.).
+  const allowedHrefs = new Set(visibleNavItems(me, shop).map((i) => i.href));
+  const shortcuts = SHORTCUTS.filter(
+    (s) =>
+      allowedHrefs.has(s.href) &&
+      t(s.labelKey).toLowerCase().includes(query.trim().toLowerCase())
   );
   const hasResults =
     !!results &&
@@ -267,7 +277,12 @@ export function GlobalSearch({ onClose, sym }: { onClose: () => void; sym: strin
           {committed.length >= 2 && isFetching && !results && (
             <p className="px-2.5 py-2 text-sm text-foreground-muted">{t("globalSearch.searching")}</p>
           )}
-          {committed.length >= 2 && !isFetching && !hasResults && shortcuts.length === 0 && (
+          {committed.length >= 2 && isError && !isFetching && (
+            <p role="alert" className="px-2.5 py-2 text-sm text-danger">
+              {t("common.loadFailed")}
+            </p>
+          )}
+          {committed.length >= 2 && !isFetching && !isError && !hasResults && shortcuts.length === 0 && (
             <p className="px-2.5 py-2 text-sm text-foreground-muted">
               {t("globalSearch.noMatchAll", { query: committed })}
             </p>

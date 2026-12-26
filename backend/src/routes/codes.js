@@ -110,17 +110,25 @@ async function lastPrintedMap(entries) {
   const result = new Map();
   if (!entries.length) return result;
   const actions = { in: ['PDF_GENERATED', 'PRINT_SUBMITTED'] };
+  // sort=lastPrintedAt passes EVERY entry here; an unchunked IN list past
+  // ~1000 ids exceeds the query-parameter limit (Prisma P2029, verified at
+  // 2006 products) and the whole list endpoint 400s. Chunk at 500.
+  const chunkedGroupBy = async (by, ids) => {
+    const rows = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      rows.push(
+        ...(await prisma.codeHistory.groupBy({
+          by: [by],
+          where: { [by]: { in: ids.slice(i, i + 500) }, action: actions },
+          _max: { createdAt: true },
+        }))
+      );
+    }
+    return rows;
+  };
   const [byCode, byProduct] = await Promise.all([
-    prisma.codeHistory.groupBy({
-      by: ['productCodeId'],
-      where: { productCodeId: { in: entries.map((e) => e.id) }, action: actions },
-      _max: { createdAt: true },
-    }),
-    prisma.codeHistory.groupBy({
-      by: ['productId'],
-      where: { productId: { in: [...new Set(entries.map((e) => e.productId).filter(Boolean))] }, action: actions },
-      _max: { createdAt: true },
-    }),
+    chunkedGroupBy('productCodeId', entries.map((e) => e.id)),
+    chunkedGroupBy('productId', [...new Set(entries.map((e) => e.productId).filter(Boolean))]),
   ]);
   const codeMap = new Map(byCode.map((r) => [r.productCodeId, r._max.createdAt]));
   const productMap = new Map(byProduct.map((r) => [r.productId, r._max.createdAt]));
@@ -627,11 +635,20 @@ async function jobTransition(req, res, { from, to, action, itemStatus }) {
   if (!from.includes(job.status)) {
     return res.status(409).json({ error: `Job is ${job.status}; cannot ${action.toLowerCase().replace('job_', '')} it now` });
   }
-  const updated = await prisma.printJob.update({
-    where: { id: job.id },
+  // Compare-and-swap on the status we read: two concurrent transitions
+  // (pause+cancel, resume+cancel) both used to read the same status and
+  // both succeed, leaving whichever wrote last — a cancelled job could be
+  // resurrected to READY. Exactly one wins; the loser gets a 409. A later
+  // sequential transition re-reads and is unaffected.
+  const swapped = await prisma.printJob.updateMany({
+    where: { id: job.id, status: job.status },
     data: { status: to, ...(to === 'CANCELLED' ? { completedAt: new Date() } : {}), ...(action === 'JOB_RETRIED' ? { error: null, progress: 0 } : {}) },
-    include: { items: true },
   });
+  if (swapped.count === 0) {
+    const now = await prisma.printJob.findUnique({ where: { id: job.id }, select: { status: true } });
+    return res.status(409).json({ error: `Job is ${now?.status}; cannot ${action.toLowerCase().replace('job_', '')} it now` });
+  }
+  const updated = await prisma.printJob.findUnique({ where: { id: job.id }, include: { items: true } });
   if (itemStatus) {
     await prisma.printJobItem.updateMany({
       where: { jobId: job.id, status: { in: itemStatus.from } },
@@ -743,14 +760,16 @@ router.get('/jobs/:id/pdf', h(async (req, res) => {
   doc.pipe(res);
   await done;
   const keepStatus = ['SUBMITTED', 'COMPLETED', 'PROCESSING'].includes(job.status);
-  const updated = await prisma.printJob.update({
-    where: { id: job.id },
+  // Conditional: a job cancelled/paused while the PDF rendered must not be
+  // resurrected to READY by this completion write.
+  await prisma.printJob.updateMany({
+    where: { id: job.id, status: { notIn: ['CANCELLED', 'PAUSED'] } },
     data: {
       status: keepStatus ? job.status : 'READY',
       completedLabels: labelCount, failedLabels, progress: 100, error: null,
     },
-    include: { items: true },
   });
+  const updated = await prisma.printJob.findUnique({ where: { id: job.id }, include: { items: true } });
   await codesSvc.recordHistory(prisma, {
     action: 'PDF_GENERATED', printJobId: job.id, batchId: job.batchId, printerKey: job.printerKey,
     status: updated.status, quantity: labelCount, createdBy: actor(req),

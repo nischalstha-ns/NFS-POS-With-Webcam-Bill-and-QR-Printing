@@ -153,3 +153,12 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 48. Inventory add UX: MRU on top, Enter-Enter autofill last-chosen, hover — `38-inventory-add-ux.md`
 - [x] 49. Global keyboard/Enter all sections + shortcut help (?) — `39-global-keyboard-accessibility.md`
 - [ ] Real browser/scanner/printer visual check — NOT TESTED, owner device
+
+## Deep system-wide audit (2026-12-26)
+- [x] 50. Discovery + inventory — `40-system-audit-discovery.md`
+- [x] 51. Backend/security/DB audit + 6 fixes (register race Critical) — `40a-audit-backend-security-db.md`
+- [x] 52. Frontend modules audit + 15 fix groups — `40b-audit-frontend-modules.md`
+- [x] 53. POS/Codes vertical E2E 68 checks + 6 fixes — `40c-audit-pos-codes-vertical.md`
+- [x] 54. Infra/PWA/printing audit (static; execution BLOCKED in cluster) — `40d-audit-infra-pwa-printing.md`
+- [x] 55. Final fixes: shift split-cash/refunds, products P2029, quickstart.ps1 exit code; backend 148/149, frontend 155/155, bridge 28/28 — `41-system-audit-final.md`
+- [ ] Updater image publishing, print-bridge Docker wiring, shifts UI, real hardware — owner decision/device

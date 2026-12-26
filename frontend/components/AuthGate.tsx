@@ -4,12 +4,12 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useTranslation } from "@/components/I18nProvider";
 import { api } from "@/lib/api";
+import { isPublicPath } from "@/lib/publicPaths";
 import type { AuthUser } from "@/lib/types";
 
-// Customer-facing pages (the loyalty portal) are opened by people who
-// have no account — they must never be bounced to the staff login.
-const PUBLIC_PREFIXES = ["/me/"];
-const isPublic = (p: string) => PUBLIC_PREFIXES.some((x) => p === x || p.startsWith(x.endsWith("/") ? x : x + "/") || p === x.replace(/\/$/, ""));
+// Public pages (landing, customer display, loyalty portal) are opened
+// by people who have no staff account — they must never be bounced to
+// the staff login. See lib/publicPaths.ts.
 
 export function AuthGate({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -26,7 +26,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     // re-verify in the background without flashing the spinner, redirecting
     // if the check turns out to require it.
     async function check() {
-      if (isPublic(pathname)) {
+      if (isPublicPath(pathname)) {
         setReady(true);
         return;
       }
