@@ -7,6 +7,7 @@ const orders = require('../lib/orders');
 const { httpError } = require('../lib/http');
 const { ORDER_STATUSES } = require('../lib/statuses');
 const { invoiceFor } = require('../lib/serialize');
+const { TENDER_METHODS } = require('../lib/nepalPayments');
 const router = express.Router();
 router.use(requireAuth, requirePerm('orders'));
 
@@ -55,7 +56,7 @@ router.patch('/:id/status', wrap(async (req, res) => {
 router.post('/:id/collect', wrap(async (req, res) => {
   const p = z.object({
     bill: z.boolean().optional(),
-    paymentMethod: z.enum(['CASH', 'UPI', 'CARD']).default('CASH'),
+    paymentMethod: z.enum(TENDER_METHODS).default('CASH'),
     amountPaid: z.number().min(0).default(0),
     serials: z.record(z.string(), z.array(z.string().trim().min(1).max(64)).max(1000)).default({}),
   }).parse(req.body ?? {});

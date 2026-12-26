@@ -21,8 +21,10 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       <select
         ref={ref}
         id={selectId}
+        aria-invalid={!!error}
+        aria-describedby={error ? `${selectId}-error` : undefined}
         className={clsx(
-          "rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand",
+          "rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground hover:border-brand/50 focus:outline-none focus:ring-2 focus:ring-brand",
           error && "border-danger focus:ring-danger",
           className
         )}
@@ -34,7 +36,11 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
           </option>
         ))}
       </select>
-      {error && <p className="text-sm text-danger">{error}</p>}
+      {error && (
+        <p id={`${selectId}-error`} className="text-sm text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 });

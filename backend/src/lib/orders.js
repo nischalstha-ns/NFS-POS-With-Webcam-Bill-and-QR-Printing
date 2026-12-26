@@ -149,7 +149,10 @@ async function billClaimedOrder(o, { paymentMethod, amountPaid, serials, user })
     customerName: o.customerName,
     customerPhone: o.customerPhone || '',
     items: o.items.map((i) => ({ productId: i.productId, quantity: i.quantity, serials: serials[i.productId] })),
-    paymentMethod: o.paid ? (paymentMethod === 'CARD' ? 'CARD' : 'UPI') : paymentMethod,
+    // Website already took the money: never book it as drawer cash (or a
+    // due for the unpaid cash shortfall) — a cash selection becomes CARD,
+    // any explicit non-cash method is kept as chosen.
+    paymentMethod: o.paid ? (paymentMethod === 'CASH' ? 'CARD' : paymentMethod) : paymentMethod,
     amountPaid,
     externalRef: `order-${o.id}`,
   });

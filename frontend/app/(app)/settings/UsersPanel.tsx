@@ -15,6 +15,7 @@ import { useTranslation } from "@/components/I18nProvider";
 import { roleLabel } from "@/lib/enumLabels";
 import { useUsers, useCreateUser, useUpdateUser } from "@/hooks/useAuth";
 import { useMe } from "@/hooks/useAuth";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 type CreateForm = {
   name: string;
@@ -51,6 +52,7 @@ export function UsersPanel() {
   } = useForm<CreateForm>({ resolver: zodResolver(createSchema), defaultValues: { role: "cashier" } });
 
   const [showForm, setShowForm] = useState(false);
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
 
   async function onCreate(values: CreateForm) {
     const result = await withPasswordConfirm(t("settings.users.confirmCreate"), (confirmPassword) =>
@@ -75,7 +77,7 @@ export function UsersPanel() {
     <div className="flex max-w-3xl flex-col gap-4">
       <div className="flex items-center justify-between">
         <h2 className="text-base font-semibold text-foreground">{t("settings.users.title")}</h2>
-        <Button onClick={() => setShowForm((s) => !s)}>
+        <Button aria-expanded={showForm} onClick={() => setShowForm((s) => !s)}>
           <UserPlus className="h-4 w-4" aria-hidden="true" />
           {t("settings.users.addStaff")}
         </Button>
@@ -104,7 +106,7 @@ export function UsersPanel() {
 
       <Card className="p-5">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-max text-left text-sm">
+          <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-max text-left text-sm">
             <thead>
               <tr className="text-xs uppercase text-foreground/50">
                 <th className="py-2 pr-4">{t("settings.users.table.name")}</th>
@@ -116,7 +118,7 @@ export function UsersPanel() {
             </thead>
             <tbody className="divide-y divide-border">
               {users?.map((u) => (
-                <tr key={u.id}>
+                <tr key={u.id} data-kb-row tabIndex={-1}>
                   <td className="py-2.5 pr-4 font-medium text-foreground">
                     {u.name}
                     {u.id === me?.id && <span className="ml-2 text-xs text-foreground/40">{t("settings.users.you")}</span>}
@@ -137,6 +139,7 @@ export function UsersPanel() {
                   <td className="py-2.5 text-right">
                     {u.id !== me?.id && (
                       <button
+                        type="button"
                         onClick={() => toggleActive(u.id, !u.active)}
                         className="text-sm font-medium text-brand hover:underline"
                       >

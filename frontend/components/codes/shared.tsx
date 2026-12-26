@@ -170,7 +170,7 @@ export function Pagination({
   const from = (page - 1) * pageSize + 1;
   const to = Math.min(total, page * pageSize);
   return (
-    <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+    <nav aria-label={t("codes.pageOf", { page, pages: totalPages })} className="mt-4 flex flex-wrap items-center justify-between gap-3">
       <p className="text-xs text-foreground-muted">{t("codes.showing", { from, to, total })}</p>
       <div className="flex items-center gap-2">
         <Button variant="secondary" className="px-3 py-1.5" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={t("codes.previous")}>
@@ -185,7 +185,7 @@ export function Pagination({
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </Button>
       </div>
-    </div>
+    </nav>
   );
 }
 

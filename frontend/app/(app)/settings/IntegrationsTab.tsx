@@ -12,6 +12,7 @@ import { useApiKeys, useCreateApiKey, useUpdateApiKey, useDeleteApiKey } from "@
 import { describeApiError } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 import type { ApiKey, ApiKeyWithSecrets } from "@/lib/types";
+import { useFocusTrap } from "@/hooks/useKeyboard";
 
 const SCOPE_INFO: { key: string; label: TranslationKey; hint: TranslationKey }[] = [
   { key: "products:read", label: "settings.integrations.scopeProductsRead", hint: "settings.integrations.scopeProductsReadHint" },
@@ -35,7 +36,7 @@ curl -X POST ${origin}/api/external/bills \
   -H "Authorization: Bearer nk_live_…" -H "Content-Type: application/json" \
   -d '{"externalRef":"order-1001","customer":{"name":"Asha","phone":"9999900000"},
        "items":[{"sku":"PHONE-1","quantity":1,"serials":["490154203237518"]}],
-       "paymentMethod":"UPI"}'
+       "paymentMethod":"CASH"}'
 
 # download the PDF bill      GET /api/external/bills/order-1001/pdf?layout=a4
 # live stock (incremental)   GET /api/external/products?updatedSince=2026-01-01T00:00:00Z
@@ -245,8 +246,9 @@ function ApiKeyFormModal({
     }
   }
 
+  const panelRef = useFocusTrap<HTMLDivElement>(onClose);
   return (
-    <div className="backdrop-in fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[rgb(8_28_18/0.32)] px-4 py-6" role="dialog" aria-modal="true">
+    <div ref={panelRef} tabIndex={-1} className="backdrop-in fixed inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[rgb(8_28_18/0.32)] px-4 py-6 outline-none" role="dialog" aria-modal="true" aria-label={editing ? t("settings.integrations.editKeyTitle") : t("settings.integrations.newKeyTitle")}>
       <Card className="dialog-in w-full max-w-md p-6">
         <h2 className="text-base font-semibold text-foreground">{editing ? t("settings.integrations.editKeyTitle") : t("settings.integrations.newKeyTitle")}</h2>
         <form onSubmit={submit} className="mt-4 flex flex-col gap-4">
@@ -295,8 +297,10 @@ function ApiKeyFormModal({
 
 function SecretRevealModal({ result, onClose }: { result: ApiKeyWithSecrets; onClose: () => void }) {
   const { t } = useTranslation();
+  // Esc closes like the button; focus returns to the invoking control.
+  const panelRef = useFocusTrap<HTMLDivElement>(onClose);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" role="dialog" aria-modal="true">
+    <div ref={panelRef} tabIndex={-1} className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 outline-none" role="dialog" aria-modal="true" aria-label={result.apiKey ? t("settings.integrations.keyCreated") : t("settings.integrations.secretRotated")}>
       <Card className="w-full max-w-lg p-6">
         <h2 className="text-base font-semibold text-foreground">
           {result.apiKey ? t("settings.integrations.keyCreated") : t("settings.integrations.secretRotated")}

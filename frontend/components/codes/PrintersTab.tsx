@@ -10,11 +10,13 @@ import { Badge } from "@/components/ui/Bits";
 import { api, describeApiError } from "@/lib/api";
 import { normalizeBridge, normalizePrinter, type PrinterInfo } from "./logic";
 import { SectionState, fmtDate, inputCls, labelCls, useAsyncData } from "./shared";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 const ROLES = ["", "label", "receipt", "a4", "general"] as const;
 const LANGUAGES = ["none", "escpos", "zpl", "tspl"] as const;
 
 export function PrintersTab() {
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const { t } = useTranslation();
   const { show } = useToast();
   const bridge = useAsyncData(async () => normalizeBridge(await api.get<unknown>("/codes/bridge/status")), []);
@@ -141,7 +143,7 @@ node bridge.js`}</pre>
           onRetry={printers.reload}
         >
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-sm">
+            <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-[980px] text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">
                   <th className="py-2 pr-3">{t("codes.colPrinterName")}</th>
@@ -159,7 +161,7 @@ node bridge.js`}</pre>
                   const draft = drafts[p.key] ?? { role: p.role ?? "", language: (p.language ?? "none").toLowerCase() };
                   const busy = busyKey === p.key;
                   return (
-                    <tr key={p.key} className="align-top">
+                    <tr key={p.key} data-kb-row tabIndex={-1} className="align-top">
                       <td className="py-3 pr-3">
                         <p className="flex items-center gap-1.5 font-medium text-foreground">
                           <Printer className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />

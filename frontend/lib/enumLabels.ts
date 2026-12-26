@@ -9,6 +9,7 @@ export function paymentMethodKey(method: string): TranslationKey | null {
     case "CASH":
       return "payment.cash";
     case "UPI":
+      // Legacy invoices only — UPI is no longer selectable for new sales.
       return "payment.upi";
     case "CARD":
       return "payment.card";

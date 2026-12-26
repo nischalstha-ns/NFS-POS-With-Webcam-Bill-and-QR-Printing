@@ -123,7 +123,7 @@ const base = {
 };
 
 test("split exact allocation settles with no change or shortfall", () => {
-  const r = settleBill({ ...base, payments: [{ method: "CASH", amount: 60 }, { method: "UPI", amount: 40 }] });
+  const r = settleBill({ ...base, payments: [{ method: "CASH", amount: 60 }, { method: "ESEWA", amount: 40 }] });
   assert.deepEqual(
     [r.splitValid, r.splitTotal, r.splitRemaining, r.changeDue, r.shortNow, r.tenderedCash, r.amountAppliedToGoods],
     [true, 100, 0, 0, 0, 60, 100]
@@ -131,12 +131,12 @@ test("split exact allocation settles with no change or shortfall", () => {
 });
 
 test("split change comes only from cash over-tender", () => {
-  const r = settleBill({ ...base, payments: [{ method: "CASH", amount: 80 }, { method: "UPI", amount: 40 }] });
+  const r = settleBill({ ...base, payments: [{ method: "CASH", amount: 80 }, { method: "ESEWA", amount: 40 }] });
   assert.deepEqual([r.splitValid, r.changeDue, r.splitRemaining], [true, 20, 0]);
 });
 
 test("split non-cash over the collect total is invalid and never becomes change", () => {
-  const r = settleBill({ ...base, payments: [{ method: "UPI", amount: 120 }] });
+  const r = settleBill({ ...base, payments: [{ method: "ESEWA", amount: 120 }] });
   assert.deepEqual([r.splitValid, r.changeDue, r.splitRemaining], [false, 0, 0]);
 });
 
@@ -149,7 +149,7 @@ test("split covers goods then old due, cash excess is change", () => {
   const r = settleBill({
     ...base,
     dueToClear: 40,
-    payments: [{ method: "UPI", amount: 100 }, { method: "CASH", amount: 50 }],
+    payments: [{ method: "ESEWA", amount: 100 }, { method: "CASH", amount: 50 }],
   });
   assert.deepEqual([r.collectTotal, r.amountAppliedToGoods, r.duePaidFinal, r.changeDue, r.splitRemaining], [140, 100, 40, 10, 0]);
 });
@@ -164,15 +164,15 @@ test("SPLIT with no allocations is invalid; bad methods/amounts are invalid", ()
   assert.deepEqual([empty.splitValid, empty.splitTotal, empty.splitRemaining], [false, 0, 100]);
   const bad = settleBill({ ...base, payments: [{ method: "SPLIT", amount: 100 }] });
   assert.equal(bad.splitValid, false);
-  const negative = settleBill({ ...base, payments: [{ method: "CASH", amount: -10 }, { method: "UPI", amount: 100 }] });
+  const negative = settleBill({ ...base, payments: [{ method: "CASH", amount: -10 }, { method: "ESEWA", amount: 100 }] });
   assert.equal(negative.splitValid, false);
 });
 
 test("non-split settle outputs are unchanged, split fields vacuous", () => {
   const r = settleBill({ ...base, paymentMethod: "CASH", amountPaid: 150 });
   assert.deepEqual([r.changeDue, r.splitValid, r.splitTotal, r.splitRemaining], [50, true, 0, 100]);
-  const upi = settleBill({ ...base, paymentMethod: "UPI" });
-  assert.deepEqual([upi.tenderedCash, upi.changeDue, upi.shortNow], [100, 0, 0]);
+  const esewa = settleBill({ ...base, paymentMethod: "ESEWA" });
+  assert.deepEqual([esewa.tenderedCash, esewa.changeDue, esewa.shortNow], [100, 0, 0]);
 });
 
 // ---------- cart draft ----------
@@ -194,7 +194,7 @@ const draftInput = () => ({
   discountValue: 20,
   paymentMethod: "SPLIT" as const,
   amountPaid: 500,
-  payments: [{ method: "CASH" as const, amount: 300 }, { method: "UPI" as const, amount: 200 }],
+  payments: [{ method: "CASH" as const, amount: 300 }, { method: "ESEWA" as const, amount: 200 }],
   returnLines: [{ invoiceItemId: 9, productId: 3, name: "Old", quantity: 1, refundAmount: 75 }],
   pointsRedeemed: 12,
   useCredit: true,
@@ -252,7 +252,7 @@ test("cart draft drops invalid lines and normalizes fields", () => {
     cart: [line(), { product: { id: "x" }, quantity: 1 }, { product: product(), quantity: 0 }],
     paymentMethod: "BITCOIN",
     amountPaid: 250,
-    payments: [{ method: "CASH", amount: 10 }, { method: "SPLIT", amount: 5 }, { method: "UPI", amount: -1 }],
+    payments: [{ method: "CASH", amount: 10 }, { method: "SPLIT", amount: 5 }, { method: "ESEWA", amount: -1 }],
     returnLines: [{ quantity: 1, refundAmount: 10 }, { quantity: 0, refundAmount: 10 }],
     pointsRedeemed: 3.9,
   });

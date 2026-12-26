@@ -14,6 +14,7 @@ import { describeApiError } from "@/lib/api";
 import { roleLabel } from "@/lib/enumLabels";
 import type { TranslationKey } from "@/lib/i18n";
 import type { AuthUser, Permission, Role } from "@/lib/types";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 const PERMS: { key: Permission; label: TranslationKey; hint: TranslationKey | "" }[] = [
   { key: "discount", label: "team.perm.discount", hint: "team.perm.discountHint" },
@@ -31,12 +32,13 @@ export default function TeamPage() {
   const { data: me } = useMe();
   const { t } = useTranslation();
   const [open, setOpen] = useState<AuthUser | "new" | null>(null);
+  const { ref: gridNavRef, onKeyDown: gridNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "grid" });
 
   return (
     <div>
       <PageHeader title={t("team.title")} subtitle={t("team.subtitle")} actions={<Button onClick={() => setOpen("new")}><UserPlus className="h-4 w-4" aria-hidden="true" /> {t("team.addMember")}</Button>} />
       {isLoading && <p className="text-foreground-muted">{t("team.loading")}</p>}
-      <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <ul ref={gridNavRef} onKeyDown={gridNavKeyDown} className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {users.map((u, i) => (
           <li key={u.id} className="rise" style={{ "--i": i } as React.CSSProperties}>
             <button type="button" onClick={() => setOpen(u)} className="card-surface card-lift flex h-full w-full flex-col gap-3 p-5 text-left">

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileDown, PackageCheck, Pencil, Plus, Send, Trash2, Truck, X } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
 import { Badge, EmptyState, PageHeader } from "@/components/ui/Bits";
 import { Modal } from "@/components/ui/Modal";
@@ -17,6 +17,7 @@ import { useTranslation } from "@/components/I18nProvider";
 import { purchaseOrderStatusLabel } from "@/lib/enumLabels";
 import type { Supplier } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 interface ReorderGroup { supplierId: number | null; supplierName: string; items: { productId: number; name: string; stock: number; reorderPoint: number; unit: string | null; unitCost: number; suggestedQty: number }[] }
 interface PO { id: number; number: string; status: "DRAFT" | "SENT" | "RECEIVED" | "CANCELLED"; totalCost: number; createdAt: string; supplier: { name: string }; _count: { items: number } }
@@ -34,6 +35,9 @@ export default function PurchasingPage() {
   const [receiving, setReceiving] = useState<number | null>(null);
   const [supplierDialog, setSupplierDialog] = useState<Supplier | "new" | null>(null);
   const [poDialog, setPoDialog] = useState(false);
+  const { ref: tabsNavRef, onKeyDown: tabsNavKeyDown } = useRovingNavigation({ itemSelector: '[role="tab"]', orientation: "horizontal", activateOnMove: true, manageTabIndex: false });
+  const { ref: ordersNavRef, onKeyDown: ordersNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
+  const { ref: suppliersNavRef, onKeyDown: suppliersNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "grid", manageTabIndex: false });
 
   const { data: reorder = [] } = useQuery({ queryKey: queryKeys.reorder, queryFn: () => api.get<ReorderGroup[]>("/purchasing/reorder") });
   const { data: orders = [] } = useQuery({ queryKey: queryKeys.pos, queryFn: () => api.get<PO[]>("/purchasing/orders") });
@@ -53,11 +57,12 @@ export default function PurchasingPage() {
   return (
     <div>
       <PageHeader title={t("purchasing.title")} subtitle={t("purchasing.subtitle")} actions={<div className="flex gap-2"><Button variant="secondary" onClick={() => setSupplierDialog("new")}><Plus className="h-4 w-4" aria-hidden="true" /> {t("purchasing.supplier")}</Button><Button onClick={() => setPoDialog(true)} disabled={suppliers.length === 0} title={suppliers.length === 0 ? t("purchasing.addSupplierFirst") : undefined}><Plus className="h-4 w-4" aria-hidden="true" /> {t("purchasing.newPurchaseOrder")}</Button></div>} />
-      <div role="tablist" aria-label={t("purchasing.title")} className="mb-4 inline-flex rounded-xl border border-border bg-surface p-1">
+      <div ref={tabsNavRef} onKeyDown={tabsNavKeyDown} role="tablist" aria-label={t("purchasing.title")} className="mb-4 inline-flex rounded-xl border border-border bg-surface p-1">
         {([["reorder", t("purchasing.tabReorder", { count: reorder.reduce((n, g) => n + g.items.length, 0) })], ["orders", t("purchasing.tabOrders")], ["suppliers", t("purchasing.tabSuppliers")]] as const).map(([k, label]) => (
-          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-brand-foreground" : "text-foreground-muted hover:text-foreground"}`}>{label}</button>
+          <button key={k} role="tab" id={`purchasing-tab-${k}`} aria-selected={tab === k} aria-controls="purchasing-panel" tabIndex={tab === k ? 0 : -1} onClick={() => setTab(k)} className={`rounded-lg px-3.5 py-1.5 text-sm font-medium ${tab === k ? "bg-brand text-brand-foreground" : "text-foreground-muted hover:text-foreground"}`}>{label}</button>
         ))}
       </div>
+      <div role="tabpanel" id="purchasing-panel" aria-labelledby={`purchasing-tab-${tab}`}>
 
       {tab === "reorder" && (
         <div className="space-y-4">
@@ -81,20 +86,20 @@ export default function PurchasingPage() {
 
       {tab === "orders" && (
         <div className="card-surface overflow-x-auto">
-          <table className="w-full min-w-[560px] text-left text-sm">
+          <table ref={ordersNavRef} onKeyDown={ordersNavKeyDown} className="w-full min-w-[560px] text-left text-sm">
             <thead className="text-xs text-foreground-muted"><tr><th className="p-3">{t("purchasing.colOrder")}</th><th className="p-3">{t("purchasing.colSupplier")}</th><th className="p-3">{t("purchasing.colStatus")}</th><th className="p-3 text-right">{t("purchasing.colTotal")}</th><th className="p-3" /></tr></thead>
             <tbody className="divide-y divide-border">
               {orders.map((o) => (
-                <tr key={o.id}>
+                <tr key={o.id} data-kb-row tabIndex={-1}>
                   <td className="p-3 font-medium">{o.number}<div className="text-xs font-normal text-foreground-muted">{new Date(o.createdAt).toLocaleDateString()} · {t("purchasing.itemsCount", { count: o._count.items })}</div></td>
                   <td className="p-3">{o.supplier.name}</td>
                   <td className="p-3"><Badge tone={tone[o.status]}>{purchaseOrderStatusLabel(t, o.status)}</Badge></td>
                   <td className="tabular p-3 text-right">{formatMoney(o.totalCost, sym)}</td>
                   <td className="p-3"><div className="flex justify-end gap-1.5">
-                    <a href={`/api/purchasing/orders/${o.id}/pdf`} download><Button variant="ghost" aria-label={t("purchasing.downloadPdf", { number: o.number })}><FileDown className="h-4 w-4" aria-hidden="true" /></Button></a>
+                    <a href={`/api/purchasing/orders/${o.id}/pdf`} download aria-label={t("purchasing.downloadPdf", { number: o.number })} className={buttonClasses("ghost")}><FileDown className="h-4 w-4" aria-hidden="true" /></a>
                     {o.status === "DRAFT" && <Button variant="secondary" onClick={() => setStatus.mutate({ id: o.id, status: "SENT" })}><Send className="h-4 w-4" aria-hidden="true" /> {t("purchasing.markSent")}</Button>}
                     {(o.status === "DRAFT" || o.status === "SENT") && <Button variant="ghost" aria-label={t("purchasing.cancelAria", { number: o.number })} title={t("purchasing.cancelOrder")} onClick={() => { if (window.confirm(t("purchasing.confirmCancel", { number: o.number }))) setStatus.mutate({ id: o.id, status: "CANCELLED" }); }}><X className="h-4 w-4" aria-hidden="true" /></Button>}
-                    {(o.status === "DRAFT" || o.status === "SENT") && <Button onClick={() => setReceiving(o.id)}><PackageCheck className="h-4 w-4" aria-hidden="true" /> {t("purchasing.receive")}</Button>}
+                    {(o.status === "DRAFT" || o.status === "SENT") && <Button data-kb-open onClick={() => setReceiving(o.id)}><PackageCheck className="h-4 w-4" aria-hidden="true" /> {t("purchasing.receive")}</Button>}
                   </div></td>
                 </tr>
               ))}
@@ -105,7 +110,7 @@ export default function PurchasingPage() {
       )}
 
       {tab === "suppliers" && (
-        <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <ul ref={suppliersNavRef} onKeyDown={suppliersNavKeyDown} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {suppliers.map((s, i) => (
             <li key={s.id} className="rise card-surface p-4" style={{ "--i": i } as React.CSSProperties}>
               <div className="flex items-start justify-between gap-2">
@@ -120,6 +125,7 @@ export default function PurchasingPage() {
         </ul>
       )}
 
+      </div>
       {supplierDialog && <SupplierDialog supplier={supplierDialog === "new" ? undefined : supplierDialog} onClose={() => setSupplierDialog(null)} />}
       {poDialog && <NewPoDialog suppliers={suppliers} onCreated={() => setTab("orders")} onClose={() => setPoDialog(false)} />}
       {receiving != null && <ReceiveDialog id={receiving} onClose={() => setReceiving(null)} />}
@@ -177,6 +183,7 @@ function NewPoDialog({ suppliers, onCreated, onClose }: { suppliers: Supplier[];
   const [search, setSearch] = useState("");
   const [lines, setLines] = useState<PoLine[]>([]);
   const { data: products = [] } = useProducts(search);
+  const { ref: resultsNavRef, onKeyDown: resultsNavKeyDown } = useRovingNavigation({ itemSelector: "button:not([disabled])", orientation: "vertical", manageTabIndex: false });
 
   const total = lines.reduce((n, l) => n + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0);
   const valid = supplierId !== "" && lines.length > 0 && lines.every((l) => Number(l.quantity) > 0 && Number(l.unitCost) >= 0 && l.unitCost !== "");
@@ -192,9 +199,9 @@ function NewPoDialog({ suppliers, onCreated, onClose }: { suppliers: Supplier[];
     <Modal title={t("purchasing.newPurchaseOrder")} onClose={onClose} size="lg">
       <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); if (valid) create.mutate(); }}>
         <Select label={t("purchasing.supplier")} value={supplierId} onChange={(e) => setSupplierId(e.target.value)} options={suppliers.map((s) => ({ value: String(s.id), label: s.name }))} />
-        <Field label={t("purchasing.addProducts")} placeholder={t("purchasing.searchByNameBarcode")} value={search} onChange={(e) => setSearch(e.target.value)} />
+        <Field label={t("purchasing.addProducts")} placeholder={t("purchasing.searchByNameBarcode")} value={search} onChange={(e) => setSearch(e.target.value)} data-enter-advance="off" onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("[data-po-results] button:not([disabled])")?.focus(); } }} />
         {search.trim() && (
-          <ul className="max-h-40 overflow-y-auto rounded-xl border border-border divide-y divide-border">
+          <ul ref={resultsNavRef} onKeyDown={resultsNavKeyDown} data-po-results className="max-h-40 overflow-y-auto rounded-xl border border-border divide-y divide-border">
             {products.slice(0, 20).map((p) => (
               <li key={p.id}>
                 <button type="button" disabled={lines.some((l) => l.productId === p.id)} onClick={() => { setLines((ls) => [...ls, { productId: p.id, name: p.name, quantity: "1", unitCost: String(p.purchasePrice) }]); setSearch(""); }} className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-brand/5 disabled:opacity-40">
@@ -248,7 +255,7 @@ function ReceiveDialog({ id, onClose }: { id: number; onClose: () => void }) {
   return (
     <Modal title={po ? t("purchasing.receiveTitle", { number: po.number }) : t("purchasing.receive")} onClose={onClose} size="lg">
       {!po ? <p>{t("purchasing.loading")}</p> : (
-        <div className="flex flex-col gap-3">
+        <form className="flex flex-col gap-3" onSubmit={(e) => { e.preventDefault(); receive.mutate(); }}>
           {po.items.map((i) => (
             <div key={i.id} className="rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
@@ -257,8 +264,8 @@ function ReceiveDialog({ id, onClose }: { id: number; onClose: () => void }) {
               </div>
             </div>
           ))}
-          <Button onClick={() => receive.mutate()} disabled={receive.isPending}>{receive.isPending ? t("purchasing.saving") : t("purchasing.addToStock")}</Button>
-        </div>
+          <Button type="submit" disabled={receive.isPending}>{receive.isPending ? t("purchasing.saving") : t("purchasing.addToStock")}</Button>
+        </form>
       )}
     </Modal>
   );

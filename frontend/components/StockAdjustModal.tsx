@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Minus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useUpdateProduct } from "@/hooks/useProducts";
@@ -9,6 +9,7 @@ import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import type { Product } from "@/lib/types";
 import { variantLabel } from "@/lib/variants";
+import { useFocusTrap } from "@/hooks/useKeyboard";
 
 // Fast counter-side restock: add/remove units without opening the full
 // product form. Useful when a delivery comes in or a shelf count is off.
@@ -26,13 +27,7 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
   const { show } = useToast();
   const { t } = useTranslation();
 
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [onClose]);
+  const panelRef = useFocusTrap<HTMLDivElement>(onClose);
 
   const delta = (Number(amount) || 0) * (mode === "add" ? 1 : -1);
   const resultStock = Math.max(0, product.stock + delta);
@@ -93,6 +88,8 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="stock-modal-title"
@@ -102,7 +99,7 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
           <h2 id="stock-modal-title" className="text-lg font-semibold text-foreground">
             {t("stockAdjust.title")}
           </h2>
-          <button type="button" aria-label={t("common.closeDialog")} onClick={onClose} className="text-foreground/40 hover:text-foreground">
+          <button type="button" data-dialog-close aria-label={t("common.closeDialog")} onClick={onClose} className="text-foreground/40 hover:text-foreground">
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
@@ -143,6 +140,7 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              aria-pressed={mode === "add"}
               onClick={() => setMode("add")}
               className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                 mode === "add" ? "border-brand bg-brand text-brand-foreground" : "border-border text-foreground/70 hover:bg-surface-muted"
@@ -153,6 +151,7 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
             </button>
             <button
               type="button"
+              aria-pressed={mode === "remove"}
               onClick={() => setMode("remove")}
               className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
                 mode === "remove" ? "border-danger bg-danger text-white" : "border-border text-foreground/70 hover:bg-surface-muted"

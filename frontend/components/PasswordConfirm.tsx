@@ -6,6 +6,7 @@ import { Field } from "@/components/ui/Field";
 import { Card } from "@/components/ui/Card";
 import { useTranslation } from "@/components/I18nProvider";
 import { ApiError } from "@/lib/api";
+import { useFocusTrap } from "@/hooks/useKeyboard";
 
 interface PendingConfirm {
   actionLabel: string;
@@ -26,36 +27,49 @@ interface PasswordConfirmContextValue {
 const PasswordConfirmContext = createContext<PasswordConfirmContextValue | null>(null);
 
 export function PasswordConfirmProvider({ children }: { children: ReactNode }) {
-  const { t } = useTranslation();
   const [pending, setPending] = useState<PendingConfirm | null>(null);
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const withPasswordConfirm = useCallback(
     <T,>(actionLabel: string, onSubmit: (password: string) => Promise<T>) =>
       new Promise<T | undefined>((resolve) => {
-        setPassword("");
-        setError(null);
         setPending({ actionLabel, onSubmit, resolve: resolve as (value: unknown) => void });
       }),
     []
   );
 
+  return (
+    <PasswordConfirmContext.Provider value={{ withPasswordConfirm }}>
+      {children}
+      {pending && <PasswordConfirmDialog pending={pending} onDone={() => setPending(null)} />}
+    </PasswordConfirmContext.Provider>
+  );
+}
+
+// Separate component so the focus trap mounts with the dialog (the provider
+// itself is always mounted). Esc cancels — except while submitting, matching
+// the disabled Cancel button — and focus returns to the invoking control.
+function PasswordConfirmDialog({ pending, onDone }: { pending: PendingConfirm; onDone: () => void }) {
+  const { t } = useTranslation();
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
   function cancel() {
-    pending?.resolve(undefined);
-    setPending(null);
+    if (submitting) return;
+    pending.resolve(undefined);
+    onDone();
   }
+  const panelRef = useFocusTrap<HTMLDivElement>(cancel);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!pending || !password) return;
+    if (!password) return;
     setSubmitting(true);
     setError(null);
     try {
       const result = await pending.onSubmit(password);
       pending.resolve(result);
-      setPending(null);
+      onDone();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t("passwordConfirm.error"));
     } finally {
@@ -64,43 +78,40 @@ export function PasswordConfirmProvider({ children }: { children: ReactNode }) {
   }
 
   return (
-    <PasswordConfirmContext.Provider value={{ withPasswordConfirm }}>
-      {children}
-      {pending && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="password-confirm-title"
-        >
-          <Card className="w-full max-w-sm p-6">
-            <h2 id="password-confirm-title" className="text-base font-semibold text-foreground">
-              {t("passwordConfirm.title")}
-            </h2>
-            <p className="mt-1 text-sm text-foreground/60">{t("passwordConfirm.prompt", { action: pending.actionLabel })}</p>
-            <form onSubmit={submit} className="mt-4 flex flex-col gap-3">
-              <Field
-                label={t("passwordConfirm.password")}
-                type="password"
-                autoFocus
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                error={error ?? undefined}
-              />
-              <div className="mt-1 flex gap-3">
-                <Button type="button" variant="secondary" className="flex-1" onClick={cancel} disabled={submitting}>
-                  {t("passwordConfirm.cancel")}
-                </Button>
-                <Button type="submit" className="flex-1" disabled={submitting || !password}>
-                  {submitting ? t("passwordConfirm.confirming") : t("passwordConfirm.confirm")}
-                </Button>
-              </div>
-            </form>
-          </Card>
-        </div>
-      )}
-    </PasswordConfirmContext.Provider>
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 outline-none"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="password-confirm-title"
+    >
+      <Card className="w-full max-w-sm p-6">
+        <h2 id="password-confirm-title" className="text-base font-semibold text-foreground">
+          {t("passwordConfirm.title")}
+        </h2>
+        <p className="mt-1 text-sm text-foreground/60">{t("passwordConfirm.prompt", { action: pending.actionLabel })}</p>
+        <form onSubmit={submit} className="mt-4 flex flex-col gap-3">
+          <Field
+            label={t("passwordConfirm.password")}
+            type="password"
+            autoFocus
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            error={error ?? undefined}
+          />
+          <div className="mt-1 flex gap-3">
+            <Button type="button" variant="secondary" className="flex-1" onClick={cancel} disabled={submitting}>
+              {t("passwordConfirm.cancel")}
+            </Button>
+            <Button type="submit" className="flex-1" disabled={submitting || !password}>
+              {submitting ? t("passwordConfirm.confirming") : t("passwordConfirm.confirm")}
+            </Button>
+          </div>
+        </form>
+      </Card>
+    </div>
   );
 }
 

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { clsx } from "clsx";
 import { useTranslation } from "@/components/I18nProvider";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 const RAW_BASE = "https://raw.githubusercontent.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing/main/scripts";
 
@@ -32,6 +33,7 @@ export function QuickstartCommand() {
   const { t } = useTranslation();
   const [activeId, setActiveId] = useState<(typeof OS_TABS)[number]["id"]>("mac");
   const [copied, setCopied] = useState(false);
+  const { ref: tabsNavRef, onKeyDown: tabsNavKeyDown } = useRovingNavigation({ itemSelector: '[role="tab"]', orientation: "horizontal", activateOnMove: true, manageTabIndex: false });
   const active = OS_TABS.find((os) => os.id === activeId)!;
 
   async function handleCopy() {
@@ -42,13 +44,14 @@ export function QuickstartCommand() {
 
   return (
     <div className="flex w-full max-w-xl flex-col items-center gap-3">
-      <div role="tablist" aria-label={t("quickstart.osAria")} className="inline-flex gap-1 rounded-lg border border-border bg-surface-muted p-1">
+      <div ref={tabsNavRef} onKeyDown={tabsNavKeyDown} role="tablist" aria-label={t("quickstart.osAria")} className="inline-flex gap-1 rounded-lg border border-border bg-surface-muted p-1">
         {OS_TABS.map((os) => (
           <button
             key={os.id}
             type="button"
             role="tab"
             aria-selected={os.id === activeId}
+            tabIndex={os.id === activeId ? 0 : -1}
             onClick={() => {
               setActiveId(os.id);
               setCopied(false);

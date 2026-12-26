@@ -15,20 +15,19 @@ const variantClasses: Record<Variant, string> = {
   ghost: "bg-transparent text-foreground hover:bg-surface-muted focus-visible:ring-brand",
 };
 
+/** Same look for download/navigation anchors — never nest a <button> in an
+ *  <a> (two tab stops, invalid HTML); style the anchor itself instead. */
+export function buttonClasses(variant: Variant = "primary", className?: string) {
+  return clsx(
+    "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-all duration-150 hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0",
+    variantClasses[variant],
+    className
+  );
+}
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   { className, variant = "primary", type = "button", ...props },
   ref
 ) {
-  return (
-    <button
-      ref={ref}
-      type={type}
-      className={clsx(
-        "inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold transition-all duration-150 hover:-translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:translate-y-0",
-        variantClasses[variant],
-        className
-      )}
-      {...props}
-    />
-  );
+  return <button ref={ref} type={type} className={buttonClasses(variant, className)} {...props} />;
 });

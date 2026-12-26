@@ -31,7 +31,7 @@ function normalizePayments(payments) {
 //
 // Split tender: pass `payments: [{method, amount}]` instead of tenderedCash.
 // Rules: non-cash allocations may not exceed the collect total (payable +
-// duePaidIntent) — card/UPI cannot produce change; change comes only from
+// duePaidIntent) — non-cash cannot produce change; change comes only from
 // cash over-tender; a shortfall becomes due exactly as today. A true split
 // (>1 method) on a refund bill is rejected: pooling a gross refund across
 // methods has no safe allocation order. A single allocation keeps the old

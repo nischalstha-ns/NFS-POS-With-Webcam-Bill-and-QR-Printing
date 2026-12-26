@@ -5,8 +5,9 @@ import { Download, Eye, History, Printer, RefreshCw, ScanEye, Trash2 } from "luc
 import { useTranslation } from "@/components/I18nProvider";
 import { useToast } from "@/components/Toast";
 import { Card } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { api, ApiError, describeApiError } from "@/lib/api";
 import { productImageSrc } from "@/lib/productImage";
 import {
@@ -65,6 +66,7 @@ export function AllCodesTab({
   showHistory: (productId: number) => void;
 }) {
   const { t } = useTranslation();
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const { show } = useToast();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -286,7 +288,7 @@ export function AllCodesTab({
           onRetry={list.reload}
         >
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[980px] text-left text-sm">
+            <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-[980px] text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">
                   <th className="py-2 pr-3">
@@ -320,7 +322,7 @@ export function AllCodesTab({
                 {rows.map((row) => {
                   const img = productImageSrc(row.imageFile);
                   return (
-                    <tr key={`${row.productId}-${row.entryId ?? ""}`} className={selectedIds.has(row.productId) ? "bg-brand-soft/50" : undefined}>
+                    <tr key={`${row.productId}-${row.entryId ?? ""}`} data-kb-row tabIndex={-1} className={selectedIds.has(row.productId) ? "bg-brand-soft/50" : undefined}>
                       <td className="py-2.5 pr-3">
                         <input
                           type="checkbox"
@@ -360,7 +362,7 @@ export function AllCodesTab({
                       <td className="py-2.5 pr-3 text-xs text-foreground/60">{row.lastPrintedAt ? fmtDate(row.lastPrintedAt) : t("codes.never")}</td>
                       <td className="py-2.5 text-right">
                         <div className="flex items-center justify-end gap-1">
-                          <IconBtn label={`${t("codes.view")} — ${row.nfsCode ?? row.name}`} onClick={() => setDetail(row)}>
+                          <IconBtn open label={`${t("codes.view")} — ${row.nfsCode ?? row.name}`} onClick={() => setDetail(row)}>
                             <Eye className="h-4 w-4" aria-hidden="true" />
                           </IconBtn>
                           <IconBtn label={`${t("codes.preview")} — ${row.nfsCode ?? row.name}`} onClick={() => setPreview(row)}>
@@ -411,8 +413,8 @@ export function AllCodesTab({
                 <Printer className="h-4 w-4" aria-hidden="true" />
                 {t("codes.printOne")}
               </Button>
-              <a href={`/api/codes/${preview.productId}/label`} target="_blank" rel="noopener">
-                <Button variant="secondary">{t("codes.downloadLabel")}</Button>
+              <a href={`/api/codes/${preview.productId}/label`} target="_blank" rel="noopener" className={buttonClasses("secondary")}>
+                {t("codes.downloadLabel")}
               </a>
             </div>
           </div>
@@ -432,10 +434,11 @@ export function AllCodesTab({
   );
 }
 
-function IconBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+function IconBtn({ label, onClick, children, open }: { label: string; onClick: () => void; children: React.ReactNode; open?: boolean }) {
   return (
     <button
       type="button"
+      data-kb-open={open || undefined}
       aria-label={label}
       title={label}
       onClick={onClick}

@@ -75,8 +75,9 @@ model ShopSettings {
   signatoryName  String?
   // "receipt" = 80mm thermal-style PDF, "a4" = full tax invoice PDF.
   invoiceLayout  String   @default("receipt")
-  // Merchant UPI id (VPA) — drives the dynamic UPI QR shown at checkout
-  // and printed on invoices.
+  // LEGACY ONLY: merchant UPI id (VPA) from before UPI was removed as a
+  // tender method. Column kept so old rows keep their value; the settings
+  // API strips upiId writes and nothing reads it for new sales.
   upiId          String?
   // Nepal payment methods (Settings > Payments, admin-configured): eSewa,
   // FonePay and a generic bank/QR option. Each shows the merchant QR image
@@ -265,7 +266,7 @@ model Invoice {
   taxAmount      Float         @default(0)
   loyaltyDiscount Float        @default(0) // currency value of redeemed points
   totalAmount    Float // final payable
-  paymentMethod  String        @default("CASH") // CASH | UPI | CARD | ESEWA | FONEPAY | QR | SPLIT (split tender; see InvoicePayment rows)
+  paymentMethod  String        @default("CASH") // new sales: CASH | CARD | ESEWA | FONEPAY | QR | SPLIT (split tender; see InvoicePayment rows); UPI = legacy historical rows only
   // POS idempotency key: a retried checkout with the same key returns the
   // original invoice instead of double-billing / double-deducting stock.
   checkoutKey    String?       @unique
@@ -316,7 +317,7 @@ model Invoice {
 model InvoicePayment {
   id        Int      @id @default(autoincrement())
   invoiceId Int
-  method    String // CASH | UPI | CARD | ESEWA | FONEPAY | QR
+  method    String // new sales: CASH | CARD | ESEWA | FONEPAY | QR; UPI = legacy historical rows only
   amount    Float // applied amount (excludes cash change handed back)
   createdAt DateTime @default(now())
   invoice   Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
@@ -363,7 +364,7 @@ model Return {
   invoiceId    Int
   customerId   Int?
   totalRefund  Float
-  refundMethod String // "CASH" | "UPI" | "CARD" | "ESEWA" | "FONEPAY" | "QR" | "DUE_ADJUST"
+  refundMethod String // new refunds: "CASH" | "CARD" | "ESEWA" | "FONEPAY" | "QR" | "DUE_ADJUST"; "UPI" = legacy historical rows only
   note         String?
   createdAt    DateTime     @default(now())
   invoice      Invoice      @relation(fields: [invoiceId], references: [id])

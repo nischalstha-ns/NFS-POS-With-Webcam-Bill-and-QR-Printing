@@ -196,7 +196,7 @@ x-casaos:
       - New: find products online by name or barcode and add them after review;
         product photos; edit/delete suppliers and create purchase orders by hand.
       - New: customer display on any phone/tablet/second screen over the LAN,
-        with the UPI payment QR, plus a payment-confirmation sound.
+        with the Nepal payment QR, plus a payment-confirmation sound.
       - Online orders: orders already paid on the website are handed over without
         a POS bill; pay-at-pickup orders are billed at hand-over. Developer guide
         for connecting your own website through the API (docs/CUSTOM_STORE.md).

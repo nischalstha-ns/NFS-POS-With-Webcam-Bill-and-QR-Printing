@@ -10,12 +10,14 @@ import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
 import type { Customer } from "@/lib/types";
+import { useFocusTrap } from "@/hooks/useKeyboard";
 
 export function SettleDueModal({ customer, sym, onClose }: { customer: Customer; sym: string; onClose: () => void }) {
   const [amount, setAmount] = useState(String(customer.totalDue));
   const settleDue = useSettleDue();
   const { show } = useToast();
   const { t } = useTranslation();
+  const panelRef = useFocusTrap<HTMLDivElement>(onClose);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -41,6 +43,8 @@ export function SettleDueModal({ customer, sym, onClose }: { customer: Customer;
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settle-due-title"
@@ -50,7 +54,7 @@ export function SettleDueModal({ customer, sym, onClose }: { customer: Customer;
           <h2 id="settle-due-title" className="text-lg font-semibold text-foreground">
             {t("settleDue.title")}
           </h2>
-          <button type="button" aria-label={t("common.closeDialog")} onClick={onClose} className="text-foreground/40 hover:text-foreground">
+          <button type="button" data-dialog-close aria-label={t("common.closeDialog")} onClick={onClose} className="text-foreground/40 hover:text-foreground">
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>

@@ -183,7 +183,7 @@ function IfscCard({ count }: { count?: number }) {
         onImport={handleImport}
         isPending={importIfsc.isPending}
       />
-      <div className="mt-4 flex items-end gap-2">
+      <form className="mt-4 flex items-end gap-2" onSubmit={(e) => { e.preventDefault(); lookup(); }}>
         <div className="flex-1">
           <Field
             label={t("settings.reference.lookupLabel")}
@@ -192,10 +192,10 @@ function IfscCard({ count }: { count?: number }) {
             placeholder="e.g. SBIN0001234"
           />
         </div>
-        <Button type="button" variant="secondary" onClick={lookup} disabled={searching} aria-label={t("settings.reference.searchIfsc")}>
+        <Button type="submit" variant="secondary" disabled={searching} aria-label={t("settings.reference.searchIfsc")}>
           <Search className="h-4 w-4" aria-hidden="true" />
         </Button>
-      </div>
+      </form>
       {result && (
         <div className="mt-3 rounded-lg bg-surface-muted p-3 text-sm text-foreground/80">
           <p className="font-medium text-foreground">{result.bank}</p>

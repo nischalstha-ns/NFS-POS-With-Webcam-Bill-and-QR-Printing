@@ -39,7 +39,8 @@ export function EmailTab() {
   const set = (patch: Partial<typeof cur>) => setF({ ...cur, ...patch });
 
   return (
-    <Card className="flex max-w-2xl flex-col gap-4 p-6">
+    <Card className="max-w-2xl p-6">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       <h2 className="text-base font-semibold">{t("settings.email.title")}</h2>
       <p className="text-sm text-foreground-muted">{t("settings.email.desc")}</p>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -53,9 +54,10 @@ export function EmailTab() {
       </div>
       <Toggle label={t("settings.email.tls")} checked={cur.secure} onChange={(v) => set({ secure: v })} />
       <div className="flex gap-2">
-        <Button onClick={() => save.mutate()} disabled={save.isPending}>{t("settings.email.save")}</Button>
+        <Button type="submit" disabled={save.isPending}>{t("settings.email.save")}</Button>
         <Button variant="secondary" onClick={() => test.mutate()} disabled={test.isPending || !data?.smtp.configured}>{t("settings.email.sendTest")}</Button>
       </div>
+      </form>
     </Card>
   );
 }

@@ -22,6 +22,7 @@ import { useMe } from "@/hooks/useAuth";
 import { useTranslation } from "@/components/I18nProvider";
 import type { Customer } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
+import { focusFirstKeyboardRow, useRovingNavigation } from "@/hooks/useKeyboard";
 
 type Form = { name: string; phone: string; email?: string; gstin?: string };
 
@@ -29,6 +30,7 @@ export default function CustomersPage() {
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [settleTarget, setSettleTarget] = useState<Customer | null>(null);
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const { data: customers, isLoading } = useCustomers(search);
   const { data: shop } = useShopSettings();
   const createCustomer = useCreateCustomer();
@@ -109,7 +111,7 @@ export default function CustomersPage() {
             {shop?.loyaltyEnabled ? t("customers.subtitleLoyalty") : t("customers.subtitle")}
           </p>
         </div>
-        <Button onClick={() => setShowForm((s) => !s)}>
+        <Button aria-expanded={showForm} onClick={() => setShowForm((s) => !s)}>
           <Plus className="h-4 w-4" aria-hidden="true" />
           {t("customers.add")}
         </Button>
@@ -141,6 +143,7 @@ export default function CustomersPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("customers.searchPlaceholder")}
             aria-label={t("customers.searchAria")}
+            onKeyDown={(e) => { if (e.key === "ArrowDown" && focusFirstKeyboardRow()) e.preventDefault(); }}
             className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
           />
         </div>
@@ -151,7 +154,7 @@ export default function CustomersPage() {
           <p className="py-10 text-center text-sm text-foreground/50">{t("customers.empty")}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-max text-left text-sm">
+            <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-max text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">
                   <th className="py-2 pr-4">{t("customers.colName")}</th>
@@ -166,7 +169,7 @@ export default function CustomersPage() {
               </thead>
               <tbody className="divide-y divide-border">
                 {customers.map((c) => (
-                  <tr key={c.id}>
+                  <tr key={c.id} data-kb-row tabIndex={-1}>
                     <td className="py-2.5 pr-4 font-medium text-foreground">{c.name}</td>
                     <td className="py-2.5 pr-4 text-foreground/70">{c.phone}</td>
                     <td className="py-2.5 pr-4 text-right text-foreground/70">{c.visits}</td>
@@ -176,6 +179,7 @@ export default function CustomersPage() {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             type="button"
+                            data-kb-open
                             onClick={() => setSettleTarget(c)}
                             className="rounded-full bg-danger/10 px-2.5 py-1 text-xs font-semibold text-danger hover:bg-danger/20"
                             title={t("customers.recordPayment")}

@@ -7,7 +7,7 @@ import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
 import { Select } from "@/components/ui/Select";
 import { Toggle } from "@/components/ui/Toggle";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { useToast } from "@/components/Toast";
 import { usePasswordConfirm } from "@/components/PasswordConfirm";
 import { useCurrencies, useShopSettings, useUpdateSettings } from "@/hooks/useShopSettings";
@@ -30,6 +30,7 @@ import { IntegrationsTab } from "./IntegrationsTab";
 import { UpdatesTab } from "./UpdatesTab";
 import { VerifactuTab } from "./VerifactuTab";
 import { verifactuAvailable } from "@/lib/region";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 const TABS = [
   "Company",
@@ -72,6 +73,7 @@ export default function SettingsPage() {
   const { data: settings, isLoading, isError, error, refetch } = useShopSettings();
   const { t } = useTranslation();
   const [tab, setTab] = useState<Tab>("Company");
+  const { ref: tabsNavRef, onKeyDown: tabsNavKeyDown } = useRovingNavigation({ itemSelector: '[role="tab"]', orientation: "horizontal", activateOnMove: true, manageTabIndex: false });
 
   // Deep link from the "Update available" banner: /settings?tab=Updates
   useEffect(() => {
@@ -101,8 +103,8 @@ export default function SettingsPage() {
             {t("settings.retry")}
           </Button>
         ) : (
-          <Link href="/onboarding">
-            <Button variant="secondary">{t("settings.finishSetup")}</Button>
+          <Link href="/onboarding" className={buttonClasses("secondary")}>
+            {t("settings.finishSetup")}
           </Link>
         )}
       </div>
@@ -113,10 +115,15 @@ export default function SettingsPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold text-foreground">{t("settings.title")}</h1>
 
-      <div className="flex flex-wrap gap-1 border-b border-border">
+      <div ref={tabsNavRef} onKeyDown={tabsNavKeyDown} role="tablist" aria-label={t("settings.title")} className="flex flex-wrap gap-1 border-b border-border">
         {TABS.filter((tabId) => tabId !== "VERI*FACTU" || verifactuAvailable(settings)).map((tabId) => (
           <button
             key={tabId}
+            role="tab"
+            id={`settings-tab-${TABS.indexOf(tabId)}`}
+            aria-selected={tab === tabId}
+            aria-controls="settings-panel"
+            tabIndex={tab === tabId ? 0 : -1}
             onClick={() => setTab(tabId)}
             className={`border-b-2 px-4 py-2 text-sm font-medium transition-colors ${
               tab === tabId
@@ -129,6 +136,7 @@ export default function SettingsPage() {
         ))}
       </div>
 
+      <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${TABS.indexOf(tab)}`}>
       {tab === "Company" && <CompanyTab settings={settings} />}
       {tab === "Tax & Loyalty" && <TaxLoyaltyTab settings={settings} />}
       {tab === "Receipt" && <ReceiptTab settings={settings} />}
@@ -144,6 +152,7 @@ export default function SettingsPage() {
       {tab === "Password" && <PasswordTab />}
       {tab === "Staff" && <UsersPanel />}
       {tab === "Updates" && <UpdatesTab />}
+      </div>
     </div>
   );
 }
@@ -272,7 +281,7 @@ function TaxLoyaltyTab({ settings }: { settings: ShopSettings }) {
     <div className="flex max-w-2xl flex-col gap-6">
       <Card className="p-6">
         <h2 className="mb-4 text-base font-semibold text-foreground">{t("settings.tax.title")}</h2>
-        <div className="flex flex-col gap-4">
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save({ gstEnabled: form.gstEnabled, showGst: form.showGst, gstNumber: form.gstNumber || "", panNumber: form.panNumber || "", defaultTaxRate: form.defaultTaxRate }); }}>
           <Toggle
             label={t("settings.tax.enableGst")}
             description={t("settings.tax.enableGstDesc")}
@@ -326,26 +335,15 @@ function TaxLoyaltyTab({ settings }: { settings: ShopSettings }) {
               </div>
             </>
           )}
-          <Button
-            className="self-start"
-            onClick={() =>
-              save({
-                gstEnabled: form.gstEnabled,
-                showGst: form.showGst,
-                gstNumber: form.gstNumber || "",
-                panNumber: form.panNumber || "",
-                defaultTaxRate: form.defaultTaxRate,
-              })
-            }
-          >
+          <Button type="submit" className="self-start">
             {t("settings.tax.save")}
           </Button>
-        </div>
+        </form>
       </Card>
 
       <Card className="p-6">
         <h2 className="mb-4 text-base font-semibold text-foreground">{t("settings.loyalty.title")}</h2>
-        <div className="flex flex-col gap-4">
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save({ loyaltyEnabled: form.loyaltyEnabled, pointsPerUnit: form.pointsPerUnit, pointValue: form.pointValue }); }}>
           <Toggle
             label={t("settings.loyalty.enable")}
             description={t("settings.loyalty.enableDesc")}
@@ -372,19 +370,10 @@ function TaxLoyaltyTab({ settings }: { settings: ShopSettings }) {
               />
             </div>
           )}
-          <Button
-            className="self-start"
-            onClick={() =>
-              save({
-                loyaltyEnabled: form.loyaltyEnabled,
-                pointsPerUnit: form.pointsPerUnit,
-                pointValue: form.pointValue,
-              })
-            }
-          >
+          <Button type="submit" className="self-start">
             {t("settings.loyalty.save")}
           </Button>
-        </div>
+        </form>
       </Card>
     </div>
   );

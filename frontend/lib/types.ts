@@ -43,7 +43,6 @@ export interface ShopSettings {
   signatureFile: string | null;
   signatoryName: string | null;
   invoiceLayout: "receipt" | "a4";
-  upiId: string | null;
   // Nepal payments (admin-configured in Settings > Payments): eSewa,
   // FonePay, generic bank QR. QR image file name only; see lib/nepalPayments.
   esewaEnabled: boolean;
@@ -188,7 +187,7 @@ export interface Invoice {
   taxAmount: number;
   loyaltyDiscount: number;
   totalAmount: number;
-  paymentMethod: PaymentMethod;
+  paymentMethod: LegacyPaymentMethod;
   // Split-tender allocations (one row per method). Present on invoices the
   // API returns after the split-payment migration; a single-method sale
   // records one row, a SPLIT sale records each allocation.
@@ -227,17 +226,25 @@ export interface CartItem {
 }
 
 export type NepalMethod = "ESEWA" | "FONEPAY" | "QR";
-export type TenderMethod = "CASH" | "UPI" | "CARD" | NepalMethod;
+/** Tender methods selectable for a NEW sale or refund. */
+export type TenderMethod = "CASH" | "CARD" | NepalMethod;
 export type PaymentMethod = TenderMethod | "SPLIT";
+/**
+ * Historical invoices/returns may still carry "UPI". It is display-only
+ * (label + chart colour) and must never be offered for a new sale/refund.
+ */
+export type LegacyTenderMethod = TenderMethod | "UPI";
+export type LegacyPaymentMethod = PaymentMethod | "UPI";
 
 // One tender allocation of a (possibly split) payment. SPLIT itself is never
-// an allocation method.
+// an allocation method. Legacy rows may carry "UPI" for display.
 export interface InvoicePayment {
-  method: TenderMethod;
+  method: LegacyTenderMethod;
   amount: number;
 }
 
 export type RefundMethod = TenderMethod | "DUE_ADJUST";
+export type LegacyRefundMethod = RefundMethod | "UPI";
 
 export interface ReturnItem {
   id: number;
@@ -253,7 +260,7 @@ export interface ReturnRecord {
   invoiceId: number;
   customerId: number | null;
   totalRefund: number;
-  refundMethod: RefundMethod;
+  refundMethod: LegacyRefundMethod;
   note: string | null;
   createdAt: string;
   items: ReturnItem[];

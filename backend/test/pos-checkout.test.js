@@ -38,13 +38,13 @@ test('pricing: item discount then cart discount prorated; backward compatible wi
 
 // ---------- pure unit: settlement ----------
 test('settlement: split tender exact, cash change, non-cash cap, shortfall due, refund rejection', () => {
-  assert.deepEqual(normalizePayments([{ method: 'CASH', amount: 100 }, { method: 'CASH', amount: 50 }, { method: 'UPI', amount: 0 }]), [
+  assert.deepEqual(normalizePayments([{ method: 'CASH', amount: 100 }, { method: 'CASH', amount: 50 }, { method: 'ESEWA', amount: 0 }]), [
     { method: 'CASH', amount: 150 },
   ]);
-  const exact = allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'UPI', amount: 600 }, { method: 'CASH', amount: 400 }] });
+  const exact = allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'ESEWA', amount: 600 }, { method: 'CASH', amount: 400 }] });
   assert.equal(exact.amountPaid, 1000);
   assert.equal(exact.changeDue, 0);
-  assert.deepEqual(exact.appliedPayments, [{ method: 'UPI', amount: 600 }, { method: 'CASH', amount: 400 }]);
+  assert.deepEqual(exact.appliedPayments, [{ method: 'ESEWA', amount: 600 }, { method: 'CASH', amount: 400 }]);
 
   const over = allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'CARD', amount: 600 }, { method: 'CASH', amount: 500 }] });
   assert.equal(over.changeDue, 100); // only from cash over-tender
@@ -54,14 +54,14 @@ test('settlement: split tender exact, cash change, non-cash cap, shortfall due, 
   const withDue = allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 200, payments: [{ method: 'CARD', amount: 1200 }] });
   assert.equal(withDue.previousDuePaid, 200);
   assert.throws(
-    () => allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'UPI', amount: 1001 }] }),
+    () => allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'ESEWA', amount: 1001 }] }),
     (e) => e.status === 400
   );
-  const short = allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'UPI', amount: 300 }, { method: 'CASH', amount: 200 }] });
+  const short = allocateTender({ payable: 1000, grossRefund: 0, duePaidIntent: 0, payments: [{ method: 'ESEWA', amount: 300 }, { method: 'CASH', amount: 200 }] });
   assert.equal(short.amountPaid, 500);
   assert.equal(short.dueAmount, 500);
   assert.throws(
-    () => allocateTender({ payable: 0, grossRefund: 50, duePaidIntent: 0, payments: [{ method: 'UPI', amount: 10 }, { method: 'CASH', amount: 10 }] }),
+    () => allocateTender({ payable: 0, grossRefund: 50, duePaidIntent: 0, payments: [{ method: 'ESEWA', amount: 10 }, { method: 'CASH', amount: 10 }] }),
     /split payment not available on refund bills/
   );
 });
@@ -104,7 +104,7 @@ test('pos checkout API: idempotency, split, item discount, search, scan', async 
     const admin = client(srv.base);
     await admin.post('/api/auth/register', { name: 'Owner', email: 'o@example.com', password: PW });
     await admin.post('/api/auth/login', { email: 'o@example.com', password: PW });
-    await admin.post('/api/settings', { shopName: 'NFS Test Shop', address1: 'Tokha' });
+    await admin.post('/api/settings', { shopName: 'NFS Test Shop', address1: 'Tokha', esewaEnabled: true });
 
     const mk = async (body) => {
       const r = await admin.post('/api/products', { purchasePrice: 100, stock: 100, ...body });
@@ -146,12 +146,12 @@ test('pos checkout API: idempotency, split, item discount, search, scan', async 
     // --- split payment: exact, cash over-tender, dedupe ---
     const splitExact = await sell({
       items: [{ productId: widget.id, quantity: 1 }],
-      payments: [{ method: 'UPI', amount: 600 }, { method: 'CASH', amount: 400 }],
+      payments: [{ method: 'ESEWA', amount: 600 }, { method: 'CASH', amount: 400 }],
     });
     assert.equal(splitExact.paymentMethod, 'SPLIT');
     assert.equal(splitExact.amountPaid, 1000);
     assert.equal(splitExact.changeDue, 0);
-    assert.deepEqual(splitExact.payments.map((p) => [p.method, p.amount]), [['UPI', 600], ['CASH', 400]]);
+    assert.deepEqual(splitExact.payments.map((p) => [p.method, p.amount]), [['ESEWA', 600], ['CASH', 400]]);
 
     const splitOver = await sell({
       items: [{ productId: gadget.id, quantity: 2 }],
@@ -162,15 +162,15 @@ test('pos checkout API: idempotency, split, item discount, search, scan', async 
 
     const deduped = await sell({
       items: [{ productId: widget.id, quantity: 1 }],
-      payments: [{ method: 'CASH', amount: 300 }, { method: 'CASH', amount: 200 }, { method: 'UPI', amount: 500 }],
+      payments: [{ method: 'CASH', amount: 300 }, { method: 'CASH', amount: 200 }, { method: 'ESEWA', amount: 500 }],
     });
     assert.equal(deduped.paymentMethod, 'SPLIT');
-    assert.deepEqual(deduped.payments.map((p) => [p.method, p.amount]), [['CASH', 500], ['UPI', 500]]);
+    assert.deepEqual(deduped.payments.map((p) => [p.method, p.amount]), [['CASH', 500], ['ESEWA', 500]]);
 
     // Non-cash overpay rejected; nothing billed.
     const overpay = await admin.post('/api/invoices', {
       items: [{ productId: widget.id, quantity: 1 }],
-      payments: [{ method: 'UPI', amount: 1001 }],
+      payments: [{ method: 'ESEWA', amount: 1001 }],
     });
     assert.equal(overpay.status, 400, JSON.stringify(overpay.data));
 
@@ -178,7 +178,7 @@ test('pos checkout API: idempotency, split, item discount, search, scan', async 
     const short = await sell({
       customerName: 'Sita', customerPhone: '9800000001',
       items: [{ productId: widget.id, quantity: 1 }],
-      payments: [{ method: 'UPI', amount: 300 }, { method: 'CASH', amount: 200 }],
+      payments: [{ method: 'ESEWA', amount: 300 }, { method: 'CASH', amount: 200 }],
     });
     assert.equal(short.amountPaid, 500);
     assert.equal(short.dueAmount, 500);
@@ -190,7 +190,7 @@ test('pos checkout API: idempotency, split, item discount, search, scan', async 
       confirmPassword: PW,
       items: [],
       returns: [{ invoiceId: orig.id, items: [{ invoiceItemId: orig.items[0].id, quantity: 1 }] }],
-      payments: [{ method: 'UPI', amount: 10 }, { method: 'CASH', amount: 10 }],
+      payments: [{ method: 'ESEWA', amount: 10 }, { method: 'CASH', amount: 10 }],
     });
     assert.equal(refundSplit.status, 400, JSON.stringify(refundSplit.data));
     assert.match(refundSplit.data.error, /split payment not available on refund bills/);

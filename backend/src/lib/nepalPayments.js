@@ -1,7 +1,7 @@
 // Nepal payment methods (eSewa, FonePay, generic bank/QR) — admin-configured
 // in Settings > Payments, shown at POS checkout as a merchant QR + account
 // details the customer pays from their own app. There is NO gateway API:
-// the cashier confirms receipt manually, exactly like UPI. These are public
+// the cashier confirms receipt manually. These are public
 // merchant identifiers (QR image / phone / merchant name), never secrets.
 //
 // Config lives as columns on the single ShopSettings row, prefixed per
@@ -19,14 +19,18 @@ const NEPAL_METHODS = [
 const NEPAL_METHOD_SET = new Set(NEPAL_METHODS.map((m) => m.method));
 const isNepalMethod = (method) => NEPAL_METHOD_SET.has(method);
 
-// Every tender method a POS checkout may record. SPLIT is a summary value,
-// never an allocation.
-const TENDER_METHODS = ['CASH', 'UPI', 'CARD', 'ESEWA', 'FONEPAY', 'QR'];
+// Every tender method a new sale may record (POS checkout, external bills,
+// MCP bills, order hand-over, refunds). SPLIT is a summary value on the
+// invoice, never an allocation. UPI is deliberately absent: it was removed
+// as a tender method, so any new-sale request naming it is rejected (400).
+// Historical invoices/payments/refunds may still carry UPI — see the legacy
+// label below, which keeps those records readable.
+const TENDER_METHODS = ['CASH', 'CARD', 'ESEWA', 'FONEPAY', 'QR'];
 
 // Human label for receipts/PDFs (stored values stay uppercase codes).
 const METHOD_LABELS = {
   CASH: 'Cash',
-  UPI: 'UPI',
+  UPI: 'UPI', // legacy only: historical records, never a new sale
   CARD: 'Card',
   ESEWA: 'eSewa',
   FONEPAY: 'FonePay',

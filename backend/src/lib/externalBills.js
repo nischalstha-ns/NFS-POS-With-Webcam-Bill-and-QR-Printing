@@ -3,6 +3,7 @@ const prisma = require('./prisma');
 const { checkoutSchema, performCheckout } = require('./checkout');
 const { receiptUrl } = require('./publicLink');
 const { qtySchema } = require('./qty');
+const { TENDER_METHODS } = require('./nepalPayments');
 
 const { httpError } = require('./http');
 const billSchema = z.object({
@@ -27,8 +28,8 @@ const billSchema = z.object({
     .max(200),
   discountType: z.enum(['percent', 'amount']).nullish(),
   discountValue: z.number().min(0).default(0),
-  paymentMethod: z.enum(['CASH', 'UPI', 'CARD']).default('UPI'),
-  // CASH only: amount received. UPI/CARD are treated as paid in full.
+  paymentMethod: z.enum(TENDER_METHODS).default('CASH'),
+  // CASH only: amount received. Non-cash methods are treated as paid in full.
   amountPaid: z.number().min(0).default(0),
 });
 

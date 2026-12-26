@@ -31,16 +31,28 @@ import { readScaleKg, scaleSupported } from "@/lib/scale";
 import { SerialPrompt } from "@/components/pos/SerialPrompt";
 import { VariantPicker } from "@/components/pos/VariantPicker";
 import { variantLabel } from "@/lib/variants";
-import { UpiQr } from "@/components/pos/UpiQr";
 import { CustomerDisplayLink } from "@/components/pos/CustomerDisplayLink";
 import { TerminalCharge } from "@/components/pos/TerminalCharge";
 import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
-import { enabledNepalPayments, isNepalMethod } from "@/lib/nepalPayments";
+import { enabledNepalPayments, isNepalMethod, tenderMethodForFKey, tenderMethodsFor } from "@/lib/nepalPayments";
 import { NepalQrPanel } from "@/components/pos/NepalQrPanel";
 import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant, TenderMethod } from "@/lib/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { settleBill } from "@/lib/settle";
+import {
+  clampHighlight,
+  decideCartKey,
+  decideSearchKey,
+  firstEnabledIndex,
+  focusIndexAfterRemoval,
+  lastEnabledIndex,
+  nextCartIndex,
+  nextHighlight,
+  qtyStep,
+  shouldConfirmRemove,
+} from "@/lib/posKeyboard";
 import { queryKeys } from "@/lib/queryKeys";
 
 const FRACTIONAL_UNITS = ["KGS", "GMS", "LTR", "MLT", "MTR", "CMS", "SQM", "CBM"];
@@ -69,7 +81,6 @@ export default function PosPage() {
   const [discountValue, setDiscountValue] = useState(0);
   const [pointsRedeemed, setPointsRedeemed] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
-  const [upiUri, setUpiUri] = useState<string | null>(null);
   const [displayLinkOpen, setDisplayLinkOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   useEffect(() => setSoundOn(paymentSoundEnabled()), []);
@@ -96,7 +107,7 @@ export default function PosPage() {
   const focusSearch = useCallback(() => {
     requestAnimationFrame(() => searchInputRef.current?.focus());
   }, []);
-  const [splitAmounts, setSplitAmounts] = useState<Record<TenderMethod, string>>({ CASH: "", UPI: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
+  const [splitAmounts, setSplitAmounts] = useState<Record<TenderMethod, string>>({ CASH: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
   const [draftRestored, setDraftRestored] = useState(false);
   const draftReadyRef = useRef(false);
   const checkoutKeyRef = useRef<{ key: string; fingerprint: string } | null>(null);
@@ -123,7 +134,17 @@ export default function PosPage() {
   const [manualQuery, setManualQuery] = useState("");
   const committedQuery = useDebouncedValue(manualQuery.trim(), 200);
   const [searchFocused, setSearchFocused] = useState(false);
-  const [highlight, setHighlight] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  // Arrow navigation for the customer-match list and payment-method group
+  // only — search/cart/review keyboard stays with posKeyboard/checkoutMachine.
+  const { ref: customerListNavRef, onKeyDown: customerListNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "vertical", manageTabIndex: false });
+  const { ref: paymentGroupNavRef, onKeyDown: paymentGroupNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
+  // -1 = nothing highlighted yet (empty-query suggestions): Enter then
+  // reviews payment instead of adding a suggestion nobody chose.
+  const [highlight, setHighlight] = useState(-1);
+  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const cartRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
+  const [cartFocusIdx, setCartFocusIdx] = useState(0);
   // Smart POS search: ranked exact barcode > SKU > NFS > ID > name > partial
   // > category/variant > typo; empty query returns frequent/recent picks.
   const { data: manualData } = useQuery({
@@ -136,6 +157,28 @@ export default function PosPage() {
     staleTime: 15_000,
   });
   const manualResults = manualData?.results;
+  const searchResults = manualResults ?? [];
+  const searchDisabled = searchResults.map(
+    (prod) => (prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId)?.stock ?? prod.stock : prod.stock) <= 0 && !shop?.allowNegativeStock
+  );
+  // Derived, never stale: a debounced fetch landing (or a row going out of
+  // stock) cannot leave the highlight pointing past the list or at a
+  // disabled row, which previously made arrows look dead.
+  // A typed query defaults to the first result even if arrows were pressed
+  // while the fetch was still in flight (highlight -1, no results yet).
+  const activeHighlight = clampHighlight(
+    highlight < 0 && manualQuery.trim() ? 0 : highlight,
+    searchResults.length,
+    searchDisabled
+  );
+  const activeCartIdx = cart.length ? Math.min(Math.max(cartFocusIdx, 0), cart.length - 1) : -1;
+  // Keep the highlighted result visible inside the scrolling dropdown —
+  // without this, arrowing past the ~5 visible rows moved an invisible
+  // highlight and the keys appeared not to work at all.
+  useEffect(() => {
+    if (searchOpen && activeHighlight >= 0)
+      optionRefs.current[activeHighlight]?.scrollIntoView({ block: "nearest" });
+  }, [searchOpen, activeHighlight, searchResults.length]);
   useEffect(() => { focusSearch(); }, [focusSearch]);
 
   const sym = currencySymbolOf(shop);
@@ -155,7 +198,7 @@ export default function PosPage() {
   // Nepal methods the admin enabled in Settings > Payments (disabled = hidden).
   const nepalMethods = useMemo(() => enabledNepalPayments(shop), [shop]);
   const tenderMethods = useMemo<TenderMethod[]>(
-    () => ["CASH", "UPI", "CARD", ...nepalMethods.map((c) => c.method)],
+    () => tenderMethodsFor(nepalMethods.map((c) => c.method)),
     [nepalMethods]
   );
   const selectedNepal = isNepalMethod(paymentMethod)
@@ -321,7 +364,7 @@ export default function PosPage() {
     setGstin("");
     setPayCurrency("");
     setTerminalPaymentId(null);
-    setSplitAmounts({ CASH: "", UPI: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
+    setSplitAmounts({ CASH: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
     setLastScan(null);
     setScanError(null);
     setReviewError(null);
@@ -419,7 +462,7 @@ export default function PosPage() {
       setCompletedSale({ id: invoice.id, invoiceNumber: invoice.invoiceNumber, totalAmount: invoice.totalAmount });
       const paidCash = invoice.paymentMethod === "CASH" || (invoice.payments ?? []).some((x) => x.method === "CASH" && x.amount > 0);
       dispatch({ type: "SUBMIT_SUCCEEDED" });
-      // Soundbox-style confirmation: chime for every sale, spoken for UPI/card.
+      // Soundbox-style confirmation: chime for every sale, spoken for non-cash.
       playPaymentConfirmation(`${money(invoice.totalAmount)}`, !paidCash);
       resetSale();
       focusSearch();
@@ -494,12 +537,15 @@ export default function PosPage() {
       const editable =
         target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || target?.isContentEditable;
       if (editable) return;
+      // Enter on a focused button/link activates it natively; cart rows
+      // handle their own Enter. Only a bare Enter opens payment review.
+      if (target?.closest('button, a, select, [role="button"], [data-pos-cart-line]')) return;
       openReview();
     },
   });
 
   // Review keyboard: ENTER confirm once, BACKSPACE cancel (or edit review
-  // cash-entry digits first), ESC cancel, F2-F7 method, digits set cash
+  // cash-entry digits first), ESC cancel, F2-F6 method, digits set cash
   // received. Capture phase + preventDefault so Backspace/Enter can never
   // navigate the browser or activate a focused button behind the overlay.
   useEffect(() => {
@@ -532,21 +578,16 @@ export default function PosPage() {
         event.preventDefault();
         const next = dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
         if (next.action === "close-review") focusSearch();
-      } else if (["F2", "F3", "F4", "F5", "F6", "F7"].includes(event.key)) {
+      } else if (["F2", "F3", "F4", "F5", "F6"].includes(event.key)) {
         event.preventDefault();
         if (paymentMethod !== "SPLIT") {
-          // F2/F3/F4 Cash/UPI/Card; F5/F6/F7 eSewa/FonePay/QR (only when
-          // the admin enabled that method — otherwise the key is a no-op).
-          const byKey: Record<string, PaymentMethod | undefined> = {
-            F2: "CASH",
-            F3: "UPI",
-            F4: "CARD",
-            F5: nepalMethods.find((c) => c.method === "ESEWA")?.method,
-            F6: nepalMethods.find((c) => c.method === "FONEPAY")?.method,
-            F7: nepalMethods.find((c) => c.method === "QR")?.method,
-          };
-          const next = byKey[event.key];
-          if (next) setPaymentMethod(next);
+          // F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card. Nepal methods
+          // only switch when the admin enabled them — otherwise no-op.
+          const next = tenderMethodForFKey(event.key, nepalMethods.map((c) => c.method));
+          if (next) {
+            setPaymentMethod(next);
+            if (next !== "CARD") setTerminalPaymentId(null);
+          }
         }
       } else if (/^[0-9.]$/.test(event.key) && paymentMethod === "CASH" && !editable) {
         event.preventDefault();
@@ -561,6 +602,25 @@ export default function PosPage() {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [reviewVisible, reviewEntryActive, paymentMethod, nepalMethods, cart.length, canFinalize, confirmPayment, dispatch, focusSearch]);
+
+  // F2-F6 tender shortcuts on the main POS screen too (the review overlay
+  // has its own handler above): F2 Cash, F3 eSewa, F4 FonePay, F5 QR,
+  // F6 Card; disabled Nepal methods no-op. Modals own the keyboard.
+  useEffect(() => {
+    if (reviewVisible || cameraScannerOpen || variantFor || serialFor || displayLinkOpen) return;
+    function onKey(event: KeyboardEvent) {
+      if (!["F2", "F3", "F4", "F5", "F6"].includes(event.key)) return;
+      event.preventDefault();
+      if (paymentMethod === "SPLIT") return;
+      const next = tenderMethodForFKey(event.key, nepalMethods.map((c) => c.method));
+      if (next) {
+        setPaymentMethod(next);
+        if (next !== "CARD") setTerminalPaymentId(null);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [reviewVisible, cameraScannerOpen, variantFor, serialFor, displayLinkOpen, paymentMethod, nepalMethods]);
 
   // Cart draft: restore once on load, then persist every change (24h TTL in
   // lib/cartDraft). Cleared on successful sale via resetSale.
@@ -579,7 +639,6 @@ export default function PosPage() {
       if (draft.payments.length)
         setSplitAmounts({
           CASH: String(draft.payments.find((x) => x.method === "CASH")?.amount ?? ""),
-          UPI: String(draft.payments.find((x) => x.method === "UPI")?.amount ?? ""),
           CARD: String(draft.payments.find((x) => x.method === "CARD")?.amount ?? ""),
           ESEWA: String(draft.payments.find((x) => x.method === "ESEWA")?.amount ?? ""),
           FONEPAY: String(draft.payments.find((x) => x.method === "FONEPAY")?.amount ?? ""),
@@ -639,6 +698,122 @@ export default function PosPage() {
     if (cur) setQuantity(key, cur.quantity + delta);
   };
 
+  const focusCartRow = useCallback((idx: number) => {
+    setCartFocusIdx(idx);
+    requestAnimationFrame(() => cartRowRefs.current[idx]?.focus());
+  }, []);
+
+  const removeCartLine = useCallback(
+    (item: CartItem, idx: number, opts: { confirm?: boolean; refocus?: boolean } = {}) => {
+      if (opts.confirm && shouldConfirmRemove(item.quantity) &&
+          !window.confirm(t("pos.removeConfirm", { name: item.product.name, quantity: item.quantity })))
+        return;
+      const remaining = cart.length - 1;
+      setCart((prev) => prev.filter((i) => cartKey(i) !== cartKey(item)));
+      dispatch({ type: "CART_CHANGED", hasItems: remaining > 0 });
+      show(t("pos.removedFromCart", { name: item.product.name }), "info");
+      if (opts.refocus) {
+        const target = focusIndexAfterRemoval(idx, remaining);
+        if (target >= 0) focusCartRow(target);
+        else focusSearch();
+      }
+    },
+    [cart.length, dispatch, focusCartRow, focusSearch, show, t]
+  );
+
+  // Add a search result (Enter or click) and put the cashier back in search
+  // with the dropdown closed: next keystrokes search again, Enter reviews.
+  // If a variant/serial prompt is about to open it owns focus instead; its
+  // close/pick handlers restore search focus.
+  const pickSearchResult = useCallback(
+    (prod: PosSearchResult) => {
+      const variant = prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId) : undefined;
+      const willPrompt =
+        (!!prod.variants?.length && !variant) || (!!shop?.serialTracking && prod.trackSerial);
+      addToCart(prod, undefined, variant);
+      setManualQuery("");
+      setHighlight(-1);
+      setSearchOpen(false);
+      dispatch({ type: "SEARCH_ENDED", hasCart: true });
+      if (!willPrompt) focusSearch();
+    },
+    [addToCart, dispatch, focusSearch, shop?.serialTracking]
+  );
+
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const action = decideSearchKey(e.key, {
+      open: searchOpen,
+      hasHighlight: activeHighlight >= 0,
+      hasQuery: manualQuery.trim().length > 0,
+    });
+    if (action === "none") return;
+    e.preventDefault();
+    switch (action) {
+      case "highlight-next":
+      case "highlight-prev": {
+        setSearchOpen(true);
+        const next = nextHighlight(activeHighlight, action === "highlight-next" ? 1 : -1, searchResults.length, searchDisabled);
+        setHighlight(next);
+        if (next >= 0) dispatch({ type: "PRODUCT_SELECTED" });
+        break;
+      }
+      case "highlight-first":
+      case "highlight-last": {
+        const next = action === "highlight-first"
+          ? firstEnabledIndex(searchResults.length, searchDisabled)
+          : lastEnabledIndex(searchResults.length, searchDisabled);
+        setHighlight(next);
+        if (next >= 0) dispatch({ type: "PRODUCT_SELECTED" });
+        break;
+      }
+      case "add-highlighted": {
+        const picked = searchResults[activeHighlight];
+        if (picked) pickSearchResult(picked);
+        break;
+      }
+      case "open-review":
+        setSearchOpen(false);
+        openReview();
+        break;
+      case "close-dropdown":
+        setSearchOpen(false);
+        dispatch({ type: "SEARCH_ENDED", hasCart: cart.length > 0 });
+        break;
+      case "clear-query":
+        setManualQuery("");
+        setHighlight(-1);
+        dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
+        break;
+    }
+  };
+
+  const onCartKeyDown = (e: React.KeyboardEvent, item: CartItem, idx: number) => {
+    const target = e.target as HTMLElement;
+    const action = decideCartKey(e.key, {
+      editable: !!target.closest('input, textarea, select, [contenteditable="true"]'),
+      onButton: !!target.closest("button"),
+    });
+    if (action === "none") return;
+    e.preventDefault();
+    switch (action) {
+      case "next-line": focusCartRow(nextCartIndex(idx, 1, cart.length)); break;
+      case "prev-line": focusCartRow(nextCartIndex(idx, -1, cart.length)); break;
+      case "first-line": focusCartRow(0); break;
+      case "last-line": focusCartRow(cart.length - 1); break;
+      case "qty-inc":
+      case "qty-dec": {
+        if (item.serials && item.serials.length > 0) break; // units edited via the prompt
+        const delta = qtyStep(isFractional(item.product)) * (action === "qty-inc" ? 1 : -1);
+        if (item.quantity + delta <= 0) removeCartLine(item, idx, { refocus: true });
+        else updateQuantity(cartKey(item), delta);
+        break;
+      }
+      case "remove-line": removeCartLine(item, idx, { confirm: true, refocus: true }); break;
+      case "open-review": openReview(); break;
+      case "focus-search": focusSearch(); break;
+    }
+  };
+
   async function weigh(productId: number) {
     setScaleBusy(productId);
     try {
@@ -660,7 +835,6 @@ export default function PosPage() {
       discount: quote.discountAmount,
       tax: quote.taxAmount,
       total: quote.total,
-      upiUri: paymentMethod === "UPI" && collectTotal > 0 ? upiUri : null,
       thankYou: cart.length === 0 && !!completedSale,
       paymentStatus:
         checkoutState === "PAYMENT_PROCESSING"
@@ -671,7 +845,7 @@ export default function PosPage() {
               ? "done"
               : null,
     });
-  }, [cart, quote, shop?.shopName, sym, completedSale, paymentMethod, collectTotal, upiUri, checkoutState]);
+  }, [cart, quote, shop?.shopName, sym, completedSale, checkoutState]);
 
   const maxRedeemable = customer && shop?.loyaltyEnabled ? customer.loyaltyPoints : 0;
 
@@ -760,13 +934,14 @@ export default function PosPage() {
           onCancel={cancelReview}
         />
       )}
-      {displayLinkOpen && <CustomerDisplayLink onClose={() => setDisplayLinkOpen(false)} />}
+      {displayLinkOpen && <CustomerDisplayLink onClose={() => { setDisplayLinkOpen(false); focusSearch(); }} />}
       {cameraScannerOpen && (
         <CameraScannerModal
-          onClose={() => setCameraScannerOpen(false)}
+          onClose={() => { setCameraScannerOpen(false); focusSearch(); }}
           onScan={(code) => {
             setCameraScannerOpen(false);
             handleScan(code);
+            focusSearch();
           }}
         />
       )}
@@ -775,7 +950,7 @@ export default function PosPage() {
         <SerialPrompt
           product={serialFor}
           existing={cart.find((i) => i.product.id === serialFor.id)?.serials ?? []}
-          onClose={() => setSerialFor(null)}
+          onClose={() => { setSerialFor(null); focusSearch(); }}
           onDone={(serials) => {
             const product = serialFor;
             setCart((prev) => {
@@ -783,6 +958,7 @@ export default function PosPage() {
               return serials.length ? [...rest, { product, quantity: serials.length, serials }] : rest;
             });
             setSerialFor(null);
+            focusSearch();
           }}
         />
       )}
@@ -791,11 +967,13 @@ export default function PosPage() {
           product={variantFor}
           sym={sym}
           allowNegativeStock={shop?.allowNegativeStock}
-          onClose={() => setVariantFor(null)}
+          onClose={() => { setVariantFor(null); focusSearch(); }}
           onPick={(variant) => {
             const product = variantFor;
             setVariantFor(null);
             addToCart(product, undefined, variant);
+            // A serial prompt may follow for tracked products; it owns focus.
+            if (!(shop?.serialTracking && product.trackSerial)) focusSearch();
           }}
         />
       )}
@@ -815,7 +993,7 @@ export default function PosPage() {
           <div className="flex items-center gap-2">
             <ReceiptActions invoiceId={completedSale.id} />
             <ShareActions invoiceId={completedSale.id} />
-            <Button type="button" variant="ghost" onClick={() => setCompletedSale(null)}>
+            <Button type="button" variant="ghost" onClick={() => { setCompletedSale(null); focusSearch(); }}>
               {t("pos.dismiss")}
             </Button>
           </div>
@@ -861,62 +1039,55 @@ export default function PosPage() {
               handled globally, typed search is ranked server-side, arrows +
               Enter add without a mouse, Esc clears. Empty query shows
               frequent/recent suggestions. */}
-          <div className="relative mb-4">
-            <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2">
+          <div
+            className="relative mb-1.5"
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setSearchFocused(false);
+                setSearchOpen(false);
+              }
+            }}
+          >
+            <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand">
               <Search className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden="true" />
               <input
                 ref={searchInputRef}
                 type="text"
                 value={manualQuery}
-                onChange={(e) => { setManualQuery(e.target.value); setHighlight(0); dispatch({ type: "SEARCH_STARTED" }); }}
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => setTimeout(() => setSearchFocused(false), 150)}
-                onKeyDown={(e) => {
-                  const results = manualResults ?? [];
-                  if (e.key === "ArrowDown") {
-                    e.preventDefault();
-                    setHighlight((h) => Math.min(h + 1, Math.max(0, results.length - 1)));
-                    dispatch({ type: "PRODUCT_SELECTED" });
-                  } else if (e.key === "ArrowUp") {
-                    e.preventDefault();
-                    setHighlight((h) => Math.max(0, h - 1));
-                  } else if (e.key === "Enter") {
-                    // Search Enter adds the highlighted product — never review,
-                    // never payment.
-                    e.preventDefault();
-                    const picked = results[highlight] ?? results[0];
-                    if (picked) {
-                      const variant = picked.variantId ? picked.variants?.find((v) => v.id === picked.variantId) : undefined;
-                      addToCart(picked, undefined, variant);
-                      setManualQuery("");
-                      dispatch({ type: "SEARCH_ENDED", hasCart: true });
-                    }
-                  } else if (e.key === "Escape") {
-                    e.preventDefault();
-                    setManualQuery("");
-                    dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
-                  }
+                autoComplete="off"
+                onChange={(e) => {
+                  setManualQuery(e.target.value);
+                  setHighlight(e.target.value.trim() ? 0 : -1);
+                  setSearchOpen(true);
+                  dispatch({ type: "SEARCH_STARTED" });
                 }}
+                onFocus={() => { setSearchFocused(true); setSearchOpen(true); }}
+                onKeyDown={onSearchKeyDown}
                 placeholder={t("pos.searchHint")}
                 aria-label={t("pos.manualAria")}
-                aria-expanded={searchFocused && !!manualResults?.length}
                 role="combobox"
+                aria-haspopup="listbox"
+                aria-autocomplete="list"
+                aria-expanded={searchOpen && searchResults.length > 0}
                 aria-controls="pos-search-results"
+                aria-activedescendant={
+                  searchOpen && activeHighlight >= 0 ? `pos-search-option-${activeHighlight}` : undefined
+                }
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
               />
               {manualQuery && (
                 <button
                   type="button"
                   aria-label={t("pos.clearSearch")}
-                  onClick={() => { setManualQuery(""); focusSearch(); }}
-                  className="text-foreground/40 hover:text-foreground"
+                  onClick={() => { setManualQuery(""); setHighlight(-1); setSearchOpen(true); focusSearch(); }}
+                  className="rounded text-foreground/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
             </div>
-            {searchFocused && (
-              <div id="pos-search-results" role="listbox" className="absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-lg border border-border bg-surface shadow-lg">
+            {searchOpen && (
+              <div id="pos-search-results" role="listbox" aria-label={t("pos.manualAria")} className="absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-lg border border-border bg-surface shadow-lg">
                 {!manualResults ? (
                   <p className="px-3 py-2.5 text-sm text-foreground/50">{t("pos.searching")}</p>
                 ) : manualResults.length === 0 ? (
@@ -929,23 +1100,23 @@ export default function PosPage() {
                       <p className="px-3 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-wide text-foreground/40">{t("pos.suggestions")}</p>
                     )}
                     {manualResults.map((prod, idx) => {
-                      const outOfStock = prod.stock <= 0 && !shop?.allowNegativeStock;
                       const variant = prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId) : undefined;
+                      const outOfStock = (variant ? variant.stock : prod.stock) <= 0 && !shop?.allowNegativeStock;
                       const img = productImageSrc(prod.imageFile);
                       return (
                         <button
                           key={`${prod.id}:${prod.variantId ?? 0}`}
+                          ref={(el) => { optionRefs.current[idx] = el; }}
+                          id={`pos-search-option-${idx}`}
                           type="button"
                           role="option"
-                          aria-selected={idx === highlight}
+                          tabIndex={-1}
+                          aria-selected={idx === activeHighlight}
                           disabled={outOfStock}
-                          onMouseEnter={() => setHighlight(idx)}
-                          onClick={() => {
-                            addToCart(prod, undefined, variant);
-                            setManualQuery("");
-                            focusSearch();
-                          }}
-                          className={`flex w-full items-center gap-3 border-b border-border px-3 py-2.5 text-left text-sm last:border-b-0 disabled:cursor-not-allowed disabled:opacity-50 ${idx === highlight ? "bg-surface-muted" : ""}`}
+                          onMouseMove={() => setHighlight(idx)}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => pickSearchResult(prod)}
+                          className={`flex w-full items-center gap-3 border-b border-border px-3 py-2.5 text-left text-sm last:border-b-0 disabled:cursor-not-allowed disabled:opacity-50 ${idx === activeHighlight ? "bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]" : "hover:bg-surface-muted"}`}
                         >
                           {img ? (
                             // eslint-disable-next-line @next/next/no-img-element
@@ -977,6 +1148,7 @@ export default function PosPage() {
               </div>
             )}
           </div>
+          <p className="mb-4 text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
 
           {cart.length === 0 ? (
             <p className="py-10 text-center text-sm text-foreground/50">{t("pos.cartEmpty")}</p>
@@ -994,8 +1166,17 @@ export default function PosPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {cart.map((item) => (
-                    <tr key={cartKey(item)}>
+                  {cart.map((item, idx) => (
+                    <tr
+                      key={cartKey(item)}
+                      ref={(el) => { cartRowRefs.current[idx] = el; }}
+                      data-pos-cart-line
+                      tabIndex={idx === activeCartIdx ? 0 : -1}
+                      aria-label={t("pos.cartLineAria", { name: item.product.name, quantity: item.quantity })}
+                      onFocus={() => setCartFocusIdx(idx)}
+                      onKeyDown={(e) => onCartKeyDown(e, item, idx)}
+                      className="outline-none focus-visible:bg-brand-soft focus-visible:shadow-[inset_3px_0_0_var(--brand)]"
+                    >
                       <td className="py-2.5 pr-4 font-medium text-foreground">
                         {item.product.name}
                         {item.variant && (
@@ -1017,7 +1198,7 @@ export default function PosPage() {
                       </td>
                       <td className="py-2.5 pr-4">
                         {item.serials && item.serials.length > 0 ? (
-                          <button type="button" onClick={() => setSerialFor(item.product)} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-surface-muted">
+                          <button type="button" onClick={() => setSerialFor(item.product)} className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
                             {t("pos.editUnits", { count: item.quantity })}
                           </button>
                         ) : isFractional(item.product) ? (
@@ -1029,10 +1210,10 @@ export default function PosPage() {
                               aria-label={t("pos.qtyAria", { name: item.product.name })}
                               value={item.quantity}
                               onChange={(e) => setQuantity(cartKey(item), Number(e.target.value) || 0)}
-                              className="tabular w-24 rounded-md border border-border bg-surface px-2 py-1 text-sm"
+                              className="tabular w-24 rounded-md border border-border bg-surface px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-brand"
                             />
                             {scaleSupported() && (
-                              <button type="button" aria-label={t("pos.readWeightAria", { name: item.product.name })} disabled={scaleBusy === item.product.id} onClick={() => weigh(item.product.id)} className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted">
+                              <button type="button" aria-label={t("pos.readWeightAria", { name: item.product.name })} disabled={scaleBusy === item.product.id} onClick={() => weigh(item.product.id)} className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
                                 <Scale className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
                             )}
@@ -1041,18 +1222,20 @@ export default function PosPage() {
                           <div className="flex items-center gap-2">
                             <button
                               type="button"
+                              tabIndex={-1}
                               aria-label={t("pos.decreaseAria", { name: item.product.name })}
                               onClick={() => updateQuantity(cartKey(item), -1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted"
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                             >
                               <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                             <span className="tabular w-6 text-center">{item.quantity}</span>
                             <button
                               type="button"
+                              tabIndex={-1}
                               aria-label={t("pos.increaseAria", { name: item.product.name })}
                               onClick={() => updateQuantity(cartKey(item), 1)}
-                              className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted"
+                              className="flex h-7 w-7 items-center justify-center rounded-md border border-border hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                             >
                               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
@@ -1085,7 +1268,7 @@ export default function PosPage() {
                                 )
                               );
                             }}
-                            className="tabular w-16 rounded-md border border-border bg-surface px-1.5 py-0.5 text-right text-xs"
+                            className="tabular w-16 rounded-md border border-border bg-surface px-1.5 py-0.5 text-right text-xs focus:outline-none focus:ring-2 focus:ring-brand"
                             placeholder="%"
                           />
                         </label>
@@ -1099,9 +1282,10 @@ export default function PosPage() {
                       <td className="py-2.5 text-right">
                         <button
                           type="button"
+                          tabIndex={-1}
                           aria-label={t("pos.removeAria", { name: item.product.name })}
-                          onClick={() => setCart((p) => p.filter((i) => cartKey(i) !== cartKey(item)))}
-                          className="text-foreground/40 hover:text-danger"
+                          onClick={() => removeCartLine(item, idx, { refocus: true })}
+                          className="rounded text-foreground/40 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                         >
                           <Trash2 className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -1128,6 +1312,7 @@ export default function PosPage() {
                     setPointsRedeemed(0);
                   }}
                   placeholder={t("pos.phonePlaceholder")}
+                  onKeyDown={(e) => { if (e.key === "ArrowDown") { const el = document.querySelector<HTMLElement>("[data-pos-customer-match]"); if (el) { e.preventDefault(); el.focus(); } } }}
                 />
               </div>
               <Button type="button" variant="secondary" onClick={() => lookupCustomer()} aria-label={t("pos.findCustomer")}>
@@ -1139,13 +1324,15 @@ export default function PosPage() {
               value={customerName}
               onChange={(e) => setCustomerName(e.target.value)}
               placeholder={t("pos.customerSearchPlaceholder")}
+              onKeyDown={(e) => { if (e.key === "ArrowDown") { const el = document.querySelector<HTMLElement>("[data-pos-customer-match]"); if (el) { e.preventDefault(); el.focus(); } } }}
             />
             {!customer && customerMatches && customerMatches.length > 0 && (
-              <div className="overflow-hidden rounded-lg border border-border" role="listbox" aria-label={t("pos.customer")}>
+              <div ref={customerListNavRef} onKeyDown={customerListNavKeyDown} className="overflow-hidden rounded-lg border border-border" role="listbox" aria-label={t("pos.customer")}>
                 {customerMatches.slice(0, 5).map((c) => (
                   <button
                     key={c.id}
                     type="button"
+                    data-pos-customer-match
                     role="option"
                     aria-selected={false}
                     onClick={() => {
@@ -1155,7 +1342,7 @@ export default function PosPage() {
                       setDuePaid("");
                       show(t("pos.pointsToast", { name: c.name, points: c.loyaltyPoints }), "success");
                     }}
-                    className="flex w-full items-center justify-between gap-2 border-b border-border px-3 py-2 text-left text-sm last:border-b-0 hover:bg-surface-muted"
+                    className="flex w-full items-center justify-between gap-2 border-b border-border px-3 py-2 text-left text-sm last:border-b-0 hover:bg-surface-muted focus-visible:bg-brand-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                   >
                     <span className="min-w-0 truncate font-medium text-foreground">{c.name}</span>
                     <span className="shrink-0 text-xs text-foreground/50">{c.phone}</span>
@@ -1208,7 +1395,7 @@ export default function PosPage() {
                       type="button"
                       aria-label={t("pos.removeReturnAria", { name: l.name })}
                       onClick={() => setReturnLines((prev) => prev.filter((x) => !(x.invoiceId === l.invoiceId && x.invoiceItemId === l.invoiceItemId)))}
-                      className="text-foreground/40 hover:text-danger"
+                      className="rounded text-foreground/40 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -1253,8 +1440,9 @@ export default function PosPage() {
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
+                    aria-pressed={refundMode === "CASH"}
                     onClick={() => setRefundMode("CASH")}
-                    className={`min-w-20 flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                    className={`min-w-20 flex-1 rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                       refundMode === "CASH" ? "border-brand bg-brand text-brand-foreground" : "border-border text-foreground/70 hover:bg-surface-muted"
                     }`}
                   >
@@ -1262,10 +1450,11 @@ export default function PosPage() {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={refundMode === "CREDIT"}
                     disabled={!customer}
                     onClick={() => setRefundMode("CREDIT")}
                     title={!customer ? t("pos.addCustomerToCredit") : undefined}
-                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
+                    className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50 ${
                       refundMode === "CREDIT" ? "border-brand bg-brand text-brand-foreground" : "border-border text-foreground/70 hover:bg-surface-muted"
                     }`}
                   >
@@ -1284,7 +1473,7 @@ export default function PosPage() {
                 aria-label={t("pos.discountTypeAria")}
                 value={discountType ?? ""}
                 onChange={(e) => setDiscountType((e.target.value || null) as "percent" | "amount" | null)}
-                className="rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground"
+                className="rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand"
               >
                 <option value="">{t("pos.none")}</option>
                 <option value="percent">%</option>
@@ -1299,21 +1488,22 @@ export default function PosPage() {
                 onChange={(e) => setDiscountValue(Number(e.target.value) || 0)}
                 placeholder={t("pos.discountValuePlaceholder")}
                 aria-label={t("pos.discountValueAria")}
-                className="w-full rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground disabled:opacity-50"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand disabled:opacity-50"
               />
             </div>
 
             <h2 className="mt-2 text-base font-semibold text-foreground">{t("pos.payment")}</h2>
-            <div className="flex flex-wrap gap-2">
+            <div ref={paymentGroupNavRef} onKeyDown={paymentGroupNavKeyDown} role="group" aria-label={t("pos.payment")} className="flex flex-wrap gap-2">
               {([...tenderMethods, "SPLIT"] as PaymentMethod[]).map((m) => (
                 <button
                   key={m}
                   type="button"
+                  aria-pressed={paymentMethod === m}
                   onClick={() => {
                     setPaymentMethod(m);
                     if (m !== "CARD") setTerminalPaymentId(null);
                   }}
-                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                     paymentMethod === m
                       ? "border-brand bg-brand text-brand-foreground"
                       : "border-border text-foreground/70 hover:bg-surface-muted"
@@ -1323,7 +1513,6 @@ export default function PosPage() {
                 </button>
               ))}
             </div>
-            {paymentMethod === "UPI" && shop?.upiId && collectTotal > 0 && <UpiQr amount={collectTotal} onUri={setUpiUri} />}
             {selectedNepal && collectTotal > 0 && (
               <NepalQrPanel config={selectedNepal} amountLabel={money(collectTotal)} />
             )}
@@ -1379,7 +1568,7 @@ export default function PosPage() {
               <label className="flex items-center gap-2 text-sm">
                 <Smartphone className="h-4 w-4 text-foreground-muted" aria-hidden="true" />
                 <span className="text-foreground-muted">{t("pos.customerPaysIn")}</span>
-                <select aria-label={t("pos.paymentCurrencyAria")} value={payCurrency} onChange={(e) => { setPayCurrency(e.target.value); setAmountPaid(""); }} className="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm">
+                <select aria-label={t("pos.paymentCurrencyAria")} value={payCurrency} onChange={(e) => { setPayCurrency(e.target.value); setAmountPaid(""); }} className="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand">
                   <option value="">{fx?.base}</option>
                   {fxCodes.map((c) => (
                     <option key={c} value={c}>{c}</option>

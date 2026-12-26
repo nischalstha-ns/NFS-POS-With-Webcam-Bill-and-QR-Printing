@@ -4,7 +4,8 @@ import dynamic from "next/dynamic";
 import { useState } from "react";
 import { Download, FileSpreadsheet } from "lucide-react";
 import { Badge, Delta, PageHeader, StatCard } from "@/components/ui/Bits";
-import { Button } from "@/components/ui/Button";
+import { buttonClasses } from "@/components/ui/Button";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useCompare, useOverview, type Row } from "@/hooks/useReports";
 import { formatMoney, currencySymbolOf } from "@/lib/format";
@@ -28,6 +29,8 @@ export default function ReportsPage() {
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const { data, isLoading, error } = useOverview(days);
   const { data: compare } = useCompare(cmp);
+  const { ref: rangeNavRef, onKeyDown: rangeNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
+  const { ref: compareNavRef, onKeyDown: compareNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
 
   const maxHeat = Math.max(1, ...(data?.heatmap.flat().map((c) => c.bills) ?? [1]));
   const cats = (data?.categories ?? []).map((c: Row) => ({ name: c.category ?? t("reports.other"), value: c.net }));
@@ -38,7 +41,7 @@ export default function ReportsPage() {
         title={t("reports.title")}
         subtitle={data ? `${data.range.from} → ${data.range.to}` : t("reports.subtitle")}
         actions={
-          <div role="group" aria-label={t("reports.dateRange")} className="flex rounded-xl border border-border bg-surface p-1">
+          <div ref={rangeNavRef} onKeyDown={rangeNavKeyDown} role="group" aria-label={t("reports.dateRange")} className="flex rounded-xl border border-border bg-surface p-1">
             {[7, 30, 90].map((d) => (
               <button key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)} className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${days === d ? "bg-brand text-brand-foreground" : "text-foreground-muted hover:text-foreground"}`}>
                 {t("reports.rangeDays", { count: d })}
@@ -114,7 +117,7 @@ export default function ReportsPage() {
         <section className="rise card-surface p-5" style={{ "--i": 7 } as React.CSSProperties}>
           <div className="mb-3 flex items-center justify-between">
             <h2 className="text-base font-semibold">{t("reports.compare")}</h2>
-            <div role="group" aria-label={t("reports.comparisonPeriod")} className="flex rounded-lg border border-border p-0.5 text-xs">
+            <div ref={compareNavRef} onKeyDown={compareNavKeyDown} role="group" aria-label={t("reports.comparisonPeriod")} className="flex rounded-lg border border-border p-0.5 text-xs">
               {(["day", "week", "month"] as const).map((p) => (
                 <button key={p} type="button" aria-pressed={cmp === p} onClick={() => setCmp(p)} className={`rounded-md px-2.5 py-1 font-medium capitalize ${cmp === p ? "bg-brand text-brand-foreground" : "text-foreground-muted"}`}>{t(PERIOD_KEYS[p])}</button>
               ))}
@@ -154,12 +157,12 @@ export default function ReportsPage() {
             <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" />
           </label>
           {(["b2cs", "b2b", "hsn", "docs", "cdn"] as const).map((sec) => (
-            <a key={sec} href={`/api/reports/gstr1.csv?month=${month}&section=${sec}`} download>
-              <Button variant="secondary" type="button"><FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> GSTR-1 {sec.toUpperCase()}</Button>
+            <a key={sec} href={`/api/reports/gstr1.csv?month=${month}&section=${sec}`} download className={buttonClasses("secondary")}>
+              <FileSpreadsheet className="h-4 w-4" aria-hidden="true" /> GSTR-1 {sec.toUpperCase()}
             </a>
           ))}
-          <a href={`/api/reports/tax-summary.csv?from=${month}-01&to=${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`} download>
-            <Button variant="secondary" type="button"><Download className="h-4 w-4" aria-hidden="true" /> {t("reports.taxSummary")}</Button>
+          <a href={`/api/reports/tax-summary.csv?from=${month}-01&to=${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`} download className={buttonClasses("secondary")}>
+            <Download className="h-4 w-4" aria-hidden="true" /> {t("reports.taxSummary")}
           </a>
         </div>
       </section>

@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/format";
 
 const PAYMENT_COLORS: Record<string, string> = {
   CASH: "var(--color-warning)",
+  // Legacy invoices only — UPI is no longer selectable for new sales.
   UPI: "var(--color-success)",
   CARD: "var(--color-brand)",
 };

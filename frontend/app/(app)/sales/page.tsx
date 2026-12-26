@@ -16,6 +16,7 @@ import { paymentMethodLabel } from "@/lib/enumLabels";
 import { formatMoney, currencySymbolOf } from "@/lib/format";
 import { ApiError } from "@/lib/api";
 import type { RefundMethod } from "@/lib/types";
+import { focusFirstKeyboardRow, useFocusTrap, useRovingNavigation } from "@/hooks/useKeyboard";
 
 export default function SalesPage() {
   const [search, setSearch] = useState("");
@@ -24,6 +25,7 @@ export default function SalesPage() {
   const { data: shop } = useShopSettings();
   const { t } = useTranslation();
   const sym = currencySymbolOf(shop);
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
 
   return (
     <div className="flex flex-col gap-6">
@@ -41,6 +43,7 @@ export default function SalesPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("sales.searchPlaceholder")}
             aria-label={t("sales.searchAria")}
+            onKeyDown={(e) => { if (e.key === "ArrowDown" && focusFirstKeyboardRow()) e.preventDefault(); }}
             className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
           />
         </div>
@@ -51,7 +54,7 @@ export default function SalesPage() {
           <p className="py-10 text-center text-sm text-foreground/50">{t("sales.empty")}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-max text-left text-sm">
+            <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-max text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">
                   <th className="py-2 pr-4">{t("sales.colInvoice")}</th>
@@ -65,10 +68,16 @@ export default function SalesPage() {
                 {invoices.map((inv) => (
                   <tr
                     key={inv.id}
+                    data-kb-row
+                    tabIndex={-1}
                     onClick={() => setSelectedId(inv.id)}
                     className="cursor-pointer hover:bg-surface-muted"
                   >
-                    <td className="py-2.5 pr-4 font-medium text-brand">{inv.invoiceNumber}</td>
+                    <td className="py-2.5 pr-4 font-medium text-brand">
+                      <button type="button" data-kb-open onClick={() => setSelectedId(inv.id)} className="rounded font-medium text-brand hover:underline">
+                        {inv.invoiceNumber}
+                      </button>
+                    </td>
                     <td className="py-2.5 pr-4 text-foreground/70">{new Date(inv.createdAt).toLocaleString()}</td>
                     <td className="py-2.5 pr-4 text-foreground/70">{inv.customerName}</td>
                     <td className="py-2.5 pr-4 text-foreground/70">{paymentMethodLabel(t, inv.paymentMethod)}</td>
@@ -97,6 +106,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
 
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
   const [refundMethod, setRefundMethod] = useState<RefundMethod>("CASH");
+  const panelRef = useFocusTrap<HTMLDivElement>(onClose);
 
   // Quantity already returned per invoice item, summed across every past
   // return — the same unit can't be selected again once it's fully returned.
@@ -149,6 +159,8 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
       }}
     >
       <div
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={t("sales.invoiceDetails")}
@@ -156,7 +168,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
       >
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold text-foreground">{invoice?.invoiceNumber || t("sales.invoice")}</h2>
-          <button aria-label={t("sales.close")} onClick={onClose} className="text-foreground/40 hover:text-foreground">
+          <button type="button" data-dialog-close aria-label={t("sales.close")} onClick={onClose} className="text-foreground/40 hover:text-foreground">
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
@@ -214,7 +226,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
             <ReceiptActions invoiceId={id} />
             <ShareActions invoiceId={id} />
 
-            <div className="rounded-lg border border-border p-4">
+            <form className="rounded-lg border border-border p-4" onSubmit={(e) => { e.preventDefault(); processReturn(); }}>
               <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
                 <Undo2 className="h-4 w-4" aria-hidden="true" />
                 {t("sales.returnItems")}
@@ -262,7 +274,6 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
                       className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
                     >
                       <option value="CASH">{t("sales.refundCash")}</option>
-                      <option value="UPI">{t("sales.refundUpi")}</option>
                       <option value="CARD">{t("sales.refundCard")}</option>
                       <option value="DUE_ADJUST" disabled={!invoice.customerId}>
                         {t("sales.adjustDue")}
@@ -274,10 +285,9 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
                     <span className="font-semibold text-foreground">{money(returnPreview.amount)}</span>
                   </div>
                   <Button
-                    type="button"
+                    type="submit"
                     variant="secondary"
                     className="mt-2 w-full"
-                    onClick={processReturn}
                     disabled={createReturn.isPending}
                   >
                     {createReturn.isPending ? t("sales.processing") : t("sales.processReturn", { count: returnPreview.count })}
@@ -299,7 +309,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
                   ))}
                 </div>
               )}
-            </div>
+            </form>
           </div>
         )}
       </div>

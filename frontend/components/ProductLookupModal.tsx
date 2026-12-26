@@ -7,6 +7,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useTranslation } from "@/components/I18nProvider";
 import { api, describeApiError } from "@/lib/api";
 import type { ProductLookupResponse, ProductLookupResult } from "@/lib/types";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 // Search free online product databases (Open Food/Beauty/Products Facts) by
 // name or barcode. Picking a result hands it to the product form for review —
@@ -17,6 +18,7 @@ export function ProductLookupModal({ onPick, onClose }: { onPick: (r: ProductLoo
   const [state, setState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [data, setData] = useState<ProductLookupResponse | null>(null);
   const [error, setError] = useState("");
+  const { ref: listNavRef, onKeyDown: listNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "vertical", manageTabIndex: false });
 
   async function search(e: React.FormEvent) {
     e.preventDefault();
@@ -68,7 +70,7 @@ export function ProductLookupModal({ onPick, onClose }: { onPick: (r: ProductLoo
                 <p className="mt-1 text-foreground-muted">{t("productLookup.noneHint")}</p>
               </div>
             ) : (
-              <ul className="flex max-h-[50vh] flex-col divide-y divide-border overflow-y-auto rounded-xl border border-border">
+              <ul ref={listNavRef} onKeyDown={listNavKeyDown} className="flex max-h-[50vh] flex-col divide-y divide-border overflow-y-auto rounded-xl border border-border">
                 {data.results.map((r) => (
                   <li key={r.barcode} className="flex items-center gap-3 p-3">
                     <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-border bg-surface-muted">

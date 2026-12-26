@@ -15,6 +15,7 @@ import { orderStatusLabel, paymentMethodLabel } from "@/lib/enumLabels";
 import type { TranslationKey } from "@/lib/i18n";
 import type { Order } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 type Col = "NEW" | "PACKING" | "READY" | "COLLECTED";
 const COLUMNS: { key: Col; title: TranslationKey; hint: TranslationKey }[] = [
@@ -41,6 +42,9 @@ export default function OrdersPage() {
   const [collecting, setCollecting] = useState<Order | null>(null);
   const [code, setCode] = useState("");
   const [announce, setAnnounce] = useState("");
+  // Arrow keys walk the board buttons (drag-and-drop has the Move button
+  // as its keyboard equivalent; arrows just make reaching it faster).
+  const { ref: boardNavRef, onKeyDown: boardNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "grid", manageTabIndex: false });
 
   const { data: orders = [], isLoading } = useQuery({
     queryKey: queryKeys.orders,
@@ -110,7 +114,7 @@ export default function OrdersPage() {
       {isLoading ? (
         <p className="text-foreground-muted">{t("orders.loading")}</p>
       ) : (
-        <div className="-mx-4 flex snap-x gap-4 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0 xl:grid xl:grid-cols-4 xl:overflow-visible">
+        <div ref={boardNavRef} onKeyDown={boardNavKeyDown} className="-mx-4 flex snap-x gap-4 overflow-x-auto px-4 pb-4 sm:mx-0 sm:px-0 xl:grid xl:grid-cols-4 xl:overflow-visible">
           {COLUMNS.map((col, ci) => (
             <section
               key={col.key}
@@ -187,7 +191,7 @@ function CollectDialog({ order, sym, onClose, onDone }: { order: Order; sym: str
   // Paid on the website -> the website already issued the invoice, so default
   // to no POS bill. Pay-at-pickup -> bill here. The cashier can flip either.
   const [bill, setBill] = useState(!order.paid);
-  const [method, setMethod] = useState<"CASH" | "UPI" | "CARD">(order.paid ? "UPI" : "CASH");
+  const [method, setMethod] = useState<"CASH" | "CARD">(order.paid ? "CARD" : "CASH");
   const [received, setReceived] = useState(String(order.total));
   const [serials, setSerials] = useState<Record<number, string>>({});
   const { data: products } = useQuery({ queryKey: ["products", ""], queryFn: () => api.get<{ id: number; trackSerial: boolean }[]>("/products") });
@@ -235,8 +239,8 @@ function CollectDialog({ order, sym, onClose, onDone }: { order: Order; sym: str
         ))}
         {bill && !order.paid && (
           <>
-            <div className="grid grid-cols-3 gap-2">
-              {(["CASH", "UPI", "CARD"] as const).map((m) => (
+            <div className="grid grid-cols-2 gap-2">
+              {(["CASH", "CARD"] as const).map((m) => (
                 <button key={m} type="button" onClick={() => setMethod(m)} className={`rounded-lg border px-3 py-2 text-sm font-medium ${method === m ? "border-brand bg-brand text-brand-foreground" : "border-border"}`}>{paymentMethodLabel(t, m)}</button>
               ))}
             </div>

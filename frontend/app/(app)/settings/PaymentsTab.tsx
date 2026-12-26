@@ -22,7 +22,7 @@ export function PaymentsTab({ settings }: { settings: ShopSettings }) {
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <NepalPaymentsCard settings={settings} />
-      <UpiCard settings={settings} />
+      <CashDrawerCard settings={settings} />
       <TerminalCard />
       <FxCard base={settings.currencyCode} />
     </div>
@@ -58,7 +58,8 @@ function NepalPaymentsCard({ settings }: { settings: ShopSettings }) {
   };
 
   return (
-    <Card className="flex flex-col gap-5 p-6">
+    <Card className="p-6">
+      <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); saveAll(); }}>
       <div>
         <h2 className="text-base font-semibold">{t("settings.nepal.title")}</h2>
         <p className="mt-1 text-sm text-foreground-muted">{t("settings.nepal.desc")}</p>
@@ -67,8 +68,9 @@ function NepalPaymentsCard({ settings }: { settings: ShopSettings }) {
         <NepalMethodSection key={c.method} config={c} onPatch={(p) => patch(c.method, p)} />
       ))}
       <div>
-        <Button onClick={saveAll}>{t("settings.nepal.save")}</Button>
+        <Button type="submit">{t("settings.nepal.save")}</Button>
       </div>
+      </form>
     </Card>
   );
 }
@@ -176,6 +178,7 @@ function NepalMethodSection({
               )}
               <input
                 ref={fileRef}
+                tabIndex={-1}
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 className="sr-only"
@@ -199,18 +202,15 @@ function NepalMethodSection({
   );
 }
 
-function UpiCard({ settings }: { settings: ShopSettings }) {
+function CashDrawerCard({ settings }: { settings: ShopSettings }) {
   const save = useSaver();
   const { t } = useTranslation();
-  const [upi, setUpi] = useState(settings.upiId ?? "");
   const [drawer, setDrawer] = useState(settings.cashDrawer);
   return (
     <Card className="flex flex-col gap-4 p-6">
-      <h2 className="text-base font-semibold">{t("settings.payments.upiTitle")}</h2>
-      <Field label={t("settings.payments.upiId")} placeholder="shop@okhdfcbank" value={upi} onChange={(e) => setUpi(e.target.value.trim())} />
-      <p className="-mt-2 text-xs text-foreground-muted">{t("settings.payments.upiHint")}</p>
+      <h2 className="text-base font-semibold">{t("settings.payments.drawerTitle")}</h2>
       <Toggle label={t("settings.payments.drawerLabel")} description={t("settings.payments.drawerDesc")} checked={drawer} onChange={setDrawer} />
-      <div><Button onClick={() => save({ upiId: upi, cashDrawer: drawer })}>{t("settings.payments.save")}</Button></div>
+      <div><Button onClick={() => save({ cashDrawer: drawer })}>{t("settings.payments.save")}</Button></div>
     </Card>
   );
 }
@@ -236,7 +236,8 @@ function TerminalCard() {
   });
 
   return (
-    <Card className="flex flex-col gap-4 p-6">
+    <Card className="p-6">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); saveCfg.mutate(); }}>
       <h2 className="text-base font-semibold">{t("settings.payments.terminalTitle")}</h2>
       <p className="rounded-lg bg-warning-soft px-3 py-2 text-xs text-warning">{t("settings.payments.terminalExperimental")}</p>
       <Select label={t("settings.payments.provider")} value={p} onChange={(e) => setProvider(e.target.value)} options={[{ value: "none", label: t("settings.payments.providerNone") }, { value: "stripe", label: "Stripe Terminal" }, { value: "square", label: "Square Terminal" }]} />
@@ -247,7 +248,8 @@ function TerminalCard() {
           {p === "square" && <Toggle label={t("settings.payments.sandbox")} checked={sandbox ?? data?.sandbox ?? false} onChange={setSandbox} />}
         </>
       )}
-      <div><Button onClick={() => saveCfg.mutate()} disabled={saveCfg.isPending}>{t("settings.payments.saveTerminal")}</Button></div>
+      <div><Button type="submit" disabled={saveCfg.isPending}>{t("settings.payments.saveTerminal")}</Button></div>
+      </form>
     </Card>
   );
 }
@@ -275,7 +277,8 @@ function FxCard({ base }: { base: string }) {
   });
 
   return (
-    <Card className="flex flex-col gap-4 p-6">
+    <Card className="p-6">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); saveRates.mutate(); }}>
       <h2 className="text-base font-semibold">{t("settings.payments.fxTitle")}</h2>
       <p className="text-sm text-foreground-muted">{t("settings.payments.fxDesc1")}<b>{base}</b>{t("settings.payments.fxDesc2")}</p>
       <div className="flex flex-col gap-2">
@@ -288,17 +291,18 @@ function FxCard({ base }: { base: string }) {
           </div>
         ))}
         <div className="flex items-center gap-2">
-          <select aria-label={t("settings.payments.currencyToAdd")} value={add} onChange={(e) => setAdd(e.target.value)} className="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm">
+          <select data-enter-advance="off" aria-label={t("settings.payments.currencyToAdd")} value={add} onChange={(e) => setAdd(e.target.value)} className="rounded-lg border border-border bg-surface px-2 py-1.5 text-sm">
             {Object.keys(currencies ?? {}).filter((c) => c !== base && !(c in cur)).map((c) => <option key={c}>{c}</option>)}
           </select>
           <Button variant="secondary" onClick={() => setRates({ ...cur, [add]: "1" })}>{t("settings.payments.addCurrency")}</Button>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => saveRates.mutate()} disabled={saveRates.isPending}>{t("settings.payments.saveRates")}</Button>
+        <Button type="submit" disabled={saveRates.isPending}>{t("settings.payments.saveRates")}</Button>
         <Button variant="secondary" onClick={() => refresh.mutate()} disabled={refresh.isPending}><RefreshCw className="h-4 w-4" aria-hidden="true" /> {t("settings.payments.fetchRates")}</Button>
         {fx?.updatedAt && <span className="text-xs text-foreground-muted">{t("settings.payments.updated", { time: new Date(fx.updatedAt).toLocaleString() })}</span>}
       </div>
+      </form>
     </Card>
   );
 }

@@ -7,6 +7,7 @@ import { effectivePrice } from "@/lib/quote";
 import { formatMoney } from "@/lib/format";
 import { variantLabel } from "@/lib/variants";
 import type { Product, ProductVariant } from "@/lib/types";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 
 // Size/color picker shown when a product with variants is added to the
 // bill (scan, search or tap). Out-of-stock variants are disabled unless
@@ -26,10 +27,11 @@ export function VariantPicker({
 }) {
   const { t } = useTranslation();
   const variants = product.variants ?? [];
+  const { ref: listNavRef, onKeyDown: listNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "vertical", manageTabIndex: false });
   return (
     <Modal title={t("variants.pickTitle")} onClose={onClose} size="md">
       <p className="mb-3 text-sm text-foreground-muted">{t("variants.pickHint", { name: product.name })}</p>
-      <div className="flex flex-col gap-2">
+      <div ref={listNavRef} onKeyDown={listNavKeyDown} className="flex flex-col gap-2">
         {variants.map((v) => {
           const out = v.stock <= 0 && !allowNegativeStock;
           return (
@@ -38,7 +40,7 @@ export function VariantPicker({
               type="button"
               disabled={out}
               onClick={() => onPick(v)}
-              className="flex items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-left text-sm transition-colors hover:border-brand hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-50"
+              className="flex items-center justify-between gap-3 rounded-xl border border-border px-4 py-3 text-left text-sm transition-colors hover:border-brand hover:bg-brand-soft focus-visible:border-brand focus-visible:bg-brand-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-50"
             >
               <span className="min-w-0 flex-1 truncate font-medium text-foreground">{variantLabel(v)}</span>
               <span className="shrink-0 text-foreground-muted">{formatMoney(effectivePrice(product, v), sym)}</span>

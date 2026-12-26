@@ -27,6 +27,7 @@ import {
   UserCog,
   Network,
   MoreHorizontal,
+  Keyboard,
 } from "lucide-react";
 import { clsx } from "clsx";
 import { api } from "@/lib/api";
@@ -36,6 +37,9 @@ import { useLowStock } from "@/hooks/useProducts";
 import { useSyncStatus } from "@/hooks/useSyncStatus";
 import { BrandFooter } from "@/components/BrandFooter";
 import { GlobalSearch } from "@/components/GlobalSearch";
+import { ShortcutHelp } from "@/components/ShortcutHelp";
+import { decideGlobalShortcut, isTypingTarget } from "@/lib/keyboard";
+import { describeTarget, isModalOpen, useMenuKeyboard, useRovingNavigation } from "@/hooks/useKeyboard";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { useUpdateStatus } from "@/hooks/useUpdate";
@@ -77,33 +81,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { data: update } = useUpdateStatus(isAdmin(me));
   const [navOpen, setNavOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const { triggerRef: userMenuTriggerRef, menuRef: userMenuRef2, menuOnKeyDown: userMenuKeyDown, triggerOnKeyDown: userMenuTriggerKeyDown } = useMenuKeyboard({ open: userMenuOpen, setOpen: setUserMenuOpen });
+  const { ref: sidebarNavRef, onKeyDown: sidebarNavKeyDown } = useRovingNavigation({ itemSelector: "a[href]", orientation: "vertical", typeahead: true });
+  const { ref: bottomNavRef, onKeyDown: bottomNavKeyDown } = useRovingNavigation({ itemSelector: "a[href],button", orientation: "horizontal", manageTabIndex: false });
   const { t } = useTranslation();
-
-  async function handleLogout() {
-    await api.post("/auth/logout");
-    router.replace("/login");
-  }
-
-  useEffect(() => {
-    function handleKey(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        setSearchOpen(true);
-      }
-    }
-    window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, []);
-
-  useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
-    }
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, []);
 
   const isHub = shop?.syncRole === "hub";
   const visibleItems = NAV_ITEMS.filter((item) => {
@@ -116,11 +101,77 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     return true;
   });
   const primaryItems = visibleItems.filter((i) => i.primary);
+
+  async function handleLogout() {
+    await api.post("/auth/logout");
+    router.replace("/login");
+  }
+
+  // Global shortcuts (lib/keyboard decides): Ctrl/Cmd+K search (allowed
+  // while typing), "?" shortcut help and Alt+1-9 section jumps (never while
+  // typing, never behind a modal — dialogs own the keyboard). POS F-keys and
+  // scanner handling live on the POS page and are untouched by these.
+  const visibleItemsRef = useRef(visibleItems);
+  useEffect(() => {
+    visibleItemsRef.current = visibleItems;
+  });
+  useEffect(() => {
+    function handleKey(e: KeyboardEvent) {
+      const decision = decideGlobalShortcut(e, {
+        typing: isTypingTarget(describeTarget(e.target as Element)),
+        modalOpen: isModalOpen(),
+      });
+      if (decision.action === "search") {
+        e.preventDefault();
+        setSearchOpen(true);
+      } else if (decision.action === "help") {
+        e.preventDefault();
+        setHelpOpen(true);
+      } else if (decision.action === "nav") {
+        const item = visibleItemsRef.current[decision.index];
+        if (!item) return;
+        e.preventDefault();
+        router.push(item.href);
+        requestAnimationFrame(() => document.getElementById("main-content")?.focus());
+      }
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [router]);
+
+  // Mobile drawer: focus moves in on open, Esc closes and returns focus to
+  // the menu button. (On desktop the sidebar is static; navOpen stays false.)
+  useEffect(() => {
+    if (!navOpen) return;
+    const first = document.querySelector<HTMLElement>("#app-sidebar nav a[href]");
+    first?.focus();
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === "Escape" && !isModalOpen()) {
+        e.preventDefault();
+        setNavOpen(false);
+        menuButtonRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", handleKey);
+    return () => window.removeEventListener("keydown", handleKey);
+  }, [navOpen]);
+
+  useEffect(() => {
+    function handleClickOutside(e: MouseEvent) {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) setUserMenuOpen(false);
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   const isOnline = health?.status === "ok";
   const sym = currencySymbolOf(shop);
 
   return (
     <div className="flex min-h-screen flex-1 flex-col lg:flex-row">
+      <a href="#main-content" className="skip-link" onClick={() => document.getElementById("main-content")?.focus()}>
+        {t("shell.skipToContent")}
+      </a>
       <header className="flex items-center justify-between border-b border-border-subtle bg-surface px-4 py-3 lg:hidden">
         <div className="flex items-center gap-2">
           <Image src="/logo.png" alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" aria-hidden="true" />
@@ -139,7 +190,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <ThemeToggle />
           <button
             type="button"
+            ref={menuButtonRef}
             aria-label={navOpen ? t("shell.closeMenu") : t("shell.openMenu")}
+            aria-expanded={navOpen}
+            aria-controls="app-sidebar"
             onClick={() => setNavOpen((v) => !v)}
             className="flex h-9 w-9 items-center justify-center rounded-lg text-foreground-muted hover:bg-surface-muted"
           >
@@ -157,8 +211,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <aside
+        id="app-sidebar"
+        data-open={navOpen}
         className={clsx(
-          "fixed inset-y-0 left-0 z-50 flex w-[232px] flex-col border-r border-border-subtle bg-surface transition-transform duration-300 ease-[var(--ease-out)] lg:static lg:z-auto lg:translate-x-0",
+          "app-sidebar fixed inset-y-0 left-0 z-50 flex w-[232px] flex-col border-r border-border-subtle bg-surface lg:static lg:z-auto lg:translate-x-0",
           navOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
@@ -168,15 +224,22 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </span>
           <span className="truncate font-semibold tracking-tight text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>
-        <nav className="flex-1 space-y-1 px-3 py-4">
-          {visibleItems.map((item) => {
+        <nav ref={sidebarNavRef} onKeyDown={sidebarNavKeyDown} aria-label={t("shell.primaryNav")} className="flex-1 space-y-1 px-3 py-4">
+          {visibleItems.map((item, itemIndex) => {
             const active = pathname.startsWith(item.href);
             const Icon = item.icon;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                onClick={() => setNavOpen(false)}
+                aria-current={active ? "page" : undefined}
+                aria-keyshortcuts={itemIndex < 9 ? `Alt+${itemIndex + 1}` : undefined}
+                onClick={() => {
+                  setNavOpen(false);
+                  if (window.matchMedia("(max-width: 1023px)").matches) {
+                    requestAnimationFrame(() => document.getElementById("main-content")?.focus());
+                  }
+                }}
                 className={clsx(
                   "relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors duration-150",
                   active
@@ -200,6 +263,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <p className="text-xs capitalize text-foreground-muted">{roleLabel(t, me.role)}</p>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-keyshortcuts="?"
+            className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground"
+          >
+            <Keyboard className="h-[18px] w-[18px]" aria-hidden="true" />
+            {t("shell.shortcuts")}
+            <kbd className="ml-auto rounded-md border border-border-subtle bg-surface px-1.5 py-0.5 text-[10px] font-medium">?</kbd>
+          </button>
           <button
             onClick={handleLogout}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground"
@@ -236,6 +309,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
+            aria-keyshortcuts="Control+K"
             className="flex flex-1 max-w-md items-center gap-2 rounded-lg border border-border-subtle bg-surface-muted/60 px-3 py-2 text-sm text-foreground-muted transition-colors hover:border-border hover:text-foreground"
           >
             <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -260,21 +334,34 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               )}
             </Link>
 
+            <button
+              type="button"
+              onClick={() => setHelpOpen(true)}
+              aria-label={t("shell.shortcuts")}
+              aria-keyshortcuts="?"
+              title={t("shell.shortcuts")}
+              className="flex h-9 w-9 items-center justify-center rounded-lg text-foreground-muted transition-colors hover:bg-surface-muted hover:text-foreground"
+            >
+              <Keyboard className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
             <LanguageToggle />
             <ThemeToggle />
 
             <div className="relative" ref={userMenuRef}>
               <button
                 type="button"
+                ref={userMenuTriggerRef}
+                onKeyDown={userMenuTriggerKeyDown}
                 onClick={() => setUserMenuOpen((v) => !v)}
                 aria-label={t("shell.accountMenu")}
+                aria-haspopup="menu"
                 aria-expanded={userMenuOpen}
                 className="flex h-9 w-9 items-center justify-center rounded-full bg-brand-soft text-sm font-semibold text-brand transition-transform hover:scale-105"
               >
                 {me?.name?.trim()?.[0]?.toUpperCase() || "?"}
               </button>
               {userMenuOpen && (
-                <div className="glass-panel absolute right-0 top-11 z-10 w-48 overflow-hidden rounded-xl bg-surface-elevated shadow-2xl">
+                <div ref={userMenuRef2} onKeyDown={userMenuKeyDown} role="menu" aria-label={t("shell.accountMenu")} className="glass-panel absolute right-0 top-11 z-10 w-48 overflow-hidden rounded-xl bg-surface-elevated shadow-2xl">
                   <div className="border-b border-border-subtle px-3.5 py-3">
                     <p className="truncate text-sm font-medium text-foreground">{me?.name}</p>
                     <p className="text-xs capitalize text-foreground-muted">{roleLabel(t, me?.role ?? "")}</p>
@@ -282,6 +369,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {isAdmin(me) && (
                     <Link
                       href="/settings"
+                      role="menuitem"
+                      tabIndex={-1}
                       onClick={() => setUserMenuOpen(false)}
                       className="flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-foreground transition-colors hover:bg-surface-muted"
                     >
@@ -291,6 +380,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   )}
                   <button
                     type="button"
+                    role="menuitem"
+                    tabIndex={-1}
                     onClick={handleLogout}
                     className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm text-foreground transition-colors hover:bg-surface-muted"
                   >
@@ -305,21 +396,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <UpdateBanner isAdmin={isAdmin(me)} />
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 overflow-y-auto bg-background p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8">{children}</main>
+        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 overflow-y-auto bg-background p-4 pb-24 outline-none sm:p-6 sm:pb-24 lg:p-8">{children}</main>
 
         {/* Compact bottom navigation on phones/tablets — 44px+ touch targets. */}
-        <nav aria-label={t("shell.primaryNav")} className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] lg:hidden">
+        <nav ref={bottomNavRef} onKeyDown={bottomNavKeyDown} aria-label={t("shell.primaryNav")} className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] lg:hidden">
           {primaryItems.map((item) => {
             const Icon = item.icon;
             const active = pathname.startsWith(item.href);
             return (
-              <Link key={item.href} href={item.href} className={clsx("flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", active ? "text-brand" : "text-foreground-muted")}>
+              <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} className={clsx("flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", active ? "text-brand" : "text-foreground-muted")}>
                 <Icon className="h-5 w-5" aria-hidden="true" />
                 {t(item.shortKey ?? item.labelKey)}
               </Link>
             );
           })}
-          <button type="button" onClick={() => setNavOpen(true)} className="flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-foreground-muted">
+          <button type="button" aria-expanded={navOpen} aria-controls="app-sidebar" onClick={() => setNavOpen(true)} className="flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-foreground-muted">
             <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
             {t("nav.more")}
           </button>
@@ -327,6 +418,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </div>
 
       {searchOpen && <GlobalSearch onClose={() => setSearchOpen(false)} sym={sym} />}
+      {helpOpen && <ShortcutHelp onClose={() => setHelpOpen(false)} />}
     </div>
   );
 }

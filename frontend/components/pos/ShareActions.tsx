@@ -1,7 +1,7 @@
 "use client";
 
 import { FileText, MessageCircle } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { useToast } from "@/components/Toast";
 import { useTranslation } from "@/components/I18nProvider";
 import { api, ApiError } from "@/lib/api";
@@ -29,11 +29,9 @@ export function ShareActions({ invoiceId, phone }: { invoiceId: number; phone?: 
         <MessageCircle className="h-4 w-4" aria-hidden="true" />
         {t("share.whatsapp")}
       </Button>
-      <a href={`/api/print/${invoiceId}/pdf?layout=a4`} download className="contents">
-        <Button type="button" variant="secondary">
-          <FileText className="h-4 w-4" aria-hidden="true" />
-          {t("share.a4")}
-        </Button>
+      <a href={`/api/print/${invoiceId}/pdf?layout=a4`} download className={buttonClasses("secondary")}>
+        <FileText className="h-4 w-4" aria-hidden="true" />
+        {t("share.a4")}
       </a>
     </>
   );

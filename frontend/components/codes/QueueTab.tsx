@@ -7,11 +7,13 @@ import { useToast } from "@/components/Toast";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { api, describeApiError } from "@/lib/api";
 import { isActiveJob, normalizeJob, normalizePaged, type PrintJob } from "./logic";
 import { ConfirmModal, Pagination, SectionState, StatusBadge, downloadFromApi, fmtDate, useAsyncData } from "./shared";
 
 export function QueueTab() {
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const { t } = useTranslation();
   const { show } = useToast();
   const [page, setPage] = useState(1);
@@ -83,7 +85,7 @@ export function QueueTab() {
         onRetry={jobs.reload}
       >
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[900px] text-left text-sm">
+          <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-[900px] text-left text-sm">
             <thead>
               <tr className="text-xs uppercase text-foreground/50">
                 <th className="py-2 pr-3">{t("codes.colJob")}</th>
@@ -102,13 +104,14 @@ export function QueueTab() {
                 const active = isActiveJob(job.status);
                 const busy = busyId === job.id;
                 return (
-                  <tr key={job.id}>
+                  <tr key={job.id} data-kb-row tabIndex={-1}>
                     <td className="py-2.5 pr-3 font-mono font-semibold text-foreground">#{job.id}</td>
                     <td className="py-2.5 pr-3">
                       <StatusBadge status={job.status} />
                       {job.error && (
                         <button
                           type="button"
+                          data-kb-open
                           className="mt-1 block text-left text-xs text-danger underline-offset-2 hover:underline"
                           onClick={() => setErrorJob(job)}
                         >

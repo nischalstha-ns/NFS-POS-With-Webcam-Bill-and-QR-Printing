@@ -1,15 +1,7 @@
-// UPI deep link per the NPCI spec. Scanning the QR (or tapping the link)
-// opens any UPI app pre-filled with the exact payee and amount.
-function buildUpiUri({ vpa, name, amount, note, ref }) {
-  const q = new URLSearchParams();
-  q.set('pa', vpa);
-  if (name) q.set('pn', name.slice(0, 60));
-  if (amount > 0) q.set('am', Number(amount).toFixed(2));
-  q.set('cu', 'INR');
-  if (note) q.set('tn', note.slice(0, 60));
-  if (ref) q.set('tr', String(ref).slice(0, 35));
-  // URLSearchParams encodes spaces as '+'; UPI apps expect %20.
-  return `upi://pay?${q.toString().replace(/\+/g, '%20')}`;
-}
-
-module.exports = { buildUpiUri };
+// UPI was removed as a tender method (new sales: CASH, CARD, ESEWA,
+// FONEPAY, QR, plus SPLIT). This file is intentionally a stub: the
+// snapshot/push flow cannot delete files, so the old UPI deep-link builder
+// is overwritten with this comment and exports nothing. Historical UPI
+// invoices/payments/refunds remain readable via the legacy label in
+// lib/nepalPayments.js; GET /api/payments/upi answers 410 Gone.
+module.exports = {};

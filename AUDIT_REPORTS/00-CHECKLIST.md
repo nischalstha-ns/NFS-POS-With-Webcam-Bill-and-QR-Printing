@@ -145,3 +145,11 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 - [x] 42. POS: enabled methods shown (disabled hidden), QR+amount+account in payment card + full-screen review, F5/F6/F7 shortcuts, split allocations with per-method QR, cart-draft persistence, cashier-confirmed (no fake gateway)
 - [x] 43. Recording: ESEWA/FONEPAY/QR distinct on invoice + InvoicePayment rows, disabled-method checkout guard 400, receipt/PDF labels, analytics/shift byMethod, refund enum; additive migration; i18n parity 1768
 - [x] 44. Tests: backend 128/129 (1 VM-env), frontend 91/91 + tsc + build; real eSewa/FonePay app scan NOT TESTED (owner device)
+
+## UPI removal + QR + keyboard accessibility (2026-12-26)
+- [x] 45. UPI removed everywhere for new sales (400 server-side, 410 endpoint), Nepal eSewa/FonePay/QR + Cash/Card only, legacy UPI display kept — `35-remove-upi.md`
+- [x] 46. Codes top-right QR: reserve + QR dialog — `36-codes-qr-fix.md`
+- [x] 47. POS keyboard: search arrows, cart nav, Enter flow, hint — `37-pos-keyboard-accessibility.md`
+- [x] 48. Inventory add UX: MRU on top, Enter-Enter autofill last-chosen, hover — `38-inventory-add-ux.md`
+- [x] 49. Global keyboard/Enter all sections + shortcut help (?) — `39-global-keyboard-accessibility.md`
+- [ ] Real browser/scanner/printer visual check — NOT TESTED, owner device

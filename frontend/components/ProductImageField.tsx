@@ -49,7 +49,7 @@ export function ProductImageField({ src, onChange }: { src: string | null; onCha
           )}
         </div>
         <p className="text-xs text-foreground-muted">{t("productImage.hint")}</p>
-        <input ref={inputRef} type="file" accept="image/*" capture="environment" className="sr-only" aria-label={t("productImage.fileAria")} onChange={onFile} />
+        <input ref={inputRef} tabIndex={-1} type="file" accept="image/*" capture="environment" className="sr-only" aria-label={t("productImage.fileAria")} onChange={onFile} />
       </div>
     </section>
   );

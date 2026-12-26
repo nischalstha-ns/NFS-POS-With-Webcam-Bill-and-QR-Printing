@@ -4,16 +4,18 @@
 // the dominant element — readable from across the counter. Keyboard contract
 // (owned by the POS page + checkoutMachine): ENTER confirms once, BACKSPACE
 // cancels back to the untouched cart, digits type the cash received amount
-// (Backspace then edits those digits first), F2/F3/F4 switch Cash/UPI/Card,
-// F5/F6/F7 switch eSewa/FonePay/QR when the admin enabled them.
+// (Backspace then edits those digits first), F2 Cash, F3 eSewa, F4 FonePay,
+// F5 QR (Nepal methods only when the admin enabled them), F6 Card.
 // Buttons mirror every key for touch/mouse cashiers.
 
-import { Banknote, CreditCard, QrCode, Smartphone, Undo2, CheckCircle2 } from "lucide-react";
+
+import { Banknote, CreditCard, QrCode, Undo2, CheckCircle2 } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodKey } from "@/lib/enumLabels";
-import { isNepalMethod, NEPAL_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
+import { isNepalMethod, TENDER_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
 import { NepalQrPanel } from "./NepalQrPanel";
 import type { PaymentMethod } from "@/lib/types";
+import { useFocusTrap } from "@/hooks/useKeyboard";
 
 export interface PaymentReviewProps {
   shopName: string;
@@ -50,6 +52,15 @@ export interface PaymentReviewProps {
 
 export function PaymentReview(p: PaymentReviewProps) {
   const { t } = useTranslation();
+  // Move focus into the dialog so screen readers announce it and Enter /
+  // Backspace land here; Tab is trapped inside. Escape/Enter/Backspace stay
+  // owned by the POS state machine (escape: false) and the page restores
+  // search focus on close/confirm (restoreFocus: false).
+  const dialogRef = useFocusTrap<HTMLDivElement>(p.onCancel, {
+    escape: false,
+    initialFocus: "panel",
+    restoreFocus: false,
+  });
   const refunding = p.refundValue > 0;
   const headline = refunding ? p.refundValue : p.collectTotal;
   const nepalByMethod = new Map(p.nepalMethods.map((c) => [c.method, c]));
@@ -71,7 +82,9 @@ export function PaymentReview(p: PaymentReviewProps) {
 
   return (
     <div
-      className="fixed inset-0 z-[60] flex flex-col bg-background text-foreground"
+      ref={dialogRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[60] flex flex-col bg-background text-foreground outline-none"
       role="dialog"
       aria-modal="true"
       aria-label={t("pos.reviewTitle")}
@@ -131,9 +144,6 @@ export function PaymentReview(p: PaymentReviewProps) {
             {t("pos.insufficientCash", { amount: p.money(p.shortNow) })}
           </p>
         )}
-        {!refunding && p.paymentMethod === "UPI" && !p.split && (
-          <p className="text-center text-sm text-foreground/60">{t("pos.upiConfirmNote")}</p>
-        )}
         {!refunding && p.paymentMethod === "CARD" && !p.split && (
           <p className="text-center text-sm text-foreground/60">{t("pos.cardConfirmNote")}</p>
         )}
@@ -157,12 +167,11 @@ export function PaymentReview(p: PaymentReviewProps) {
           <div className="mx-auto flex w-full max-w-md flex-wrap gap-2" role="group" aria-label={t("pos.paymentMethodLabel")}>
             {(
               [
-                ["CASH", Banknote, "F2"],
-                ["UPI", Smartphone, "F3"],
-                ["CARD", CreditCard, "F4"],
+                ["CASH", Banknote, TENDER_FKEY.CASH],
                 ...p.nepalMethods.map(
-                  (c) => [c.method, QrCode, NEPAL_FKEY[c.method]] as [PaymentMethod, typeof Banknote, string]
+                  (c) => [c.method, QrCode, TENDER_FKEY[c.method]] as [PaymentMethod, typeof Banknote, string]
                 ),
+                ["CARD", CreditCard, TENDER_FKEY.CARD],
               ] as [PaymentMethod, typeof Banknote, string][]
             ).map(([m, Icon, fkey]) => (
               <button
@@ -170,7 +179,7 @@ export function PaymentReview(p: PaymentReviewProps) {
                 type="button"
                 onClick={() => p.onPaymentMethod(m)}
                 aria-pressed={p.paymentMethod === m}
-                className={`flex min-w-28 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors ${
+                className={`flex min-w-28 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                   p.paymentMethod === m
                     ? "border-brand bg-brand text-brand-foreground"
                     : "border-border text-foreground/70 hover:bg-surface-muted"
@@ -189,7 +198,7 @@ export function PaymentReview(p: PaymentReviewProps) {
             type="button"
             onClick={p.onCancel}
             disabled={p.processing}
-            className="flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-4 text-base font-semibold text-foreground/80 transition-colors hover:bg-surface-muted disabled:opacity-50"
+            className="flex items-center justify-center gap-2 rounded-xl border border-border px-4 py-4 text-base font-semibold text-foreground/80 transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50"
           >
             <Undo2 className="h-5 w-5" aria-hidden="true" />
             {t("pos.cancelReturn")}
@@ -198,7 +207,7 @@ export function PaymentReview(p: PaymentReviewProps) {
             type="button"
             onClick={p.onConfirm}
             disabled={p.processing}
-            className="flex items-center justify-center gap-2 rounded-xl bg-brand px-4 py-4 text-base font-bold text-brand-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+            className="flex items-center justify-center gap-2 rounded-xl bg-brand px-4 py-4 text-base font-bold text-brand-foreground transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:opacity-50"
           >
             <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
             {p.processing ? t("pos.processing") : t("pos.confirmPayment")}

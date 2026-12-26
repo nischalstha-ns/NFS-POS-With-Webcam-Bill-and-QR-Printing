@@ -86,7 +86,7 @@ IMEI/serial tracking. Review the product options before using those workflows.
 5. From the confirmation, print the receipt, download a PDF, or use a
    supported receipt printer. Sales are listed under **Sales**.
 
-![NFS-POS checkout with cart, a weighed item, and a UPI payment QR](docs/screenshots/pos.png)
+![NFS-POS checkout with cart, a weighed item, and a Nepal payment QR](docs/screenshots/pos.png)
 
 For products marked as IMEI/serial tracked, turn on tracking in
 **Settings → Features**. At checkout, enter the identifier for each unit; the

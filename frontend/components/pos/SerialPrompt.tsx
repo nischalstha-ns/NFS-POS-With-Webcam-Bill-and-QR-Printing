@@ -67,7 +67,7 @@ export function SerialPrompt({
           {serials.map((s) => (
             <li key={s} className="inline-flex items-center gap-1 rounded-full bg-brand-soft px-2.5 py-1 font-mono text-xs text-brand">
               {s}
-              <button type="button" aria-label={t("serial.removeAria", { serial: s })} onClick={() => setSerials((x) => x.filter((y) => y !== s))}>
+              <button type="button" aria-label={t("serial.removeAria", { serial: s })} onClick={() => setSerials((x) => x.filter((y) => y !== s))} className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </li>

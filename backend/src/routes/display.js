@@ -1,7 +1,7 @@
 // Customer-facing display, shared across devices.
 //
 // The till (signed in) pushes what the customer should see — the cart, the
-// total, or a UPI payment QR — and any phone / tablet / second screen that
+// total, or a payment QR — and any phone / tablet / second screen that
 // opens  /display?key=<key>  follows it by polling. The key is a random secret
 // kept in data/display-key, so a display needs no login but nobody who doesn't
 // hold the link can read the cart. State lives in memory only (it is a live
@@ -49,6 +49,8 @@ router.get('/link', requireAuth, (req, res) => res.json({ key: displayKey(), vie
 
 router.post('/state', requireAuth, (req, res) => {
   const state = req.body;
+  // UPI was removed: never mirror a stale client's UPI QR to the display.
+  if (state && typeof state === 'object' && !Array.isArray(state)) delete state.upiUri;
   if (!state || typeof state !== 'object' || Array.isArray(state) || !Array.isArray(state.lines)) {
     return res.status(400).json({ error: 'Invalid display state' });
   }

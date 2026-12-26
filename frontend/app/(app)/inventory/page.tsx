@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Barcode as BarcodeIcon, FileUp, Globe, ImageIcon, PackagePlus, Pencil, Plus, ScanBarcode, Search, Tag, Trash2 } from "lucide-react";
 import { BulkImportPanel } from "@/components/BulkImportPanel";
 import { can, isAdmin } from "@/lib/perm";
@@ -21,7 +21,9 @@ import { useTranslation } from "@/components/I18nProvider";
 import { api, ApiError } from "@/lib/api";
 import { formatMoney, currencySymbolOf } from "@/lib/format";
 import { effectivePrice } from "@/lib/quote";
+import { sortNewestFirst } from "@/lib/productEntry";
 import type { Product, ProductLookupResult } from "@/lib/types";
+import { focusFirstKeyboardRow, useRovingNavigation } from "@/hooks/useKeyboard";
 
 type ModalState = { mode: "add"; initialBarcode?: string; prefill?: ProductLookupResult } | { mode: "edit"; product: Product } | null;
 
@@ -39,7 +41,9 @@ export default function InventoryPage() {
   const deleteProduct = useDeleteProduct();
   const { show } = useToast();
   const { t } = useTranslation();
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
 
+  const sortedProducts = useMemo(() => sortNewestFirst(products ?? []), [products]);
   const sym = currencySymbolOf(shop);
   const money = (n: number) => formatMoney(n, sym);
   const lowStockThreshold = shop?.lowStockAlert ?? 5;
@@ -113,7 +117,7 @@ export default function InventoryPage() {
       {importOpen && canEdit && <BulkImportPanel onClose={() => setImportOpen(false)} />}
 
       <Card className="p-5">
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-border px-3 py-2">
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-border px-3 py-2 hover:border-brand/50 focus-within:ring-2 focus-within:ring-brand">
           <Search className="h-4 w-4 text-foreground/40" aria-hidden="true" />
           <input
             type="search"
@@ -121,6 +125,7 @@ export default function InventoryPage() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t("inventory.searchPlaceholder")}
             aria-label={t("inventory.searchAria")}
+            onKeyDown={(e) => { if (e.key === "ArrowDown" && focusFirstKeyboardRow()) e.preventDefault(); }}
             className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
           />
         </div>
@@ -131,7 +136,7 @@ export default function InventoryPage() {
           <p className="py-10 text-center text-sm text-foreground/50">{t("inventory.empty")}</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-max text-left text-sm">
+            <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-max text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">
                   <th className="py-2 pr-4">{t("inventory.colProduct")}</th>
@@ -145,10 +150,10 @@ export default function InventoryPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {products.map((product) => {
+                {sortedProducts.map((product) => {
                   const low = product.stock <= lowStockThreshold;
                   return (
-                    <tr key={product.id}>
+                    <tr key={product.id} data-kb-row tabIndex={-1} className="transition-colors hover:bg-surface-muted/60">
                       <td className="py-2.5 pr-4">
                         <span className="mr-2.5 inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-surface-muted align-middle">
                           {product.imageFile ? (
@@ -160,8 +165,9 @@ export default function InventoryPage() {
                         </span>
                         <button
                           type="button"
+                          data-kb-open
                           onClick={() => setModal({ mode: "edit", product })}
-                          className="font-medium text-foreground hover:text-brand hover:underline"
+                          className="rounded font-medium text-foreground hover:text-brand hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                         >
                           {product.name}
                         </button>
@@ -212,7 +218,7 @@ export default function InventoryPage() {
                       </td>
                       <td className="py-2.5 text-right">
                         <div className="flex items-center justify-end gap-3">
-                          <a href={`/api/print/label/${product.id}?language=zpl&copies=1`} download aria-label={`${t("inventory.zplLabel")} — ${product.name}`} title={t("inventory.zplLabel")} className="text-foreground/40 hover:text-brand">
+                          <a href={`/api/print/label/${product.id}?language=zpl&copies=1`} download aria-label={`${t("inventory.zplLabel")} — ${product.name}`} title={t("inventory.zplLabel")} className="rounded-md p-1 text-foreground/40 hover:bg-surface-muted hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand">
                             <Tag className="h-4 w-4" aria-hidden="true" />
                           </a>
                           <button
@@ -220,7 +226,7 @@ export default function InventoryPage() {
                             aria-label={`${t("inventory.barcodeLabel")} — ${product.name}`}
                             title={t("inventory.barcodeLabel")}
                             onClick={() => setLabelTarget(product)}
-                            className="text-foreground/40 hover:text-brand"
+                            className="rounded-md p-1 text-foreground/40 hover:bg-surface-muted hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                           >
                             <BarcodeIcon className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -229,7 +235,7 @@ export default function InventoryPage() {
                             aria-label={`${t("inventory.adjustStock")} — ${product.name}`}
                             title={t("inventory.adjustStock")}
                             onClick={() => setStockTarget(product)}
-                            className="text-foreground/40 hover:text-brand"
+                            className="rounded-md p-1 text-foreground/40 hover:bg-surface-muted hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                           >
                             <PackagePlus className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -238,7 +244,7 @@ export default function InventoryPage() {
                             aria-label={`${t("inventory.editProduct")} — ${product.name}`}
                             title={t("inventory.editProduct")}
                             onClick={() => setModal({ mode: "edit", product })}
-                            className="text-foreground/40 hover:text-brand"
+                            className="rounded-md p-1 text-foreground/40 hover:bg-surface-muted hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                           >
                             <Pencil className="h-4 w-4" aria-hidden="true" />
                           </button>
@@ -247,7 +253,7 @@ export default function InventoryPage() {
                             aria-label={`${t("inventory.deleteProduct")} — ${product.name}`}
                             title={t("inventory.deleteProduct")}
                             onClick={() => handleDelete(product)}
-                            className="text-foreground/40 hover:text-danger"
+                            className="rounded-md p-1 text-foreground/40 hover:bg-danger/10 hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger"
                           >
                             <Trash2 className="h-4 w-4" aria-hidden="true" />
                           </button>

@@ -5,11 +5,13 @@ import { Check, Globe } from "lucide-react";
 import { clsx } from "clsx";
 import { LANGUAGE_OPTIONS } from "@/lib/i18n";
 import { useTranslation } from "@/components/I18nProvider";
+import { useMenuKeyboard } from "@/hooks/useKeyboard";
 
 export function LanguageToggle({ className }: { className?: string }) {
   const { language, setLanguage, t } = useTranslation();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const { triggerRef: menuTriggerRef, menuRef, menuOnKeyDown, triggerOnKeyDown } = useMenuKeyboard({ open, setOpen });
 
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
@@ -23,6 +25,8 @@ export function LanguageToggle({ className }: { className?: string }) {
     <div className="relative" ref={ref}>
       <button
         type="button"
+        ref={menuTriggerRef}
+        onKeyDown={triggerOnKeyDown}
         onClick={() => setOpen((v) => !v)}
         aria-label={t("language.change")}
         aria-haspopup="menu"
@@ -38,6 +42,8 @@ export function LanguageToggle({ className }: { className?: string }) {
       </button>
       {open && (
         <div
+          ref={menuRef}
+          onKeyDown={menuOnKeyDown}
           role="menu"
           aria-label={t("language.label")}
           className="glass-panel absolute right-0 top-11 z-20 w-44 overflow-hidden rounded-xl bg-surface-elevated py-1 shadow-2xl"
@@ -47,10 +53,12 @@ export function LanguageToggle({ className }: { className?: string }) {
               key={option.code}
               type="button"
               role="menuitemradio"
+              tabIndex={-1}
               aria-checked={language === option.code}
               onClick={() => {
                 setLanguage(option.code);
                 setOpen(false);
+                menuTriggerRef.current?.focus();
               }}
               className={clsx(
                 "flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left text-sm transition-colors hover:bg-surface-muted",

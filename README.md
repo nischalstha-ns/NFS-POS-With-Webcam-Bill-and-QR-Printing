@@ -166,7 +166,7 @@ to `docker compose pull` from yet).
 3. You land on the dashboard. Next, in this order:
    - **Inventory → Add product** (or **Bulk import** a CSV/Excel file).
    - **Settings → Invoice & signature** — pick the bill style and upload your authorised signature.
-   - **Settings → Payments** — add your UPI id to show a QR at checkout.
+   - **Settings → Payments → Nepal payments** — enable eSewa / FonePay / QR and upload your merchant QR to show at checkout.
    - **POS Checkout** — scan or search products and sell.
 4. *Optional:* **Settings → Features** — turn on **IMEI / serial numbers & warranty** if you sell phones, laptops or appliances.
    It is **off by default**; when on, the IMEI is asked **when you sell** a product (nothing is entered into stock beforehand).
@@ -400,8 +400,8 @@ All tutorial screenshots are in [`docs/screenshots/`](docs/screenshots/):
   editing a product; shown in the inventory list.
 - **Customer display on any device** — open the link from POS → *Customer display*
   on a phone, tablet or second PC on the same network; it follows the till live,
-  including the UPI payment QR. See [Customer display](#customer-display-phone-tablet-or-second-screen).
-  A chime (and a spoken amount for UPI/card) confirms each completed sale.
+  including the payment total. See [Customer display](#customer-display-phone-tablet-or-second-screen).
+  A chime (and a spoken amount for QR/card) confirms each completed sale.
 - **Online orders** — billing follows who took the money: orders *paid on the
   website* are handed over without a POS bill; *pay-at-pickup* orders are billed
   in the POS at hand-over (the cashier can override). **Connect your own website**
@@ -418,8 +418,8 @@ Update an existing install from **Settings → Updates → Update now** (see
 
 optional IMEI / serial-number tracking with warranty lookup (off by default, captured at sale) · bulk product import (CSV/XLSX) ·
 an e-commerce **REST API + MCP server** that can take bills, reserve click-and-collect
-orders and check warranty · A4 tax-invoice PDFs with your authorised signature and a
-UPI QR · UPI QR / multi-currency / card-terminal payments · profit, category and
+orders and check warranty · A4 tax-invoice PDFs with your authorised signature ·
+Nepal QR payments (eSewa/FonePay) · multi-currency / card-terminal payments · profit, category and
 hourly-sales reports with GSTR-1 exports · suppliers & purchase orders · shifts and
 granular staff permissions · online-orders board for e-commerce orders, customer loyalty page ·
 WooCommerce/Shopify order sync · optional self-hosted multi-branch sync · an
@@ -492,7 +492,7 @@ Security review: [docs/SECURITY-AUDIT.md](docs/SECURITY-AUDIT.md).
   balances.
 - **Customizable receipts** — set a header and footer; the thermal receipt
   renders your branding, GST breakdown, discounts, and loyalty summary.
-- **Multiple payment methods** — Cash (with change calculation), UPI, Card.
+- **Multiple payment methods** — Cash (with change calculation), eSewa, FonePay, QR, Card, split tender.
 - **Staff accounts & roles** — an admin plus any number of cashier logins;
   admins manage staff and settings, cashiers run the register.
 - **Sales history** — searchable past invoices with a detail view and
@@ -984,7 +984,7 @@ Loyalty (100 pts)                     Rs. -10.00
 ================================================
 GRAND TOTAL                           Rs. 108.00
 ================================================
-Paid (UPI)                            Rs. 108.00
+Paid (eSewa)                            Rs. 108.00
 ------------------------------------------------
          You earned 108 loyalty points!
 ================================================
@@ -1003,8 +1003,7 @@ shop.
 
 ## Customer display (phone, tablet or second screen)
 
-The customer display shows the cart and total, and the **UPI payment QR for the
-exact amount** (INR shops with a UPI id set). It works on any device on the same
+The customer display shows the cart and total. (The eSewa/FonePay/QR static QR is shown on the till's payment review screen.) It works on any device on the same
 network — no cables, no app.
 
 1. On the POS page press **Customer display**.
@@ -1020,7 +1019,7 @@ Notes: the `key` is a secret generated on first use and stored in
 own screens. Opening `/display` without a key only mirrors a window in the same
 browser as the till. Use the browser's fullscreen / "Add to Home screen" on a
 tablet for a kiosk look. Completing a sale also plays a chime (and speaks the
-amount for UPI/card) on the till; toggle it with **Payment sound** on the POS
+amount for QR/card) on the till; toggle it with **Payment sound** on the POS
 page.
 
 ## Reference data & validation
@@ -1104,14 +1103,14 @@ item for another is a single transaction, not two.
 
 - **Standalone return.** Queue lines from a past bill with nothing else in
   the cart and finalize — the returned quantity restocks immediately, and
-  the refund pays out as **Cash, UPI, Card**, or is kept as the customer's
+  the refund pays out as **Cash, eSewa, FonePay, QR, Card**, or is kept as the customer's
   **store credit** (a running `creditBalance`, separate from an
   udhaar/due balance) for them to spend on a future purchase.
 - **Exchange.** Queue a return *and* ring up new items in the same
   checkout. The return's value is netted against the new sale total before
   anything else: if the new items cost more, the customer pays the
   difference as usual; if the return is worth more, the leftover pays down
-  any outstanding due first, then refunds as cash/UPI/card or store credit
+  any outstanding due first, then refunds as cash/eSewa/FonePay/QR/card or store credit
   for whatever's still left over. A return netted this way is recorded
   with `refundMethod: "BILL_OFFSET"` rather than one of the payment
   methods above, since no money actually changed hands for that portion.
@@ -1260,7 +1259,7 @@ All endpoints are under `/api` and reached through the frontend proxy at
 | `POST /customers/:id/settle-due`, `GET /customers/:id/due-payments` | Record / list payments against a customer's due balance |
 | `POST /invoices`                | Finalize a sale — server computes price, tax, discount, loyalty, due; decrements stock; all transactional. Can also carry `returns`/`creditApplied`, netting an exchange against the same bill |
 | `GET /invoices`, `/invoices/summary`, `/invoices/:id` | Sales history & dashboard totals |
-| `POST /returns`                 | Standalone return against a past invoice — restocks quantity, refunds cash/UPI/card or store credit |
+| `POST /returns`                 | Standalone return against a past invoice — restocks quantity, refunds cash/eSewa/FonePay/QR/card or store credit |
 | `GET /returns/by-invoice/:invoiceId` | Returns already made against an invoice, for computing remaining returnable quantity |
 | `GET /invoices/analytics`       | Dashboard chart data — revenue trend, top products, payment mix |
 | `GET /invoices/export.csv`      | Downloads sales history as CSV (optional `?from=&to=` range) |

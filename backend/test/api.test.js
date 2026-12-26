@@ -15,6 +15,7 @@ test.before(async () => {
   assert.equal(login.status, 200, JSON.stringify(login.data));
   const s = await admin.post('/api/settings', { shopName: 'Test Shop', address1: '1 Main St', gstEnabled: true, upiId: 'shop@okbank' });
   assert.equal(s.status, 201, JSON.stringify(s.data));
+  assert.equal(s.data.upiId, null, 'upiId writes are stripped (UPI removed)');
 });
 test.after(() => srv?.stop());
 
@@ -24,7 +25,7 @@ test('IMEI / serial: off by default, captured only at sale, one sale per unit, r
   // Feature is OFF by default: a flagged product sells like any other and serials are ignored.
   assert.equal((await admin.get('/api/settings')).data.serialTracking, false);
   const off = await admin.post('/api/products', { barcode: 'PH-0', name: 'Phone Off', purchasePrice: 1, sellingPrice: 10, taxRate: 0, trackSerial: true, warrantyMonths: 6, stock: 3 });
-  const offSale = await admin.post('/api/invoices', { items: [{ productId: off.data.id, quantity: 1 }], paymentMethod: 'UPI' });
+  const offSale = await admin.post('/api/invoices', { items: [{ productId: off.data.id, quantity: 1 }], paymentMethod: 'CARD' });
   assert.equal(offSale.status, 201, JSON.stringify(offSale.data));
 
   assert.equal((await admin.put('/api/settings', { serialTracking: true, confirmPassword: PW })).status, 200);
@@ -37,14 +38,14 @@ test('IMEI / serial: off by default, captured only at sale, one sale per unit, r
   assert.equal((await admin.get('/api/products/scan/490154203237518')).status, 404, 'an IMEI is not a stock lookup key');
 
   // At sale: IMEI required, one per unit, checksum-validated.
-  const none = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1 }], paymentMethod: 'UPI' });
+  const none = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1 }], paymentMethod: 'CARD' });
   assert.equal(none.status, 400);
-  const badLuhn = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237519'] }], paymentMethod: 'UPI' });
+  const badLuhn = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237519'] }], paymentMethod: 'CARD' });
   assert.equal(badLuhn.status, 400);
-  const two = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 2, serials: ['490154203237518'] }], paymentMethod: 'UPI' });
+  const two = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 2, serials: ['490154203237518'] }], paymentMethod: 'CARD' });
   assert.equal(two.status, 400);
 
-  const sale = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237518'] }], paymentMethod: 'UPI', customerName: 'Asha', customerPhone: '9999900000' });
+  const sale = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237518'] }], paymentMethod: 'CARD', customerName: 'Asha', customerPhone: '9999900000' });
   assert.equal(sale.status, 201, JSON.stringify(sale.data));
   assert.equal(sale.data.totalAmount, 11800);
   assert.equal((await admin.get('/api/products')).data.find((x) => x.id === phone.id).stock, 4);
@@ -55,7 +56,7 @@ test('IMEI / serial: off by default, captured only at sale, one sale per unit, r
   assert.ok(w.data.daysLeft > 360);
 
   // The same unit cannot be sold twice...
-  const dup = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237518'] }], paymentMethod: 'UPI' });
+  const dup = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237518'] }], paymentMethod: 'CARD' });
   assert.equal(dup.status, 409);
   assert.match(dup.data.error, /already sold/);
   // ...a return must name the IMEI...
@@ -66,7 +67,7 @@ test('IMEI / serial: off by default, captured only at sale, one sale per unit, r
   assert.equal((await admin.get('/api/warranty/490154203237518')).data.warranty, 'RETURNED');
   assert.equal((await admin.get('/api/products')).data.find((x) => x.id === phone.id).stock, 5);
   // ...and then the unit can be sold again.
-  const again = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237518'] }], paymentMethod: 'UPI' });
+  const again = await admin.post('/api/invoices', { items: [{ productId: phone.id, quantity: 1, serials: ['490154203237518'] }], paymentMethod: 'CARD' });
   assert.equal(again.status, 201, JSON.stringify(again.data));
   assert.equal((await admin.get('/api/warranty/490154203237518')).data.warranty, 'ACTIVE');
 });
@@ -115,7 +116,7 @@ test('API keys: scopes enforced; external bill is idempotent', async () => {
   const denied = await api.post('/api/external/bills', { externalRef: 'o1', items: [{ sku: 'PHONE-1', quantity: 1, serials: ['SN-ABCD-0001'] }] }, auth(readOnly));
   assert.equal(denied.status, 403);
 
-  const body = { externalRef: 'order-1001', customer: { name: 'Ravi', phone: '8888800000' }, items: [{ sku: 'PHONE-1', quantity: 1, serials: ['SN-ABCD-0001'] }], paymentMethod: 'UPI' };
+  const body = { externalRef: 'order-1001', customer: { name: 'Ravi', phone: '8888800000' }, items: [{ sku: 'PHONE-1', quantity: 1, serials: ['SN-ABCD-0001'] }], paymentMethod: 'CARD' };
   const b1 = await api.post('/api/external/bills', body, auth(key));
   assert.equal(b1.status, 201, JSON.stringify(b1.data));
   assert.equal(b1.data.invoice.totalAmount, 11800);
@@ -224,12 +225,12 @@ test('bulk import: preview, errors, duplicates, serials, commit, xlsx', async ()
 
 test('fractional quantities: sell 0.250 kg and keep stock exact', async () => {
   const rice = (await admin.get('/api/products')).data.find((p) => p.name === 'Loose Rice');
-  const sale = await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: 0.25 }], paymentMethod: 'UPI' });
+  const sale = await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: 0.25 }], paymentMethod: 'CARD' });
   assert.equal(sale.status, 201, JSON.stringify(sale.data));
   assert.equal(sale.data.totalAmount, 23.75);
   const after = (await admin.get('/api/products')).data.find((p) => p.id === rice.id);
   assert.equal(Math.round(after.stock * 1000) / 1000, 40.25);
-  assert.equal((await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: 0.0001 }], paymentMethod: 'UPI' })).status, 400);
+  assert.equal((await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: 0.0001 }], paymentMethod: 'CARD' })).status, 400);
 });
 
 test('permissions: cashier without returns/discount is blocked; discount cap enforced', async () => {
@@ -238,16 +239,16 @@ test('permissions: cashier without returns/discount is blocked; discount cap enf
   const c = client(srv.base);
   assert.equal((await c.post('/api/auth/login', { email: 'c@example.com', password: 'cashier-pass-1' })).status, 200);
   const rice = (await admin.get('/api/products')).data.find((p) => p.name === 'Loose Rice');
-  const ok = await c.post('/api/invoices', { items: [{ productId: rice.id, quantity: 1 }], paymentMethod: 'UPI', discountType: 'percent', discountValue: 10 });
+  const ok = await c.post('/api/invoices', { items: [{ productId: rice.id, quantity: 1 }], paymentMethod: 'CARD', discountType: 'percent', discountValue: 10 });
   assert.equal(ok.status, 201, JSON.stringify(ok.data));
-  const over = await c.post('/api/invoices', { items: [{ productId: rice.id, quantity: 1 }], paymentMethod: 'UPI', discountType: 'percent', discountValue: 11 });
+  const over = await c.post('/api/invoices', { items: [{ productId: rice.id, quantity: 1 }], paymentMethod: 'CARD', discountType: 'percent', discountValue: 11 });
   assert.equal(over.status, 403);
   assert.equal(over.data.code, 'DISCOUNT_LIMIT');
   assert.equal((await c.post('/api/returns', { invoiceId: 1, items: [{ invoiceItemId: 1, quantity: 1 }] })).status, 403);
   assert.equal((await c.get('/api/reports/overview')).status, 403);
   // The same product on two lines is checked as one quantity, not twice against the same stock.
   const stockNow = (await admin.get('/api/products')).data.find((p) => p.id === rice.id).stock;
-  const split = await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: stockNow }, { productId: rice.id, quantity: stockNow }], paymentMethod: 'UPI' });
+  const split = await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: stockNow }, { productId: rice.id, quantity: stockNow }], paymentMethod: 'CARD' });
   assert.equal(split.status, 409, JSON.stringify(split.data));
   // Cost and margin data stays with staff who manage stock or read reports.
   assert.ok(!('purchasePrice' in (await c.get('/api/products')).data[0]));
@@ -394,10 +395,10 @@ test('customer portal + WhatsApp share + NFC card', async () => {
   assert.equal((await admin.get('/api/customers/by-card/04a1b2c3')).data.id, cust.id);
 });
 
-test('UPI uri, FX rates + multi-currency sale, label ZPL', async () => {
+test('UPI endpoint gone (410), FX rates + multi-currency sale, label ZPL', async () => {
   const upi = await admin.get('/api/payments/upi?amount=11800&ref=INV1');
-  assert.match(upi.data.uri, /^upi:\/\/pay\?pa=shop%40okbank/);
-  assert.match(upi.data.uri, /am=11800\.00/);
+  assert.equal(upi.status, 410, JSON.stringify(upi.data));
+  assert.match(upi.data.error, /UPI.*no longer supported/);
   assert.equal((await admin.put('/api/payments/fx', { rates: { USD: 80 }, confirmPassword: PW })).status, 200);
   const rice = (await admin.get('/api/products')).data.find((p) => p.name === 'Loose Rice');
   const s = await admin.post('/api/invoices', { items: [{ productId: rice.id, quantity: 1 }], paymentMethod: 'CASH', amountPaid: 95, payCurrency: 'USD' });
@@ -477,7 +478,7 @@ test('security: concurrent hand-over bills and takes stock exactly once', async 
   assert.equal(placed.status, 201, JSON.stringify(placed.data));
   const o = { data: placed.data.order };
   const before = (await admin.get('/api/products')).data.find((p) => p.id === cola.id).stock;
-  const results = await Promise.all([1, 2, 3, 4].map(() => admin.post(`/api/orders/${o.data.id}/collect`, { paymentMethod: 'UPI' })));
+  const results = await Promise.all([1, 2, 3, 4].map(() => admin.post(`/api/orders/${o.data.id}/collect`, { paymentMethod: 'CARD' })));
   assert.equal(results.filter((r) => r.status === 200).length, 1, JSON.stringify(results.map((r) => r.status)));
   const after = (await admin.get('/api/products')).data.find((p) => p.id === cola.id).stock;
   assert.equal(after, before - 2);
@@ -486,7 +487,7 @@ test('security: concurrent hand-over bills and takes stock exactly once', async 
 test('security: concurrent API bills with one externalRef create a single invoice', async () => {
   const k = await admin.post('/api/api-keys', { name: 'race', scopes: ['bills:write'], confirmPassword: PW });
   const hdr = { authorization: `Bearer ${k.data.apiKey}` };
-  const body = { externalRef: 'race-1', items: [{ sku: 'COLA-1', quantity: 1 }], paymentMethod: 'UPI' };
+  const body = { externalRef: 'race-1', items: [{ sku: 'COLA-1', quantity: 1 }], paymentMethod: 'CARD' };
   const rs = await Promise.all([1, 2, 3, 4, 5].map(() => client(srv.base).post('/api/external/bills', body, hdr)));
   assert.ok(rs.every((r) => r.status === 200 || r.status === 201), JSON.stringify(rs.map((r) => r.status)));
   assert.equal(new Set(rs.map((r) => r.data.invoice.invoiceNumber)).size, 1);
@@ -509,7 +510,7 @@ test('A4 PDF: signature block never overflows or leaves a blank page', async () 
   // long names + a signatory name wider than the signature box
   await admin.put('/api/settings', { signatoryName: 'A Very Long Authorised Signatory Name That Must Be Clipped', termsText: 'Terms '.repeat(80), confirmPassword: PW });
   for (const n of [1, 12, 20, 24, 25, 26, 30, 45, 80]) {
-    const sale = await admin.post('/api/invoices', { items: Array.from({ length: n }, () => ({ productId: cola.id, quantity: 1 })), paymentMethod: 'UPI' });
+    const sale = await admin.post('/api/invoices', { items: Array.from({ length: n }, () => ({ productId: cola.id, quantity: 1 })), paymentMethod: 'CARD' });
     assert.equal(sale.status, 201, JSON.stringify(sale.data));
     const pdf = await admin.get(`/api/print/${sale.data.id}/pdf?layout=a4`);
     const p = pages(pdf.data);
@@ -561,7 +562,8 @@ test('customer display: shared by key across devices, no login for the viewer', 
   assert.equal(push.status, 200);
   const got = await anon(`/api/display/state?key=${link.data.key}&v=tablet-1`);
   assert.equal(got.data.changed, true);
-  assert.equal(got.data.state.upiUri, 'upi://pay?am=5');
+  assert.equal(got.data.state.total, 5, 'generic display state still mirrored');
+  assert.equal(got.data.state.upiUri, undefined, 'upiUri is stripped (UPI removed)');
   const same = await anon(`/api/display/state?key=${link.data.key}&since=${got.data.seq}`);
   assert.equal(same.data.changed, false);
   assert.equal((await admin.post('/api/display/state', { nope: 1 })).status, 400);
@@ -575,7 +577,7 @@ test('orders: paid on the website -> no POS bill; pay-at-pickup -> billed in the
   const place = async (externalId, paid) => (await client(srv.base).post('/api/external/orders', { externalId, items: [{ sku: 'COLA-1', quantity: 1 }], customer: { name: 'Pay', phone: '6111100000' }, paid }, hdr)).data.order;
 
   const unpaid = await place('bm-unpaid', false);
-  const billed = await admin.post(`/api/orders/${unpaid.id}/collect`, { paymentMethod: 'UPI' });
+  const billed = await admin.post(`/api/orders/${unpaid.id}/collect`, { paymentMethod: 'CARD' });
   assert.equal(billed.status, 200, JSON.stringify(billed.data));
   assert.ok(billed.data.invoice?.invoiceNumber, 'pay-at-pickup order is billed in the POS');
   assert.equal(billed.data.order.invoiceId, billed.data.invoice.id);
@@ -586,7 +588,7 @@ test('orders: paid on the website -> no POS bill; pay-at-pickup -> billed in the
   assert.equal(noBill.data.invoice, undefined);
 
   const paid2 = await place('bm-paid2', true);
-  const forced = await admin.post(`/api/orders/${paid2.id}/collect`, { bill: true, paymentMethod: 'UPI' });
+  const forced = await admin.post(`/api/orders/${paid2.id}/collect`, { bill: true, paymentMethod: 'CARD' });
   assert.ok(forced.data.invoice?.invoiceNumber, 'bill:true overrides the paid flag');
 
   const unpaid2 = await place('bm-unpaid2', false);
@@ -596,7 +598,7 @@ test('orders: paid on the website -> no POS bill; pay-at-pickup -> billed in the
 
 test('audit fixes: repeated lines are rejected, unsigned webhook floods are refused not throttled', async () => {
   const cola = (await admin.get('/api/products')).data.find((p) => p.name === 'Cola 1L');
-  const sale = await admin.post('/api/invoices', { items: [{ productId: cola.id, quantity: 3 }], paymentMethod: 'UPI' });
+  const sale = await admin.post('/api/invoices', { items: [{ productId: cola.id, quantity: 3 }], paymentMethod: 'CARD' });
   assert.equal(sale.status, 201, JSON.stringify(sale.data));
   const lineId = (await admin.get(`/api/invoices/${sale.data.id}`)).data.items[0].id;
   const stockBefore = (await admin.get('/api/products')).data.find((p) => p.id === cola.id).stock;
@@ -605,7 +607,7 @@ test('audit fixes: repeated lines are rejected, unsigned webhook floods are refu
   assert.equal((await admin.post('/api/returns', { invoiceId: sale.data.id, items: dup, confirmPassword: PW })).status, 400);
   // Refunds need the password re-entered, like the checkout refund path.
   assert.equal((await admin.post('/api/returns', { invoiceId: sale.data.id, items: [{ invoiceItemId: lineId, quantity: 1 }] })).status, 401);
-  const viaCheckout = await admin.post('/api/invoices', { items: [], returns: [{ invoiceId: sale.data.id, items: dup }], paymentMethod: 'UPI' });
+  const viaCheckout = await admin.post('/api/invoices', { items: [], returns: [{ invoiceId: sale.data.id, items: dup }], paymentMethod: 'CARD' });
   assert.equal(viaCheckout.status, 400);
   assert.equal((await admin.get('/api/products')).data.find((p) => p.id === cola.id).stock, stockBefore);
 

@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ScanBarcode, Tag } from "lucide-react";
+import { RefreshCw, ScanBarcode, Tag } from "lucide-react";
 import { clsx } from "clsx";
+import { BarcodeCanvas } from "@/components/BarcodeCanvas";
 import { Button } from "@/components/ui/Button";
+import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/Toast";
 import { useMe } from "@/hooks/useAuth";
 import { isAdmin } from "@/lib/perm";
@@ -55,6 +57,8 @@ export default function CodesPage() {
   const admin = isAdmin(me);
   const [tab, setTab] = useState<TabId>("overview");
   const [generating, setGenerating] = useState(false);
+  const [reservedCode, setReservedCode] = useState<string | null>(null);
+  const generateBtnRef = useRef<HTMLButtonElement>(null);
   const mounted = useSyncExternalStore(
     () => () => undefined,
     () => true,
@@ -107,17 +111,28 @@ export default function CodesPage() {
     setSelection((prev) => prev.filter((s) => s.productId !== productId));
   }, []);
 
+  // Reserve (not just allocate) so the code shows in ProductModal's
+  // reserved-code picker and can be assigned to the next product entry;
+  // the dialog with its QR is the feedback.
   async function generate() {
     setGenerating(true);
     try {
-      const { nfsCode } = await api.post<{ nfsCode: string }>("/codes/generate");
-      show(t("codes.generated", { code: nfsCode }), "success");
+      const { nfsCode } = await api.post<{ nfsCode: string }>("/codes/reserve", {});
+      setReservedCode(nfsCode);
     } catch (err) {
-      show(err instanceof ApiError ? err.message : t("codes.errors.generate"), "error");
+      show(err instanceof ApiError ? err.message : t("codesQr.failed"), "error");
     } finally {
       setGenerating(false);
     }
   }
+
+  // Stable identity so Modal's focus effect does not re-run on re-renders.
+  // The generate button is disabled while reserving, so focus may be on
+  // <body> when the dialog opens; return it explicitly after unmount.
+  const closeQr = useCallback(() => {
+    setReservedCode(null);
+    requestAnimationFrame(() => generateBtnRef.current?.focus());
+  }, []);
 
   function onTabKeyDown(e: React.KeyboardEvent, index: number) {
     let next: number | null = null;
@@ -146,9 +161,9 @@ export default function CodesPage() {
             {t("codes.subtitle")}
           </p>
         </div>
-        <Button onClick={generate} disabled={generating}>
+        <Button ref={generateBtnRef} onClick={generate} disabled={generating}>
           <Tag className="h-4 w-4" aria-hidden="true" />
-          {generating ? t("codes.printing") : t("codes.new")}
+          {generating ? t("codesQr.generating") : t("codes.new")}
         </Button>
       </div>
 
@@ -221,6 +236,27 @@ export default function CodesPage() {
           />
         )}
       </div>
+
+      {reservedCode && (
+        <Modal title={t("codesQr.title")} onClose={closeQr} size="sm">
+          <div className="flex flex-col items-center gap-4 text-center">
+            <div className="rounded-lg bg-white p-3">
+              <BarcodeCanvas value={reservedCode} format="QR" id="codes-top-qr" className="h-52 w-52" />
+            </div>
+            <p className="font-mono text-3xl font-bold tracking-wide text-foreground">{reservedCode}</p>
+            <p className="text-sm text-foreground-muted">{t("codesQr.hint")}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={generate} disabled={generating}>
+                <RefreshCw className={clsx("h-4 w-4", generating && "animate-spin")} aria-hidden="true" />
+                {generating ? t("codesQr.generating") : t("codesQr.generateAnother")}
+              </Button>
+              <Button variant="secondary" onClick={closeQr}>
+                {t("common.close")}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

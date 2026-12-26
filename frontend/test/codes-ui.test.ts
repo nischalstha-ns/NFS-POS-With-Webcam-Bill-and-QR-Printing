@@ -229,3 +229,26 @@ test("static: components call the frozen contract endpoints", () => {
     assert.ok(all.includes(endpoint), endpoint);
   }
 });
+
+test("static: top-right Generate NFS code reserves a code and shows its QR in a dialog", () => {
+  const page = read("app/(app)/codes/page.tsx");
+  // Reserves via the admin-only endpoint (assignable in ProductModal's
+  // picker); the old allocate-only endpoint must not come back.
+  assert.match(page, /api\.post<\{ nfsCode: string \}>\("\/codes\/reserve", \{\}\)/);
+  assert.ok(!page.includes("/codes/generate"), "allocate-only endpoint leaves the code unassignable");
+  // QR rendered prominently in the shared Modal (Esc/backdrop/focus trap),
+  // with the code text, reserved hint, and Generate another / Close.
+  assert.ok(page.includes('<BarcodeCanvas value={reservedCode} format="QR"'), "QR canvas for the reserved code");
+  assert.ok(page.includes("<Modal"), "dialog");
+  for (const key of ["codesQr.title", "codesQr.hint", "codesQr.generateAnother", "codesQr.generating", "codesQr.failed", "common.close"]) {
+    assert.ok(page.includes(`t("${key}")`), key);
+  }
+  // Focus returns to the top-right button on close.
+  assert.ok(page.includes("generateBtnRef.current?.focus()"), "focus returns to generate button");
+  // New keys exist in all three locales (parity test above covers the sets).
+  for (const rel of ["lib/locales/en.ts", "lib/locales/es.ts", "lib/locales/ne.ts"]) {
+    const locale = read(rel);
+    assert.ok(locale.includes('"codesQr.generateAnother":'), rel);
+    assert.ok(locale.includes('"codesQr.generating":'), rel);
+  }
+});

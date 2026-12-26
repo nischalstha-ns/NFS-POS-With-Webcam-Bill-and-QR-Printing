@@ -10,8 +10,6 @@ export interface DisplayState {
   discount: number;
   tax: number;
   total: number;
-  // When set the display shows this payment QR instead of the item list.
-  upiUri?: string | null;
   thankYou?: boolean;
   /** Checkout stage for the customer: review / processing / done. */
   paymentStatus?: "review" | "processing" | "done" | null;

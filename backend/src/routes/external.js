@@ -17,6 +17,7 @@ const { getSettings } = require('../lib/settings');
 const { publicBaseUrl, httpError } = require('../lib/http');
 const { writeStockLevel } = require('../lib/stock');
 const { ORDER_STATUS, ORDER_STATUSES } = require('../lib/statuses');
+const { TENDER_METHODS } = require('../lib/nepalPayments');
 const router = express.Router();
 
 // This is the one surface in the app meant to be reachable from the public
@@ -222,6 +223,10 @@ const orderSchema = z.object({
   items: z.array(z.object({ sku: z.string().trim().min(1).max(64).optional(), barcode: z.string().trim().min(1).max(64).optional(), quantity: qtySchema }).refine((i) => i.sku || i.barcode, { message: 'sku or barcode required' })).min(1).max(200),
   note: z.string().trim().max(300).optional(),
   paid: z.boolean().default(false),
+  // Validated if sent (so a removed method like UPI is rejected with 400
+  // rather than silently ignored) but not stored: the tender method is
+  // chosen when the order is collected/billed, not when it is placed.
+  paymentMethod: z.enum(TENDER_METHODS).optional(),
   paymentRef: z.string().trim().max(120).optional(),
 });
 

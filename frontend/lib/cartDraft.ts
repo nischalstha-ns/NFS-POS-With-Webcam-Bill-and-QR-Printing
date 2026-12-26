@@ -85,6 +85,10 @@ function validCartItem(v: unknown): CartItem | null {
   return v as unknown as CartItem;
 }
 
+const TENDER_METHODS: readonly TenderMethod[] = ["CASH", "CARD", "ESEWA", "FONEPAY", "QR"];
+const isTenderMethod = (v: unknown): v is TenderMethod =>
+  typeof v === "string" && (TENDER_METHODS as readonly string[]).includes(v);
+
 function normalize(input: CartDraftInput, savedAt: number): CartDraft {
   return {
     version: CART_DRAFT_VERSION,
@@ -97,11 +101,18 @@ function normalize(input: CartDraftInput, savedAt: number): CartDraft {
     discountType:
       input.discountType === "percent" || input.discountType === "amount" ? input.discountType : null,
     discountValue: isFiniteNumber(input.discountValue) ? Math.max(0, input.discountValue) : 0,
-    paymentMethod: (["CASH", "UPI", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT"] as const).includes(input.paymentMethod as PaymentMethod)
+    // Legacy drafts may carry paymentMethod "UPI": it is no longer a tender
+    // method, so it migrates to CASH. Legacy UPI split allocations are
+    // dropped below (the rest of the split survives).
+    paymentMethod: (["CASH", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT"] as const).includes(input.paymentMethod as PaymentMethod)
       ? (input.paymentMethod as PaymentMethod)
       : "CASH",
     amountPaid: input.amountPaid == null ? "" : String(input.amountPaid),
-    payments: Array.isArray(input.payments) ? input.payments : [],
+    payments: Array.isArray(input.payments)
+      ? input.payments.filter(
+          (p) => isRecord(p) && isTenderMethod(p.method) && isFiniteNumber(p.amount) && p.amount >= 0
+        )
+      : [],
     returnLines: Array.isArray(input.returnLines) ? input.returnLines : [],
     pointsRedeemed: isFiniteNumber(input.pointsRedeemed)
       ? Math.max(0, Math.floor(input.pointsRedeemed))
@@ -144,15 +155,18 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
   // A stored cart whose every line is invalid is corrupt, not an empty bill.
   if (value.cart.length > 0 && cart.length === 0) return null;
 
-  const payments: DraftSplitPayment[] = Array.isArray(value.payments)
-    ? value.payments.filter(
-        (p): p is DraftSplitPayment =>
-          isRecord(p) &&
-          (p.method === "CASH" || p.method === "UPI" || p.method === "CARD" || p.method === "ESEWA" || p.method === "FONEPAY" || p.method === "QR") &&
-          isFiniteNumber(p.amount) &&
-          p.amount >= 0
-      )
-    : [];
+  const rawPayments = Array.isArray(value.payments) ? value.payments : [];
+  const payments: DraftSplitPayment[] = rawPayments.filter(
+    (p): p is DraftSplitPayment =>
+      isRecord(p) && isTenderMethod(p.method) && isFiniteNumber(p.amount) && p.amount >= 0
+  );
+  // A legacy SPLIT whose only allocation(s) were UPI has nothing left to
+  // split after migration — fall back to CASH rather than an empty split.
+  const droppedOnlyUpiSplit =
+    value.paymentMethod === "SPLIT" &&
+    rawPayments.length > 0 &&
+    payments.length === 0 &&
+    rawPayments.some((p) => isRecord(p) && p.method === "UPI");
   const returnLines: DraftReturnLine[] = Array.isArray(value.returnLines)
     ? value.returnLines.filter(
         (r): r is DraftReturnLine =>
@@ -160,7 +174,7 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
       )
     : [];
 
-  return normalize(
+  const draft = normalize(
     {
       cart,
       customerId: isFiniteNumber(value.customerId) ? value.customerId : null,
@@ -180,6 +194,8 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
     },
     value.savedAt
   );
+  if (droppedOnlyUpiSplit) draft.paymentMethod = "CASH";
+  return draft;
 }
 
 /** True when a draft holds anything worth restoring / warning about. */

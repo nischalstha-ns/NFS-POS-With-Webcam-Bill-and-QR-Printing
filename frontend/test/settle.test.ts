@@ -14,16 +14,16 @@ test("cash short of the total reports how much is still owed", () => {
   assert.deepEqual([r.changeDue, r.shortNow], [0, 40]);
 });
 
-test("UPI/CARD are paid in full: no change, nothing short", () => {
-  const r = settleBill({ ...base, paymentMethod: "UPI" });
+test("CARD/Nepal methods are paid in full: no change, nothing short", () => {
+  const r = settleBill({ ...base, paymentMethod: "CARD" });
   assert.deepEqual([r.tenderedCash, r.changeDue, r.shortNow], [100, 0, 0]);
 });
 
 test("store credit only reduces the payable and never exceeds sale minus returns", () => {
-  assert.equal(settleBill({ ...base, creditAvail: 30, useCredit: true, paymentMethod: "UPI" }).payable, 70);
-  assert.equal(settleBill({ ...base, creditAvail: 500, useCredit: true, paymentMethod: "UPI" }).payable, 0);
-  assert.equal(settleBill({ ...base, returnTotal: 80, creditAvail: 500, useCredit: true, paymentMethod: "UPI" }).creditUse, 20);
-  assert.equal(settleBill({ ...base, creditAvail: 30, useCredit: false, paymentMethod: "UPI" }).creditUse, 0);
+  assert.equal(settleBill({ ...base, creditAvail: 30, useCredit: true, paymentMethod: "CARD" }).payable, 70);
+  assert.equal(settleBill({ ...base, creditAvail: 500, useCredit: true, paymentMethod: "CARD" }).payable, 0);
+  assert.equal(settleBill({ ...base, returnTotal: 80, creditAvail: 500, useCredit: true, paymentMethod: "CARD" }).creditUse, 20);
+  assert.equal(settleBill({ ...base, creditAvail: 30, useCredit: false, paymentMethod: "CARD" }).creditUse, 0);
 });
 
 test("returns worth more than the sale become a refund to the customer", () => {

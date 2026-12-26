@@ -41,7 +41,8 @@ export function SyncTab() {
   const set = (patch: Partial<typeof cur>) => setF({ ...cur, ...patch });
 
   return (
-    <Card className="flex max-w-2xl flex-col gap-4 p-6">
+    <Card className="max-w-2xl p-6">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       <h2 className="text-base font-semibold">{t("settings.sync.title")}</h2>
       <p className="text-sm text-foreground-muted">{t("settings.sync.desc")}</p>
       <Select label={t("settings.sync.roleLabel")} value={cur.role} onChange={(e) => set({ role: e.target.value })} options={[{ value: "none", label: t("settings.sync.roleNone") }, { value: "branch", label: t("settings.sync.roleBranch") }, { value: "hub", label: t("settings.sync.roleHub") }]} />
@@ -54,10 +55,11 @@ export function SyncTab() {
       )}
       {cur.role === "hub" && <p className="rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand">{t("settings.sync.hubHintA")}<b>{t("settings.sync.hubHintB")}</b>{t("settings.sync.hubHintC")}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => save.mutate()} disabled={save.isPending}>{t("settings.sync.save")}</Button>
+        <Button type="submit" disabled={save.isPending}>{t("settings.sync.save")}</Button>
         {data?.role === "branch" && <Button variant="secondary" onClick={() => now.mutate()} disabled={now.isPending}>{t("settings.sync.syncNow")}</Button>}
         {data?.lastSyncAt && <span className="text-xs text-foreground-muted">{t("settings.sync.lastSync", { time: new Date(data.lastSyncAt).toLocaleString() })}</span>}
       </div>
+      </form>
     </Card>
   );
 }

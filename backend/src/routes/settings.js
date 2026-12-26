@@ -45,8 +45,9 @@ const fields = {
   allowNegativeStock: z.boolean(),
   signatoryName: z.string().trim().max(100).optional().or(z.literal('')),
   invoiceLayout: z.enum(['receipt', 'a4']),
-  // UPI VPA, e.g. shop@okhdfcbank — letters/digits/.-_ then @handle.
-  upiId: z.string().trim().max(100).regex(/^[\w.\-]{2,64}@[A-Za-z][A-Za-z0-9.\-]{1,40}$/, 'Enter a valid UPI id like shop@bank').optional().or(z.literal('')),
+  // No upiId field: UPI was removed as a tender method. The DB column is
+  // kept for legacy rows, but writes naming upiId are stripped by zod
+  // (unknown key) and never persist or change the stored value.
   termsText: z.string().trim().max(600).optional().or(z.literal('')),
   cashDrawer: z.boolean(),
   serialTracking: z.boolean(),

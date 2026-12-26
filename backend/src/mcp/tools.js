@@ -10,6 +10,7 @@ const { lookupWarranty } = require('../lib/warranty');
 const { receiptUrl } = require('../lib/publicLink');
 const { notifyStockChange } = require('../lib/webhooks');
 const orders = require('../lib/orders');
+const { TENDER_METHODS } = require('../lib/nepalPayments');
 
 const { writeStockLevel } = require('../lib/stock');
 const { httpError } = require('../lib/http');
@@ -97,7 +98,7 @@ function registerTools(server, { apiKey, scopes, baseUrl }) {
       {
         title: 'Create bill',
         description:
-          'Take a bill from the POS for an online order. Prices/GST/stock are computed by the POS. externalRef is your order id and makes the call idempotent. Serial-tracked items (phones etc.) need `serials` (IMEI) per unit. UPI/CARD = paid in full; CASH uses amountPaid (shortfall becomes customer due, which needs a customer phone).',
+          'Take a bill from the POS for an online order. Prices/GST/stock are computed by the POS. externalRef is your order id and makes the call idempotent. Serial-tracked items (phones etc.) need `serials` (IMEI) per unit. Non-cash (CARD/ESEWA/FONEPAY/QR) = paid in full; CASH uses amountPaid (shortfall becomes customer due, which needs a customer phone).',
         inputSchema: {
           externalRef: z.string().min(1).max(120),
           customerName: z.string().max(200).optional(),
@@ -106,7 +107,7 @@ function registerTools(server, { apiKey, scopes, baseUrl }) {
             .array(z.object({ sku: z.string().optional(), barcode: z.string().optional(), quantity: z.number().positive(), serials: z.array(z.string()).optional() }))
             .min(1)
             .max(200),
-          paymentMethod: z.enum(['CASH', 'UPI', 'CARD']).default('UPI'),
+          paymentMethod: z.enum(TENDER_METHODS).default('CASH'),
           amountPaid: z.number().min(0).default(0),
           discountType: z.enum(['percent', 'amount']).optional(),
           discountValue: z.number().min(0).default(0),
@@ -143,6 +144,7 @@ function registerTools(server, { apiKey, scopes, baseUrl }) {
           customerPhone: z.string().max(30).optional(),
           fulfilment: z.enum(['PICKUP', 'DELIVERY']).default('PICKUP'),
           paid: z.boolean().default(false),
+          paymentMethod: z.enum(TENDER_METHODS).optional(),
           items: z.array(z.object({ sku: z.string().min(1), quantity: z.number().positive() })).min(1).max(200),
         },
       },

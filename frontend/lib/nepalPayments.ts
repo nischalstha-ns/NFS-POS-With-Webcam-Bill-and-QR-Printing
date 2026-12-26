@@ -4,7 +4,7 @@
 // never auto-confirmed). Mirrors backend/src/lib/nepalPayments.js: config
 // lives as prefixed columns on ShopSettings.
 
-import type { NepalMethod, ShopSettings } from "./types";
+import type { NepalMethod, ShopSettings, TenderMethod } from "./types";
 
 export interface NepalPaymentConfig {
   method: NepalMethod;
@@ -27,8 +27,45 @@ export const NEPAL_METHODS: NepalMethod[] = META.map((m) => m.method);
 export const isNepalMethod = (method: string): method is NepalMethod =>
   (NEPAL_METHODS as string[]).includes(method);
 
-/** Review-screen shortcut per Nepal method (F2/F3/F4 are Cash/UPI/Card). */
-export const NEPAL_FKEY: Record<NepalMethod, string> = { ESEWA: "F5", FONEPAY: "F6", QR: "F7" };
+/**
+ * POS / payment-review shortcut per tender method:
+ * F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card. Nepal methods only
+ * respond when the admin enabled them (disabled = no-op, see
+ * tenderMethodForFKey).
+ */
+export const TENDER_FKEY: Record<TenderMethod, string> = {
+  CASH: "F2",
+  ESEWA: "F3",
+  FONEPAY: "F4",
+  QR: "F5",
+  CARD: "F6",
+};
+
+/** Review-screen shortcut per Nepal method (derived from TENDER_FKEY). */
+export const NEPAL_FKEY: Record<NepalMethod, string> = {
+  ESEWA: TENDER_FKEY.ESEWA,
+  FONEPAY: TENDER_FKEY.FONEPAY,
+  QR: TENDER_FKEY.QR,
+};
+
+/** Tender methods POS may offer for a new sale (SPLIT is added by the UI). */
+export function tenderMethodsFor(enabledNepal: readonly NepalMethod[]): TenderMethod[] {
+  return ["CASH", "CARD", ...enabledNepal];
+}
+
+/**
+ * Resolve an F-key to a tender method, or undefined for a no-op: unknown
+ * keys and Nepal methods the admin has not enabled never switch method.
+ */
+export function tenderMethodForFKey(
+  key: string,
+  enabledNepal: readonly NepalMethod[]
+): TenderMethod | undefined {
+  const method = (Object.keys(TENDER_FKEY) as TenderMethod[]).find((m) => TENDER_FKEY[m] === key);
+  if (!method) return undefined;
+  if (isNepalMethod(method) && !enabledNepal.includes(method)) return undefined;
+  return method;
+}
 
 export function nepalPaymentConfig(
   settings: Partial<ShopSettings> | null | undefined,

@@ -8,7 +8,7 @@ service from the development environment — pilot it before relying on it.
 
 | Area | Item | Status |
 | --- | --- | --- |
-| **v1.2 Payments** | Dynamic UPI QR at checkout (+ on A4 invoice for balance due) | Verified |
+| **v1.2 Payments** | Nepal QR payments at checkout (eSewa/FonePay/static QR; UPI removed 2026-12-26) | Verified |
 | | WhatsApp receipt sharing | Verified (wa.me link + signed PDF link; no WhatsApp Business account needed) |
 | | Multi-currency sale (server-side rates, manual or live) | Verified |
 | | Stripe Terminal / Square Terminal | **Needs hardware/account** (server verifies the payment with the provider before accepting it) |

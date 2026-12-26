@@ -6,7 +6,7 @@ import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
 import { Select } from "@/components/ui/Select";
 import { Toggle } from "@/components/ui/Toggle";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { useToast } from "@/components/Toast";
 import { api, describeApiError } from "@/lib/api";
 import { usePasswordConfirm } from "@/components/PasswordConfirm";
@@ -116,7 +116,8 @@ export function VerifactuTab() {
 
   return (
     <div className="flex flex-col gap-6">
-      <Card className="flex max-w-2xl flex-col gap-4 p-6">
+      <Card className="max-w-2xl p-6">
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
         <h2 className="text-base font-semibold">Spain VERI*FACTU</h2>
         <p className="text-sm text-foreground-muted">
           Every sale becomes a simplified invoice in a tamper-evident chain, the receipt prints the tax agency&rsquo;s QR code, and
@@ -151,10 +152,11 @@ export function VerifactuTab() {
           </p>
         </div>
         <div>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
+          <Button type="submit" disabled={save.isPending}>
             Save
           </Button>
         </div>
+        </form>
       </Card>
 
       <Card className="flex max-w-2xl flex-col gap-3 p-6">
@@ -202,8 +204,8 @@ export function VerifactuTab() {
             <Button variant="secondary" onClick={() => send.mutate()} disabled={send.isPending}>
               Send now
             </Button>
-            <a href="/api/verifactu/export.xml" download>
-              <Button variant="secondary">Export XML</Button>
+            <a href="/api/verifactu/export.xml" download className={buttonClasses("secondary")}>
+              Export XML
             </a>
           </div>
         </div>

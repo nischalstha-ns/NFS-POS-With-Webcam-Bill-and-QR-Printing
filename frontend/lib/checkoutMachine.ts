@@ -197,7 +197,7 @@ export function isReviewState(state: CheckoutState): boolean {
 /**
  * Map a raw key inside the review overlay to a machine event, or null when
  * the key is not a review control key. The page still owns digit entry,
- * method-switch keys (F2/F3/F4) and editable-field handling; it passes the
+ * method-switch keys (F2-F6) and editable-field handling; it passes the
  * context flags through so BACKSPACE/CONFIRM rules stay in one place.
  */
 export function decideReviewKey(

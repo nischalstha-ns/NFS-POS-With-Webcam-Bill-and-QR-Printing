@@ -7,6 +7,7 @@ const { notifyStockChange } = require('../lib/webhooks');
 const { normalizeSerial } = require('../lib/serials');
 const { qtySchema } = require('../lib/qty');
 const verifactu = require('../lib/verifactu/service');
+const { TENDER_METHODS } = require('../lib/nepalPayments');
 
 const { getSettings } = require('../lib/settings');
 const { httpError } = require('../lib/http');
@@ -27,12 +28,12 @@ const returnSchema = z.object({
     .refine((lines) => new Set(lines.map((l) => l.invoiceItemId)).size === lines.length, {
       message: 'Each invoice line may appear only once per return',
     }),
-  refundMethod: z.enum(['CASH', 'UPI', 'CARD', 'ESEWA', 'FONEPAY', 'QR', 'DUE_ADJUST']).default('CASH'),
+  refundMethod: z.enum([...TENDER_METHODS, 'DUE_ADJUST']).default('CASH'),
   note: z.string().trim().max(200).optional().or(z.literal('')),
 });
 
 // POST /api/returns — return one or more lines from a past invoice. Restocks
-// the returned quantity, refunds either as cash/UPI/card (informational —
+// the returned quantity, refunds either as cash/card/eSewa/FonePay/QR (informational —
 // no ledger beyond this record) or by reducing the customer's outstanding
 // due. "Already returned" is computed by summing prior ReturnItem rows for
 // each invoice item rather than a running counter, so the same unit can

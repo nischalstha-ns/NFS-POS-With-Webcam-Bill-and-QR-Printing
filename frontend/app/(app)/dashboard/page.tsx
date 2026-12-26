@@ -6,7 +6,7 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, CircleDollarSign, Download, ShoppingBag, TrendingUp } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { buttonClasses } from "@/components/ui/Button";
 import { Badge, Delta, PageHeader } from "@/components/ui/Bits";
 import { useLowStock } from "@/hooks/useProducts";
 import { useInvoices, useSalesAnalytics, useSalesSummary } from "@/hooks/useInvoices";
@@ -69,7 +69,7 @@ export default function DashboardPage() {
       <PageHeader
         title={`${t(greetingKey)}${me ? `, ${me.name.split(" ")[0]}` : ""}`}
         subtitle={t("dashboard.subtitle")}
-        actions={<a href="/api/invoices/export.csv" download><Button variant="secondary" type="button"><Download className="h-4 w-4" aria-hidden="true" /> {t("dashboard.salesCsv")}</Button></a>}
+        actions={<a href="/api/invoices/export.csv" download className={buttonClasses("secondary")}><Download className="h-4 w-4" aria-hidden="true" /> {t("dashboard.salesCsv")}</a>}
       />
 
       {/* Bento: short KPI tiles, a larger chart, a ring, then lists. */}

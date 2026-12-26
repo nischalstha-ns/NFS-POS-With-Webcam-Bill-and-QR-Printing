@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { Download, Printer, Usb } from "lucide-react";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { useToast } from "@/components/Toast";
 import { useTranslation } from "@/components/I18nProvider";
 import { openReceiptPrint } from "@/lib/print";
@@ -45,11 +45,9 @@ export function ReceiptActions({ invoiceId, className }: { invoiceId: number; cl
         <Printer className="h-4 w-4" aria-hidden="true" />
         {t("receipt.print")}
       </Button>
-      <a href={`/api/print/${invoiceId}/pdf`} download className="contents">
-        <Button type="button" variant="secondary">
-          <Download className="h-4 w-4" aria-hidden="true" />
-          {t("receipt.downloadPdf")}
-        </Button>
+      <a href={`/api/print/${invoiceId}/pdf`} download className={buttonClasses("secondary")}>
+        <Download className="h-4 w-4" aria-hidden="true" />
+        {t("receipt.downloadPdf")}
       </a>
       <Button type="button" variant="secondary" onClick={printViaUsb} disabled={printingUsb}>
         <Usb className="h-4 w-4" aria-hidden="true" />

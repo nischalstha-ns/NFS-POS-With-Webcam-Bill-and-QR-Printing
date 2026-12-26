@@ -221,7 +221,7 @@ export function OverviewTab({ goTab }: { goTab: (tab: string) => void }) {
         <p className="mt-1 text-xs text-foreground-muted">{t("codes.settingsHint")}</p>
         <SectionState loading={settingsLoad.loading && !settings} error={settingsLoad.error} onRetry={settingsLoad.reload}>
           {settings && (
-            <div className="mt-4 flex flex-col gap-4">
+            <form className="mt-4 flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); saveSettings(); }}>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {QR_SETTING_KEYS.filter((k) => k in settings.qr).map((k) => (
                   <Toggle
@@ -258,11 +258,11 @@ export function OverviewTab({ goTab }: { goTab: (tab: string) => void }) {
                 </label>
               </div>
               <div>
-                <Button onClick={saveSettings} disabled={saving}>
+                <Button type="submit" disabled={saving}>
                   {saving ? t("codes.saving") : t("codes.settingsSave")}
                 </Button>
               </div>
-            </div>
+            </form>
           )}
         </SectionState>
       </Card>

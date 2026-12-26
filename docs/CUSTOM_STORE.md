@@ -102,7 +102,7 @@ Other calls: `GET /orders/:ref` (your `externalId` or the POS id) and
 When the customer arrives with the pickup code, staff press **Hand over**. That
 takes the items out of stock, marks the order `COLLECTED` and fires
 `order.updated` to your site. For a `paid: true` order nothing is billed by the
-POS. For a pay-at-pickup order the shop takes cash/UPI/card and the POS issues
+POS. For a pay-at-pickup order the shop takes cash/eSewa/FonePay/QR/card and the POS issues
 the bill — mark your own order paid when you receive `COLLECTED`.
 
 ## Python example

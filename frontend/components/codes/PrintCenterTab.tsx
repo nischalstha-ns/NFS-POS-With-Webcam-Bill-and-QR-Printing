@@ -29,6 +29,7 @@ import {
   type SelectedProduct,
 } from "./logic";
 import { LayoutForm } from "./LayoutForm";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { LabelArt, Pagination, downloadFromApi, fetchBlob, inputCls, labelCls, saveBlob, useAsyncData } from "./shared";
 
 const WARNING_KEYS: Record<LayoutWarning, TranslationKey> = {
@@ -86,6 +87,7 @@ export function PrintCenterTab({
 }) {
   const { t } = useTranslation();
   const { show } = useToast();
+  const { ref: listNavRef, onKeyDown: listNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const [mode, setMode] = useState<PrintMode>("both");
   const [layout, setLayout] = useState<PrintLayout>(DEFAULT_LAYOUT);
   const [templateId, setTemplateId] = useState<string>("");
@@ -333,11 +335,11 @@ export function PrintCenterTab({
                 <Button className="mt-4" onClick={goAllCodes}>{t("codes.pcGoAllCodes")}</Button>
               </div>
             ) : (
-              <ul className="max-h-96 divide-y divide-border overflow-y-auto">
+              <ul ref={listNavRef} onKeyDown={listNavKeyDown} className="max-h-96 divide-y divide-border overflow-y-auto">
                 {selection.map((item) => {
                   const img = productImageSrc(item.imageFile);
                   return (
-                    <li key={item.productId} className="flex flex-wrap items-center gap-3 py-2.5">
+                    <li key={item.productId} data-kb-row data-kb-no-toggle tabIndex={-1} className="flex flex-wrap items-center gap-3 py-2.5">
                       {img ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={img} alt="" loading="lazy" className="h-9 w-9 rounded-lg object-cover" />

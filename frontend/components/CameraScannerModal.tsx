@@ -8,6 +8,7 @@ import { Camera, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useTranslation } from "@/components/I18nProvider";
 import type { TranslationKey } from "@/lib/i18n";
+import { useFocusTrap } from "@/hooks/useKeyboard";
 
 interface CameraScannerModalProps {
   onClose: () => void;
@@ -78,6 +79,9 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
   });
   const [retryNonce, setRetryNonce] = useState(0);
   const { t } = useTranslation();
+  // Esc closes (stacked over the product form/POS), Tab stays inside,
+  // focus returns to the button that opened the scanner.
+  const panelRef = useFocusTrap<HTMLDivElement>(onClose);
 
   useEffect(() => {
     onScanRef.current = onScan;
@@ -188,7 +192,9 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      ref={panelRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 outline-none backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={t("camera.aria")}
@@ -201,6 +207,7 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
           </div>
           <button
             type="button"
+            data-dialog-close
             onClick={onClose}
             aria-label={t("camera.closeAria")}
             className="rounded-lg p-1.5 text-foreground/60 transition-colors hover:bg-surface-muted hover:text-foreground"

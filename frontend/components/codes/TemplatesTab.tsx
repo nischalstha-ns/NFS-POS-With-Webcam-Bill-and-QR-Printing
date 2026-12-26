@@ -7,6 +7,7 @@ import { useToast } from "@/components/Toast";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { api, describeApiError } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 
@@ -35,6 +36,7 @@ export function TemplatesTab({
 }) {
   const { t } = useTranslation();
   const { show } = useToast();
+  const { ref: gridNavRef, onKeyDown: gridNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "grid", manageTabIndex: false });
   const templates = useAsyncData(async () => {
     const raw = await api.get<unknown>("/codes/templates");
     const list = Array.isArray(raw)
@@ -96,7 +98,7 @@ export function TemplatesTab({
         emptyTitle={t("codes.noTemplates")}
         onRetry={templates.reload}
       >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div ref={gridNavRef} onKeyDown={gridNavKeyDown} className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
           {rows.map((tpl) => (
             <Card key={tpl.id} className="flex flex-col gap-3 p-5">
               <div>
@@ -210,7 +212,7 @@ function TemplateFormModal({
 
   return (
     <Modal title={template ? t("codes.editTemplate") : t("codes.newTemplate")} onClose={onClose} size="lg">
-      <div className="flex flex-col gap-4">
+      <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label className="flex flex-col gap-1">
             <span className={labelCls}>{t("codes.templateName")}</span>
@@ -230,11 +232,11 @@ function TemplateFormModal({
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             {t("codes.cancel")}
           </Button>
-          <Button onClick={save} disabled={saving}>
+          <Button type="submit" disabled={saving}>
             {saving ? t("codes.saving") : t("codes.save")}
           </Button>
         </div>
-      </div>
+      </form>
     </Modal>
   );
 }

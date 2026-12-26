@@ -2,7 +2,6 @@ const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
 const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
-const { buildUpiUri } = require('../lib/upi');
 const { CURRENCIES } = require('../lib/currency');
 const { parseRates, refreshLiveRates, saveRates } = require('../lib/fx');
 const { encryptJson, decryptJson } = require('../lib/secretBox');
@@ -15,15 +14,11 @@ const { withCountryPrefix } = require('../lib/region');
 const router = express.Router();
 router.use(requireAuth);
 
-// GET /api/payments/upi?amount=&ref= — UPI deep link for the exact sale
-// amount; the POS renders it as a QR the customer scans.
-router.get('/upi', async (req, res) => {
-  const shop = await getSettings();
-  if (!shop?.upiId) return res.status(409).json({ error: 'Add your UPI id in Settings > Payments first' });
-  const amount = Number(req.query.amount);
-  if (!(amount > 0) || amount > 10_000_000) return res.status(400).json({ error: 'Invalid amount' });
-  const ref = String(req.query.ref || '').slice(0, 35);
-  res.json({ vpa: shop.upiId, amount, uri: buildUpiUri({ vpa: shop.upiId, name: shop.shopName, amount, note: ref ? `Bill ${ref}` : undefined, ref: ref || undefined }) });
+// GET /api/payments/upi — removed. UPI is no longer a tender method, so
+// there is no UPI deep link/QR to hand out; answer 410 Gone (not 404) so a
+// stale client can tell the feature was retired rather than mistyped.
+router.get('/upi', (req, res) => {
+  res.status(410).json({ error: 'UPI payments are no longer supported', code: 'UPI_REMOVED' });
 });
 
 // ---- multi-currency --------------------------------------------------------

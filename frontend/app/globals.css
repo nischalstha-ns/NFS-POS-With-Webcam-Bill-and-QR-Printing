@@ -220,7 +220,43 @@ svg.lucide {
 .tabular { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 .num-xl { font-size: 2rem; line-height: 1.05; letter-spacing: -0.04em; font-weight: 650; font-variant-numeric: tabular-nums; }
 
+/* Visible keyboard focus everywhere. This rule is unlayered, so it wins
+   over Tailwind's layered outline-none utilities — a control can restyle
+   its ring (focus:ring-*) but can never remove the keyboard indicator. */
 :focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* Skip-to-content: first Tab stop in the app shell, visible only on focus. */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 100;
+  border-radius: 0 0 12px 12px;
+  background: var(--brand);
+  color: var(--brand-foreground);
+  padding: 0.625rem 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: top 160ms var(--ease-out);
+}
+.skip-link:focus-visible { top: 0; outline-offset: -2px; }
+
+/* Roving table/list rows (hooks/useKeyboard): the focused row reads as
+   selected even when focus arrived by arrow key. */
+[data-kb-row]:focus { background: var(--brand-soft); outline: 2px solid var(--brand); outline-offset: -2px; }
+
+/* Visually-hidden file inputs inside a label-button: show the ring on the label. */
+label:has(> input.sr-only:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* Programmatic focus target for skip link / Alt+digit jumps: no giant ring. */
+#main-content:focus { outline: none; }
+
+/* Mobile drawer: a translated-off-screen sidebar must also leave the tab
+   order (visibility), while keeping the slide-out animation. */
+@media (max-width: 1023.5px) {
+  .app-sidebar { visibility: hidden; transition: transform 300ms var(--ease-out), visibility 0s 300ms; }
+  .app-sidebar[data-open="true"] { visibility: visible; transition: transform 300ms var(--ease-out); }
+}
 
 /* Respect reduced motion: no scale/translate/stagger, near-instant fades. */
 @media (prefers-reduced-motion: reduce) {

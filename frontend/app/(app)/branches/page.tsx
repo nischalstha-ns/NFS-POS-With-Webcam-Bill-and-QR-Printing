@@ -18,6 +18,7 @@ import { useTranslation } from "@/components/I18nProvider";
 import { transferStatusLabel } from "@/lib/enumLabels";
 import type { TranslationKey } from "@/lib/i18n";
 import { queryKeys } from "@/lib/queryKeys";
+import { focusFirstKeyboardRow, useRovingNavigation } from "@/hooks/useKeyboard";
 
 interface Overview { branches: { id: number; code: string; name: string; lastSyncAt: string | null; today: { revenue: number; bills: number }; week: { revenue: number; cost: number; bills: number } }[]; totals: { todayRevenue: number; weekRevenue: number }; trend: { day: string; revenue: number }[] }
 interface InvRow { barcode: string; name: string; category: string | null; branches: Record<number, number> }
@@ -39,6 +40,7 @@ export default function BranchesPage() {
   const [addOpen, setAddOpen] = useState(false);
   const [xfer, setXfer] = useState<InvRow | null>(null);
   const [secret, setSecret] = useState<{ code: string; secret: string } | null>(null);
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
 
   const enabled = shop?.syncRole === "hub";
   const { data: ov } = useQuery({ queryKey: ["hub", "overview"], queryFn: () => api.get<Overview>("/hub/overview"), enabled, refetchInterval: 60_000 });
@@ -81,17 +83,17 @@ export default function BranchesPage() {
       <section className="card-surface mb-6 p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold">{t("branches.stockAcross")}</h2>
-          <div className="flex items-center gap-2 rounded-lg border border-border px-3"><Search className="h-4 w-4 text-foreground-muted" aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("branches.searchProduct")} aria-label={t("branches.searchProduct")} className="bg-transparent py-2 text-sm outline-none" /></div>
+          <div className="flex items-center gap-2 rounded-lg border border-border px-3"><Search className="h-4 w-4 text-foreground-muted" aria-hidden="true" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("branches.searchProduct")} aria-label={t("branches.searchProduct")} onKeyDown={(e) => { if (e.key === "ArrowDown" && focusFirstKeyboardRow()) e.preventDefault(); }} className="bg-transparent py-2 text-sm outline-none" /></div>
         </div>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[480px] text-left text-sm">
+          <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-[480px] text-left text-sm">
             <thead className="text-xs text-foreground-muted"><tr><th className="py-2 pr-3">{t("branches.colProduct")}</th>{ov?.branches.map((b) => <th key={b.id} className="py-2 pr-3 text-right">{b.code}</th>)}<th /></tr></thead>
             <tbody className="divide-y divide-border">
               {inv.map((r) => (
-                <tr key={r.barcode}>
+                <tr key={r.barcode} data-kb-row tabIndex={-1}>
                   <td className="py-2 pr-3 font-medium">{r.name}<div className="font-mono text-xs font-normal text-foreground-muted">{r.barcode}</div></td>
                   {ov?.branches.map((b) => <td key={b.id} className={`tabular py-2 pr-3 text-right ${(r.branches[b.id] ?? 0) <= 0 ? "text-danger" : ""}`}>{r.branches[b.id] ?? "—"}</td>)}
-                  <td className="py-2 text-right">{!readOnly && <Button variant="ghost" aria-label={t("branches.transferAria", { name: r.name })} onClick={() => setXfer(r)}><ArrowRightLeft className="h-4 w-4" aria-hidden="true" /></Button>}</td>
+                  <td className="py-2 text-right">{!readOnly && <Button variant="ghost" data-kb-open aria-label={t("branches.transferAria", { name: r.name })} onClick={() => setXfer(r)}><ArrowRightLeft className="h-4 w-4" aria-hidden="true" /></Button>}</td>
                 </tr>
               ))}
             </tbody>

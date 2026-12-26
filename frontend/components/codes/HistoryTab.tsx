@@ -5,8 +5,9 @@ import { Download, Eye, Printer, RefreshCw } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 import { useToast } from "@/components/Toast";
 import { Card } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { api, describeApiError } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
 import { normalizeHistory, normalizePaged, type HistoryEntry } from "./logic";
@@ -54,6 +55,7 @@ const ACTION_OPTIONS = [
 
 export function HistoryTab({ productFilter }: { productFilter: { productId: number; nonce: number } | null }) {
   const { t } = useTranslation();
+  const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
   const { show } = useToast();
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
@@ -168,11 +170,9 @@ export function HistoryTab({ productFilter }: { productFilter: { productId: numb
           </label>
           <div className="flex items-end gap-2">
             <Button variant="secondary" onClick={clearFilters}>{t("codes.clearFilters")}</Button>
-            <a href={`/api/codes/history/export.csv${query.toString() ? `?${query}` : ""}`} download>
-              <Button variant="secondary" type="button">
-                <Download className="h-4 w-4" aria-hidden="true" />
-                {t("codes.exportCsv")}
-              </Button>
+            <a href={`/api/codes/history/export.csv${query.toString() ? `?${query}` : ""}`} download className={buttonClasses("secondary")}>
+              <Download className="h-4 w-4" aria-hidden="true" />
+              {t("codes.exportCsv")}
             </a>
             <Button variant="ghost" onClick={history.reload} disabled={history.loading} aria-label={t("codes.refresh")}>
               <RefreshCw className={`h-4 w-4 ${history.loading ? "animate-spin" : ""}`} aria-hidden="true" />
@@ -198,7 +198,7 @@ export function HistoryTab({ productFilter }: { productFilter: { productId: numb
           onRetry={history.reload}
         >
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] text-left text-sm">
+            <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-[900px] text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">
                   <th className="py-2 pr-3">{t("codes.colDate")}</th>
@@ -213,7 +213,7 @@ export function HistoryTab({ productFilter }: { productFilter: { productId: numb
               </thead>
               <tbody className="divide-y divide-border">
                 {rows.map((entry) => (
-                  <tr key={entry.id}>
+                  <tr key={entry.id} data-kb-row tabIndex={-1}>
                     <td className="py-2.5 pr-3 text-xs text-foreground/60">{fmtDate(entry.createdAt)}</td>
                     <td className="py-2.5 pr-3 font-medium text-foreground">{actionLabel(entry.action)}</td>
                     <td className="py-2.5 pr-3 text-foreground/85">
@@ -231,6 +231,7 @@ export function HistoryTab({ productFilter }: { productFilter: { productId: numb
                       <div className="flex items-center justify-end gap-1">
                         <button
                           type="button"
+                          data-kb-open
                           aria-label={`${t("codes.view")} — ${actionLabel(entry.action)}`}
                           title={t("codes.view")}
                           onClick={() => setDetail(entry)}

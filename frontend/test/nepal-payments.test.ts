@@ -7,7 +7,11 @@ import {
   isNepalMethod,
   paymentQrSrc,
   NEPAL_FKEY,
+  TENDER_FKEY,
+  tenderMethodsFor,
+  tenderMethodForFKey,
 } from "../lib/nepalPayments.ts";
+import { en } from "../lib/locales/en.ts";
 import { settleBill } from "../lib/settle.ts";
 import { serializeCartDraft, parseCartDraft } from "../lib/cartDraft.ts";
 import { paymentMethodKey } from "../lib/enumLabels.ts";
@@ -53,7 +57,7 @@ test("nepal config: defaults, admin label, enabled-only availability", () => {
   assert.equal(isNepalMethod("CASH"), false);
   assert.equal(paymentQrSrc(esewa.qrFile), `/api/settings/payment-qr/${esewa.qrFile}`);
   assert.equal(paymentQrSrc(null), null);
-  assert.deepEqual(NEPAL_FKEY, { ESEWA: "F5", FONEPAY: "F6", QR: "F7" });
+  assert.deepEqual(NEPAL_FKEY, { ESEWA: "F3", FONEPAY: "F4", QR: "F5" });
 });
 
 test("enum labels cover Nepal methods", () => {
@@ -134,4 +138,75 @@ test("cart draft round-trips Nepal method and split allocations", () => {
     { method: "ESEWA", amount: 1200 },
     { method: "CASH", amount: 800 },
   ]);
+});
+
+test("POS tender list and shortcut map have no UPI", () => {
+  assert.deepEqual(tenderMethodsFor(["ESEWA", "FONEPAY", "QR"]), [
+    "CASH",
+    "CARD",
+    "ESEWA",
+    "FONEPAY",
+    "QR",
+  ]);
+  assert.deepEqual(tenderMethodsFor([]), ["CASH", "CARD"]);
+  assert.deepEqual(
+    tenderMethodsFor(enabledNepalPayments(settings).map((c) => c.method)),
+    ["CASH", "CARD", "ESEWA", "QR"],
+    "disabled FonePay is not offered"
+  );
+  assert.deepEqual(TENDER_FKEY, {
+    CASH: "F2",
+    ESEWA: "F3",
+    FONEPAY: "F4",
+    QR: "F5",
+    CARD: "F6",
+  });
+  assert.ok(!("UPI" in TENDER_FKEY));
+  assert.ok(!Object.values(TENDER_FKEY).includes("F7" as never));
+  // F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card; disabled Nepal = no-op.
+  const enabled = enabledNepalPayments(settings).map((c) => c.method); // ESEWA, QR
+  assert.equal(tenderMethodForFKey("F2", enabled), "CASH");
+  assert.equal(tenderMethodForFKey("F3", enabled), "ESEWA");
+  assert.equal(tenderMethodForFKey("F4", enabled), undefined, "FonePay disabled");
+  assert.equal(tenderMethodForFKey("F5", enabled), "QR");
+  assert.equal(tenderMethodForFKey("F6", enabled), "CARD");
+  assert.equal(tenderMethodForFKey("F7", enabled), undefined);
+  assert.equal(tenderMethodForFKey("F3", []), undefined, "eSewa disabled");
+});
+
+test("legacy UPI invoices still resolve their display label", () => {
+  assert.equal(paymentMethodKey("UPI"), "payment.upi");
+  assert.equal(en["payment.upi"], "UPI");
+});
+
+test("settle: UPI is no longer a valid split allocation", () => {
+  const r = settleBill({
+    ...base,
+    paymentMethod: "SPLIT",
+    payments: [{ method: "UPI", amount: 2000 }],
+  });
+  assert.equal(r.splitValid, false);
+  assert.equal(r.splitTotal, 0);
+});
+
+test("cart draft with legacy UPI migrates safely", () => {
+  const now = Date.now();
+  const cart = [{ product: { id: 1, name: "Shoes", sellingPrice: 2000 }, quantity: 1 }];
+  const draft = (paymentMethod: string, payments: unknown[]) =>
+    parseCartDraft(JSON.stringify({ version: 1, savedAt: now, cart, paymentMethod, payments }), now);
+
+  const single = draft("UPI", []);
+  assert.equal(single?.paymentMethod, "CASH", "UPI method falls back to CASH");
+  assert.deepEqual(single?.payments, []);
+
+  const split = draft("SPLIT", [
+    { method: "UPI", amount: 800 },
+    { method: "CASH", amount: 1200 },
+  ]);
+  assert.equal(split?.paymentMethod, "SPLIT");
+  assert.deepEqual(split?.payments, [{ method: "CASH", amount: 1200 }], "UPI allocation dropped");
+
+  const onlyUpi = draft("SPLIT", [{ method: "UPI", amount: 2000 }]);
+  assert.equal(onlyUpi?.paymentMethod, "CASH", "empty migrated split falls back to CASH");
+  assert.deepEqual(onlyUpi?.payments, []);
 });

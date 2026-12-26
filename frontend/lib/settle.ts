@@ -1,7 +1,7 @@
 import { round2 } from "./format.ts";
 
 export interface SplitPayment {
-  method: string; // "CASH" | "UPI" | "CARD" | "ESEWA" | "FONEPAY" | "QR"
+  method: string; // "CASH" | "CARD" | "ESEWA" | "FONEPAY" | "QR"
   amount: number;
 }
 
@@ -49,7 +49,7 @@ export interface SettleResult {
   splitRemaining: number;
 }
 
-const SPLIT_METHODS = new Set(["CASH", "UPI", "CARD", "ESEWA", "FONEPAY", "QR"]);
+const SPLIT_METHODS = new Set(["CASH", "CARD", "ESEWA", "FONEPAY", "QR"]);
 
 // Mirrors backend/src/lib/settlement.js: every source of money on the bill
 // (tendered cash, and any gross refund from returns/credit) goes into one
@@ -95,7 +95,7 @@ export function settleBill(i: SettleInput): SettleResult {
   const splitRemaining = splitMode ? round2(Math.max(0, collectTotal - appliedAlloc)) : collectTotal;
 
   // Tendered cash: the cash allocation in split mode (ignored on a refund
-  // bill), else the typed amount for CASH, else paid-in-full for UPI/CARD.
+  // bill), else the typed amount for CASH, else paid-in-full for CARD/Nepal.
   // In split mode the whole allocation sum joins the pool, not just cash.
   const tenderedCash = splitMode
     ? grossRefund > 0
@@ -111,7 +111,7 @@ export function settleBill(i: SettleInput): SettleResult {
   const leftover = round2(Math.max(0, afterGoods - duePaidFinal));
   // Change only from cash over-tender: in a valid split any leftover is by
   // construction cash excess (non-cash <= collect); an invalid split (e.g.
-  // UPI over the total) must never surface the excess as change.
+  // eSewa over the total) must never surface the excess as change.
   const changeDue = grossRefund > 0 || (splitMode && !splitValid) ? 0 : leftover;
   const refundValue = grossRefund > 0 ? leftover : 0;
 
