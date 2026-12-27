@@ -606,7 +606,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
                 entryField
                 type="number"
                 min={0}
-                step="0.001"
+                step={1} inputMode="numeric"
                 autoFocus={mode === "edit"}
                 error={errors.stock?.message}
                 {...register("stock", { valueAsNumber: true })}
@@ -655,7 +655,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
             </fieldset>
           )}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label={t("productModal.reorderAt")} entryField type="number" min={0} step="0.001" error={errors.reorderPoint?.message} {...register("reorderPoint", { valueAsNumber: true })} />
+            <Field label={t("productModal.reorderAt")} entryField type="number" min={0} step={1} inputMode="numeric" error={errors.reorderPoint?.message} {...register("reorderPoint", { valueAsNumber: true })} />
             <Combobox
               label={t("productModal.supplier")}
               entryField

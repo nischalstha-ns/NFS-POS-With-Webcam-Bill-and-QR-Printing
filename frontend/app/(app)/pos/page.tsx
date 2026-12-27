@@ -21,13 +21,12 @@ import { openReceiptPrint } from "@/lib/print";
 import { effectivePrice, quoteSale } from "@/lib/quote";
 import { postDisplay } from "@/lib/display";
 import { paymentSoundEnabled, playPaymentConfirmation, playScanFeedback, scanBeepEnabled, setPaymentSoundEnabled, setScanBeepEnabled } from "@/lib/paymentSound";
-import { transition, isReviewState, isPaymentState, checkoutStep, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
+import { transition, isReviewState, isPaymentState, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
 import { clearCartDraft, hasDraftContent, loadCartDraft, saveCartDraft } from "@/lib/cartDraft";
 import { shouldIgnoreDuplicateScan, type LastScan } from "@/lib/scanDetector";
 import { productImageSrc } from "@/lib/productImage";
 import { PaymentReview } from "@/components/pos/PaymentReview";
 import { PaymentStep } from "@/components/pos/PaymentStep";
-import { CheckoutSteps } from "@/components/pos/CheckoutSteps";
 import { CheckoutSidebar, CheckoutSection } from "@/components/pos/CheckoutSidebar";
 import { DEFAULT_LAYOUT_PREFS, layoutStorageKey, parseLayoutPrefs, serializeLayoutPrefs, toggleSection, type CheckoutSectionId, type PosLayoutPrefs } from "@/lib/posLayout";
 import { useMe } from "@/hooks/useAuth";
@@ -106,7 +105,6 @@ export default function PosPage() {
   }, []);
   const reviewVisible = isReviewState(checkoutState) || checkoutState === "PAYMENT_PROCESSING";
   const paymentVisible = isPaymentState(checkoutState);
-  const currentStep = checkoutStep(checkoutState);
   // Checkout sidebar layout prefs (audit 44): width/collapsed/sections,
   // persisted per user. Layout only — never touches checkout state.
   const { data: me } = useMe();
@@ -942,15 +940,15 @@ export default function PosPage() {
     <div className="flex flex-col lg:h-[calc(100dvh-7.6rem)] lg:flex-row lg:overflow-hidden">
       {/* Center workspace: search + cart, scrolls independently on desktop */}
       <div className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-1 lg:pr-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+        <div className="min-w-[220px] flex-1">
           <h1 className="text-2xl font-semibold text-foreground">{t("pos.title")}</h1>
           <p className="flex items-center gap-1.5 text-sm text-foreground/60">
             <ScanBarcode className="h-4 w-4" aria-hidden="true" />
             {t("pos.subtitle")}
           </p>
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="secondary" onClick={() => setDisplayLinkOpen(true)}>
             <Monitor className="h-4 w-4" aria-hidden="true" />
             {t("pos.customerDisplay")}
@@ -1128,7 +1126,6 @@ export default function PosPage() {
         </Card>
       )}
 
-      <CheckoutSteps step={currentStep} />
       {emptyHint && cart.length === 0 && returnLines.length === 0 && dueToClear === 0 && (
         <p role="status" aria-live="polite" className="rounded-lg bg-warning/10 px-4 py-3 text-center text-sm font-semibold text-warning">
           {t("pos.cartEmpty")}
@@ -1285,7 +1282,7 @@ export default function PosPage() {
           <p className="mb-4 text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
 
           {cart.length === 0 ? (
-            <div className="flex flex-col items-center gap-2 py-12 text-center">
+            <div className="flex flex-col items-center gap-2 py-6 text-center">
               <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
                 <ShoppingCart className="h-7 w-7" aria-hidden="true" />
               </span>
@@ -1356,7 +1353,7 @@ export default function PosPage() {
                             <input
                               type="number"
                               min={0}
-                              step="0.001"
+                              step={1} inputMode="numeric"
                               aria-label={t("pos.qtyAria", { name: item.product.name })}
                               value={item.quantity}
                               onChange={(e) => setQuantity(cartKey(item), Number(e.target.value) || 0)}

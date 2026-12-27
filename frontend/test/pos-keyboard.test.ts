@@ -172,7 +172,7 @@ test("removal focus + confirm + step rules", () => {
   assert.equal(shouldConfirmRemove(2), true);
   assert.equal(shouldConfirmRemove(0.5), false);
   assert.equal(qtyStep(false), 1);
-  assert.equal(qtyStep(true), 0.1);
+  assert.equal(qtyStep(true), 1);
 });
 
 // ---------- page wiring guards (the arrow-failure root causes) ----------

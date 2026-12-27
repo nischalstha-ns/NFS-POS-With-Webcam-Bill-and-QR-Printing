@@ -121,7 +121,7 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
                     id={`variant-stock-${v.id}`}
                     type="number"
                     min={0}
-                    step="0.001"
+                    step={1} inputMode="numeric"
                     value={variantStocks[v.id] ?? ""}
                     onChange={(e) => setVariantStocks((s) => ({ ...s, [v.id]: e.target.value }))}
                     className="w-28 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand"

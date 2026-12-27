@@ -90,7 +90,9 @@ export function focusIndexAfterRemoval(removedIndex: number, remainingCount: num
 export const shouldConfirmRemove = (quantity: number): boolean => quantity > 1;
 
 /** Keyboard quantity step: whole units normally, 0.1 for weighed/measured goods. */
-export const qtyStep = (fractional: boolean): number => (fractional ? 0.1 : 1);
+// Quantity arrows/+/- always move by whole units (1, 2, 3…) per owner
+// request; fractional amounts can still be typed directly.
+export const qtyStep = (_fractional: boolean): number => 1;
 
 export type SearchKeyAction =
   | "highlight-next"

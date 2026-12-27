@@ -92,7 +92,7 @@ export function VariantEditor({
                 className={inputCls}
                 type="number"
                 min={0}
-                step="0.001"
+                step={1} inputMode="numeric"
                 value={v.stock}
                 onChange={(e) => patch(i, { stock: e.target.value })}
               />

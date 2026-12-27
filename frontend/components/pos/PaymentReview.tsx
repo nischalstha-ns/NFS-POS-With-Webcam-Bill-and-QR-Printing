@@ -14,7 +14,6 @@ import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodKey } from "@/lib/enumLabels";
 import { isNepalMethod, TENDER_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
 import { NepalQrPanel } from "./NepalQrPanel";
-import { CheckoutSteps } from "./CheckoutSteps";
 import type { PaymentMethod } from "@/lib/types";
 import { useFocusTrap } from "@/hooks/useKeyboard";
 
@@ -91,7 +90,6 @@ export function PaymentReview(p: PaymentReviewProps) {
       aria-label={t("pos.reviewTitle")}
     >
       <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col justify-center gap-6 overflow-y-auto px-6 py-8">
-        <CheckoutSteps step={4} />
         <header className="text-center">
           <p className="text-sm font-semibold uppercase tracking-[0.3em] text-foreground/50">
             {p.shopName || "Nischal Fancy Store"}

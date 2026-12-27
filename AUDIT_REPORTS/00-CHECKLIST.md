@@ -178,3 +178,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 ## Backend connection settings (2026-12-27)
 - [x] 59. "Backend not connected" banner removed; AppShell status dot (admin click -> Settings > Backend); new Backend tab: Local/Supabase/Firebase/Custom providers, encrypted masked keys, admin+password save, real server-side Test Connection (ok only on accepted answer, latency+reason), status card with last test; honest offline-first note (cloud config does not move billing DB); backend new tests 5/5, frontend 170/170, i18n parity 1856, tsc+build — `45-backend-connection-settings.md`
 - [ ] Live Supabase/Firebase probe with owner keys + real-browser visual check — NOT TESTED, owner device
+
+## POS/inventory photo fixes (2026-12-27)
+- [x] 60. Product photo Take photo (getUserMedia capture + fallback) / Select from file; quantity arrows step 1 everywhere (stock, variants, adjust, cart, purchasing, branches; typed decimals still ok); "Supplier name" label (MRU/autofill already); POS header wraps, sidebar capped 34vw, empty state compact; step indicator display removed (Enter flow kept); frontend 175/175, i18n parity 1862, tsc+build — `46-pos-inventory-fixes.md`
+- [ ] Real camera capture + laptop visual check — NOT TESTED, owner device

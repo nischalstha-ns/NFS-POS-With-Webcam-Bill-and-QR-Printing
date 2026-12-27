@@ -174,7 +174,7 @@ function TransferDialog({ row, branches, onClose, onDone }: { row: InvRow; branc
             </select>
           </label>
         ))}
-        <Field label={t("branches.quantity")} type="number" min={0.001} step="0.001" value={qty} onChange={(e) => setQty(e.target.value)} />
+        <Field label={t("branches.quantity")} type="number" min={0} step={1} inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value)} />
         <Button type="submit" disabled={run.isPending || !from || !to || from === to || !(Number(qty) > 0)}>{t("branches.createTransfer")}</Button>
       </form>
     </Modal>

@@ -225,7 +225,7 @@ function NewPoDialog({ suppliers, onCreated, onClose }: { suppliers: Supplier[];
             {lines.map((l) => (
               <div key={l.productId} className="flex flex-wrap items-center gap-2 rounded-xl border border-border p-2.5">
                 <span className="min-w-0 flex-1 truncate text-sm font-medium">{l.name}</span>
-                <input aria-label={t("purchasing.qtyFor", { name: l.name })} type="number" min={0} step="0.001" value={l.quantity} onChange={(e) => update(l.productId, { quantity: e.target.value })} className="tabular w-20 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
+                <input aria-label={t("purchasing.qtyFor", { name: l.name })} type="number" min={0} step={1} inputMode="numeric" value={l.quantity} onChange={(e) => update(l.productId, { quantity: e.target.value })} className="tabular w-20 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
                 <input aria-label={t("purchasing.unitCostFor", { name: l.name })} type="number" min={0} step="0.01" value={l.unitCost} onChange={(e) => update(l.productId, { unitCost: e.target.value })} className="tabular w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
                 <button type="button" aria-label={t("purchasing.removeLine", { name: l.name })} onClick={() => setLines((ls) => ls.filter((x) => x.productId !== l.productId))} className="text-foreground/40 hover:text-danger"><X className="h-4 w-4" aria-hidden="true" /></button>
               </div>
@@ -268,7 +268,7 @@ function ReceiveDialog({ id, onClose }: { id: number; onClose: () => void }) {
             <div key={i.id} className="rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
                 <p className="text-sm font-medium">{i.name}<span className="ml-2 text-xs font-normal text-foreground-muted">{t("purchasing.orderedReceived", { ordered: i.quantity, received: i.receivedQty })}</span></p>
-                <input aria-label={t("purchasing.qtyReceivedFor", { name: i.name })} type="number" min={0} max={Math.max(0, i.quantity - i.receivedQty)} step="0.001" value={qty[i.id] ?? String(Math.max(0, i.quantity - i.receivedQty))} onChange={(e) => setQty({ ...qty, [i.id]: e.target.value })} className="tabular w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
+                <input aria-label={t("purchasing.qtyReceivedFor", { name: i.name })} type="number" min={0} max={Math.max(0, i.quantity - i.receivedQty)} step={1} inputMode="numeric" value={qty[i.id] ?? String(Math.max(0, i.quantity - i.receivedQty))} onChange={(e) => setQty({ ...qty, [i.id]: e.target.value })} className="tabular w-24 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm" />
               </div>
             </div>
           ))}
