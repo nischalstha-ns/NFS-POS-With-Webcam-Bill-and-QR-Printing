@@ -38,7 +38,9 @@ test("service worker caches shell, never caches API, has offline fallback", () =
 });
 
 test("PWA locale keys exist in en/es/ne with parity", () => {
-  const keys = ["pwa.installTitle", "pwa.install", "pwa.dismiss", "pwa.updateTitle", "pwa.update", "pwa.backendDown", "pwa.backendRetry"];
+  // No pwa.backendDown/backendRetry: the blocking backend banner was removed
+  // in favour of the AppShell status dot + Settings > Backend.
+  const keys = ["pwa.installTitle", "pwa.install", "pwa.dismiss", "pwa.updateTitle", "pwa.update"];
   for (const lang of ["en", "es", "ne"]) {
     const src = read(`lib/locales/${lang}.ts`);
     for (const k of keys) assert.ok(src.includes(`"${k}"`), `${lang} missing ${k}`);

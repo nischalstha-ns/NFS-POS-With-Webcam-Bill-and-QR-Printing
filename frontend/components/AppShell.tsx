@@ -124,6 +124,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isOnline = health?.status === "ok";
   const sym = currencySymbolOf(shop);
 
+  // Subtle backend status dot (replaces the old blocking "Backend not
+  // connected" banner). Tooltip/aria-label carry the meaning; admins can
+  // click through to Settings > Backend to test/fix the connection.
+  const backendDot = (
+    <span
+      className={clsx("h-2.5 w-2.5 shrink-0 rounded-full", isOnline ? "bg-success" : "bg-danger")}
+      aria-hidden="true"
+    />
+  );
+  const backendLabel = isOnline ? t("shell.backendConnected") : t("shell.backendDisconnected");
+  const backendStatus = isAdmin(me) ? (
+    <Link
+      href="/settings?tab=Backend"
+      title={backendLabel}
+      aria-label={backendLabel}
+      className="flex h-9 w-9 items-center justify-center rounded-lg text-foreground-muted transition-colors hover:bg-surface-muted"
+    >
+      {backendDot}
+    </Link>
+  ) : (
+    <span title={backendLabel} aria-label={backendLabel} role="img" className="flex h-9 w-9 items-center justify-center">
+      {backendDot}
+    </span>
+  );
+
   return (
     <div className="flex min-h-screen flex-1 flex-col lg:flex-row">
       <a href="#main-content" className="skip-link" onClick={() => document.getElementById("main-content")?.focus()}>
@@ -135,6 +160,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <span className="truncate font-semibold text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>
         <div className="flex items-center gap-1">
+          {backendStatus}
           <button
             type="button"
             aria-label={t("shell.search")}
@@ -301,6 +327,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <Keyboard className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
+            {backendStatus}
             <LanguageToggle />
             <ThemeToggle />
 

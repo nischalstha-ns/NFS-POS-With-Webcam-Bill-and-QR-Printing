@@ -140,6 +140,14 @@ model ShopSettings {
   vfCertPassEnc   String?
   vfCertSubject   String?
   vfCertExpires   DateTime?
+  // Backend Connection (Settings > Backend): chosen external service +
+  // AES-GCM encrypted config (lib/backendConnection.js). Recording a cloud
+  // provider does NOT move the billing database — it stays on this device.
+  backendProvider    String    @default("local") // local | supabase | firebase | custom
+  backendConfigEnc   String?
+  backendLastTestAt  DateTime?
+  backendLastTestOk  Boolean?
+  backendLastTestDetail String?
 }
 
 model Product {

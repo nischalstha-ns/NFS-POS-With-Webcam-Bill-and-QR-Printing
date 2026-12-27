@@ -174,3 +174,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 ## POS UI redesign (2026-12-27)
 - [x] 58. Three-column POS: center search/cart independent scroll, sticky resizable (drag+keyboard 300-560px) collapsible right checkout sidebar, drawer below lg, collapsible Customer/Exchange/Discount/Payment sections, sticky Grand Total footer, per-user persisted layout; layout only, logic untouched; frontend 167/167 + tsc + build — `44-pos-ui-redesign.md`
 - [ ] Real browser visual check desktop/tablet/mobile — NOT TESTED
+
+## Backend connection settings (2026-12-27)
+- [x] 59. "Backend not connected" banner removed; AppShell status dot (admin click -> Settings > Backend); new Backend tab: Local/Supabase/Firebase/Custom providers, encrypted masked keys, admin+password save, real server-side Test Connection (ok only on accepted answer, latency+reason), status card with last test; honest offline-first note (cloud config does not move billing DB); backend new tests 5/5, frontend 170/170, i18n parity 1856, tsc+build — `45-backend-connection-settings.md`
+- [ ] Live Supabase/Firebase probe with owner keys + real-browser visual check — NOT TESTED, owner device

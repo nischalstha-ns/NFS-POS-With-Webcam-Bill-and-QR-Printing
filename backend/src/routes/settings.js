@@ -8,6 +8,13 @@ const { savePaymentQr, readPaymentQr, NAME_RE: QR_NAME_RE } = require('../lib/pa
 const { NEPAL_METHODS } = require('../lib/nepalPayments');
 
 const { getSettings } = require('../lib/settings');
+const { encryptJson, decryptJson } = require('../lib/secretBox');
+const {
+  validateBackendConfig,
+  maskedBackendConfig,
+  mergeWithStored,
+  probeBackend,
+} = require('../lib/backendConnection');
 const router = express.Router();
 
 // Field validators with NO `.default()` — shared by both schemas below.
@@ -116,7 +123,7 @@ router.get('/currencies', (req, res) => {
 // Columns that hold encrypted third-party credentials or sync secrets are
 // NEVER sent to any client — not even an admin's browser needs them back
 // (the Settings tabs show "stored" instead).
-const SECRET_COLUMNS = ['terminalConfigEnc', 'smtpConfigEnc', 'syncSecretEnc', 'vfCertEnc', 'vfCertPassEnc'];
+const SECRET_COLUMNS = ['terminalConfigEnc', 'smtpConfigEnc', 'syncSecretEnc', 'vfCertEnc', 'vfCertPassEnc', 'backendConfigEnc'];
 // What an anonymous caller (login / onboarding / QR-menu screens) may see.
 const PUBLIC_COLUMNS = ['id', 'shopName', 'legalName', 'address1', 'address2', 'city', 'state', 'phone', 'currencyCode', 'currencySymbol', 'receiptFooter', 'loyaltyEnabled', 'invoiceLayout', 'gstEnabled', 'showGst'];
 
@@ -235,6 +242,89 @@ router.get('/payment-qr/:name', requireAuth, (req, res) => {
   res.type(name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg');
   res.set('X-Content-Type-Options', 'nosniff');
   res.send(buf);
+});
+
+// ---- Backend Connection (Settings > Backend) ------------------------------
+// Admin-only. Keys are stored encrypted and returned masked only; a cashier
+// session gets 403 here and never sees backendConfigEnc via GET /settings.
+// Saving a cloud provider records + verifies the connection — the billing
+// database stays on the shop device (see lib/backendConnection.js).
+
+function backendView(settings) {
+  const provider = settings.backendProvider || 'local';
+  const cfg = decryptJson(settings.backendConfigEnc) || {};
+  return {
+    provider,
+    config: maskedBackendConfig(provider, cfg),
+    lastTest: settings.backendLastTestAt
+      ? {
+          at: settings.backendLastTestAt,
+          ok: Boolean(settings.backendLastTestOk),
+          detail: settings.backendLastTestDetail || '',
+        }
+      : null,
+  };
+}
+
+router.get('/backend-connection', requireAuth, requireAdmin, async (req, res) => {
+  const settings = await getSettings();
+  if (!settings) return res.status(404).json({ error: 'No shop settings' });
+  res.json(backendView(settings));
+});
+
+router.put('/backend-connection', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+  const settings = await getSettings();
+  if (!settings) return res.status(404).json({ error: 'No shop settings' });
+  const provider = req.body?.provider;
+  const stored = decryptJson(settings.backendConfigEnc) || {};
+  let cfg;
+  try {
+    cfg = validateBackendConfig(provider, mergeWithStored(provider, req.body?.config, stored));
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const updated = await prisma.shopSettings.update({
+    where: { id: settings.id },
+    data: {
+      backendProvider: provider,
+      backendConfigEnc: provider === 'local' ? null : encryptJson(cfg),
+      // A changed config invalidates the previous test result.
+      backendLastTestAt: null,
+      backendLastTestOk: null,
+      backendLastTestDetail: null,
+    },
+  });
+  res.json(backendView(updated));
+});
+
+// Test the values currently in the form (saved or not). Admin-only because
+// the server fetches the supplied address. When the tested config matches
+// the saved provider, the result is recorded for the status card.
+router.post('/backend-connection/test', requireAuth, requireAdmin, async (req, res) => {
+  const settings = await getSettings();
+  if (!settings) return res.status(404).json({ error: 'No shop settings' });
+  const provider = req.body?.provider || settings.backendProvider || 'local';
+  const stored = decryptJson(settings.backendConfigEnc) || {};
+  let cfg;
+  try {
+    cfg = validateBackendConfig(provider, mergeWithStored(provider, req.body?.config, stored));
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  const result = await probeBackend(provider, cfg, {
+    localCheck: () => prisma.$queryRaw`SELECT 1`,
+  });
+  if (provider === (settings.backendProvider || 'local')) {
+    await prisma.shopSettings.update({
+      where: { id: settings.id },
+      data: {
+        backendLastTestAt: new Date(),
+        backendLastTestOk: result.ok,
+        backendLastTestDetail: result.detail,
+      },
+    }).catch(() => {});
+  }
+  res.json({ provider, ...result, testedAt: new Date().toISOString() });
 });
 
 module.exports = router;

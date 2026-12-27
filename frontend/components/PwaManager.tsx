@@ -1,15 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
-import { Download, RefreshCw, WifiOff, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, RefreshCw, X } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 
 // PWA shell manager: registers the service worker everywhere (not just the
-// customer portal), offers install where the browser supports it, prompts
-// before activating a new version, and shows a clear banner when the shop
-// backend is unreachable (e.g. the Vercel-hosted shell, or the shop PC is
-// off) instead of a mysteriously broken login.
+// customer portal), offers install where the browser supports it, and
+// prompts before activating a new version. Backend connectivity is NOT a
+// banner here (removed at the owner's request — it blocked the POS screen);
+// AppShell shows a subtle status dot instead, actions that need the backend
+// fail with a toast, and Settings > Backend owns connection setup/testing.
 //
 // Backend model: the backend installs/runs ONLY on the local shop device;
 // this frontend is the installable counter screen and talks to it through
@@ -21,11 +21,9 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 const INSTALL_DISMISSED_KEY = "nfs-pos-install-dismissed";
-const HEALTH_INTERVAL_MS = 30_000;
 
 export function PwaManager() {
   const { t } = useTranslation();
-  const pathname = usePathname();
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState(() => {
     try {
@@ -35,7 +33,6 @@ export function PwaManager() {
     }
   });
   const [updateWaiting, setUpdateWaiting] = useState<ServiceWorker | null>(null);
-  const [backendDown, setBackendDown] = useState(false);
   const reloading = useRef(false);
 
   // Service worker registration + update detection.
@@ -90,30 +87,6 @@ export function PwaManager() {
     };
   }, []);
 
-  // Backend connectivity: poll health; banner only after a real failure so
-  // normal use never flashes it. Customer portal pages skip the banner.
-  const checkHealth = useCallback(async () => {
-    try {
-      const res = await fetch("/api/health", { credentials: "include", signal: AbortSignal.timeout(8_000) });
-      setBackendDown(!res.ok);
-    } catch {
-      setBackendDown(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (pathname.startsWith("/me/") || pathname.startsWith("/display")) return;
-    const first = window.setTimeout(() => void checkHealth(), 0);
-    const id = window.setInterval(() => void checkHealth(), HEALTH_INTERVAL_MS);
-    const onOnline = () => void checkHealth();
-    window.addEventListener("online", onOnline);
-    return () => {
-      window.clearTimeout(first);
-      window.clearInterval(id);
-      window.removeEventListener("online", onOnline);
-    };
-  }, [checkHealth, pathname]);
-
   const dismissInstall = () => {
     setInstallDismissed(true);
     try {
@@ -127,18 +100,6 @@ export function PwaManager() {
     "shrink-0 rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground transition-opacity hover:opacity-90";
   const closeBtn =
     "shrink-0 rounded-md p-1 text-foreground-muted hover:bg-surface-muted hover:text-foreground";
-
-  if (backendDown) {
-    return (
-      <div role="alert" className={`${banner} border-danger/40 bg-surface text-foreground`}>
-        <WifiOff className="h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
-        <p className="min-w-0 flex-1">{t("pwa.backendDown")}</p>
-        <button type="button" className={primaryBtn} onClick={() => void checkHealth()}>
-          {t("pwa.backendRetry")}
-        </button>
-      </div>
-    );
-  }
 
   if (updateWaiting) {
     return (

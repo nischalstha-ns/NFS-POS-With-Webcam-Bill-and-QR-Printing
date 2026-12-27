@@ -28,6 +28,7 @@ import { FeaturesTab } from "./FeaturesTab";
 import { IntegrationsTab } from "./IntegrationsTab";
 import { UpdatesTab } from "./UpdatesTab";
 import { VerifactuTab } from "./VerifactuTab";
+import { BackendTab } from "./BackendTab";
 import { verifactuAvailable } from "@/lib/region";
 import { useRovingNavigation } from "@/hooks/useKeyboard";
 
@@ -43,6 +44,7 @@ const TABS = [
   "Branches",
   "Reference Data",
   "Integrations",
+  "Backend",
   "VERI*FACTU",
   "Password",
   "Staff",
@@ -62,6 +64,7 @@ const TAB_LABELS: Record<Tab, TranslationKey> = {
   Branches: "settings.tabs.branches",
   "Reference Data": "settings.tabs.referenceData",
   Integrations: "settings.tabs.integrations",
+  Backend: "settings.tabs.backend",
   "VERI*FACTU": "settings.tabs.verifactu",
   Password: "settings.tabs.password",
   Staff: "settings.tabs.staff",
@@ -147,6 +150,7 @@ export default function SettingsPage() {
       {tab === "Branches" && <SyncTab />}
       {tab === "Reference Data" && <ReferenceDataTab />}
       {tab === "Integrations" && <IntegrationsTab />}
+      {tab === "Backend" && <BackendTab />}
       {tab === "VERI*FACTU" && (verifactuAvailable(settings) ? <VerifactuTab /> : <p className="max-w-2xl text-sm text-foreground-muted">VERI*FACTU applies only to shops in Spain, which invoice in euros. Set the shop currency to EUR under Company to use it.</p>)}
       {tab === "Password" && <PasswordTab />}
       {tab === "Staff" && <UsersPanel />}
