@@ -150,8 +150,9 @@ identifier to find the sale and warranty status.
 
 ## 7. Back up and update
 
-For Docker Compose and CasaOS installations, app data is kept in persistent
-Docker storage. Back up that data regularly. To update a manual Compose
+For Docker Compose installations, app data is kept in the visible `data/`
+folder inside the project folder (CasaOS: its AppData folder). Back up by
+copying that folder regularly; restore by replacing it while stopped. To update a manual Compose
 installation, run `docker compose pull` followed by `docker compose up -d`;
 the in-product updater is also available when an update is published. Keep a
 backup before updating.

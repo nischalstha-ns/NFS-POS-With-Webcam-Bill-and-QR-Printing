@@ -69,8 +69,10 @@ fi
 
 # --- 2. Build the images and start the stack --------------------------------
 # The SQLite database and the auto-generated session secret persist in the
-# `nodedr-pos_data` Docker volume (declared in docker-compose.yml), which
-# Compose creates automatically — nothing to set up on the host for this.
+# visible ./data folder in this project (bind-mounted by
+# docker-compose.yml). Existing installs on the old named Docker volume are
+# migrated into ./data first (one-time, never overwrites).
+bash scripts/migrate-data-volume.sh
 echo "Building nfs-pos images and starting the stack (this can take a few minutes on first run)..."
 docker compose up -d --build
 

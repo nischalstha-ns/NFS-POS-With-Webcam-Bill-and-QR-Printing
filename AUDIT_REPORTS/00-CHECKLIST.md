@@ -166,3 +166,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 ## POS step-wise Enter (2026-12-27)
 - [x] 56. Enter step-wise 1 Products -> 2 Cart -> 3 Payment -> 4 Confirm; empty-cart Enter hint only, never payment/review; Backspace/Esc back one step; step indicator + per-step hints; frontend 159/159 + tsc + build — `42-pos-stepwise-enter.md`
 - [ ] Real browser/scanner check on shop device — NOT TESTED
+
+## Visible data folder (2026-12-27)
+- [x] 57. ./data bind mount replaces named volume; entrypoint chown+drop-privileges via NFS_POS_UID/GID; launchers auto-migrate old volume (never overwrite, idempotent); data/ gitignored; backup=copy folder — `43-visible-data-folder.md`
+- [ ] Real Docker migration + USB printing as non-root on shop device — NOT TESTED

@@ -111,7 +111,7 @@ A real test suite is a good first contribution if you want one.
 
 ```
 nfs-pos/
-├── docker-compose.yml         # declares the nodedr-pos_data named volume
+├── docker-compose.yml         # bind-mounts ./data (visible shop data folder)
 ├── install.sh                 # one-command Docker install/upgrade
 ├── docs/screenshots/          # README images
 ├── packaging/                 # macOS app (.dmg) build + shared tray helper

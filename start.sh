@@ -162,6 +162,8 @@ if [ ! -f .env ]; then
 UPDATER_TOKEN=${TOKEN}
 UPDATE_CHECK_ENABLED=false
 HOST_PORT=1994
+NFS_POS_UID=$(id -u)
+NFS_POS_GID=$(id -g)
 EOF
   chmod 600 .env 2>/dev/null || true
   unset TOKEN
@@ -173,6 +175,16 @@ else
     echo "    (see .env.example), or delete .env and re-run ./start.sh."
   fi
 fi
+
+# Host ids so files in the visible ./data folder stay owned by you, not
+# root (backend entrypoint chowns + drops privileges). Added once.
+if ! grep -qE '^NFS_POS_UID=' .env; then
+  printf 'NFS_POS_UID=%s\nNFS_POS_GID=%s\n' "$(id -u)" "$(id -g)" >> .env
+fi
+
+# --- 2b. Visible data folder: migrate old Docker volume into ./data -------
+# One-time, idempotent, never overwrites an existing ./data/pos.db.
+DOCKER_BIN="${DOCKER[*]}" bash scripts/migrate-data-volume.sh
 
 # --- 3. Low-end detection: <=3 GB RAM uses the low-end profile -------------
 COMPOSE_FILES=(-f docker-compose.yml)

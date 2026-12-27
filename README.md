@@ -314,8 +314,9 @@ identifier to find its sale and warranty status.
 
 ### Back up and update
 
-Docker Compose and CasaOS installations store app data in persistent Docker
-storage. Back it up regularly. Use the in-product updater when an update is
+Docker Compose installations keep app data in the visible `data/` folder
+inside the project folder; CasaOS keeps it in its AppData folder. Back it
+up regularly (copy the folder). Use the in-product updater when an update is
 available, or update a manual Compose installation with
 `docker compose pull && docker compose up -d`. See [Backing up your data](#backing-up-your-data)
 and [Updating](#updating) for details.
@@ -529,8 +530,8 @@ Security review: [docs/SECURITY-AUDIT.md](docs/SECURITY-AUDIT.md).
 └──────────────────────┘   (internal Docker network)      └──────────┬───────────┘
                                                                       │
                                                                       ▼
-                                                        SQLite (nodedr-pos_data)
-                                                        (named Docker volume)
+                                                        SQLite (./data/pos.db)
+                                                        (visible project folder)
 ```
 
 Receipts print through the browser's own print dialog (a hidden iframe that
@@ -564,7 +565,7 @@ updated independently.
 | Frontend   | Next.js (App Router), React, TypeScript, Tailwind CSS     |
 | Data layer | TanStack Query, react-hook-form + Zod                    |
 | Backend    | Node.js, Express, Zod validation, helmet, rate limiting   |
-| Database   | SQLite via Prisma ORM (`better-sqlite3` driver adapter), persisted in a Docker volume |
+| Database   | SQLite via Prisma ORM (`better-sqlite3` driver adapter), persisted in the visible `./data` project folder |
 | Auth       | bcrypt hashing, HttpOnly JWT cookie, admin/cashier roles   |
 | API access | Browser → Next.js (:1994) → server-side `/api` proxy → backend |
 | Hardware   | Browser print dialog + `pdfkit` for receipts; a custom React hook for the barcode scanner |
@@ -608,9 +609,10 @@ cd nfs-pos
 #    First run takes a few minutes; later runs are cached and fast.
 docker compose build
 
-# 3. Start both containers in the background. Compose automatically
-#    creates the named volume declared in docker-compose.yml
-#    (nodedr-pos_data) the first time this runs.
+# 3. Start both containers in the background. Shop data lives in the
+#    visible ./data folder in this project (created automatically; an
+#    existing install's old Docker volume is migrated into it by
+#    start.sh / NFS-POS.bat).
 docker compose up -d
 
 # 4. (optional) Watch the logs until you see "listening on port 4000"
@@ -627,11 +629,16 @@ Then open **http://localhost:1994**. The first launch walks you through:
 2. **Shop setup** — shop name, address, currency symbol, low-stock threshold.
 3. You're dropped onto the dashboard, ready to add products and sell.
 
-All data (the SQLite database and the auto-generated session secret) lives
-in the **`nodedr-pos_data` Docker volume**, not inside the containers, so it
+All data (the SQLite database `pos.db`, the auto-generated session
+secret, product photos and payment QRs) lives in the **`data/` folder
+inside this project folder** — open it any time, no Docker digging. It
 survives `docker compose down`, container recreation, and image rebuilds.
-It's only removed if you explicitly delete it (see
-[Resetting](#resetting--clearing-data) below).
+It's only removed if you delete that folder yourself (see
+[Resetting](#resetting--clearing-data) below). Older installs kept data in
+a Docker named volume (`<project>_data`); `start.sh` / `NFS-POS.bat`
+copy it into `./data` automatically on the next launch (the volume is
+kept untouched as a fallback) and never overwrite an existing
+`./data/pos.db`.
 
 Want the web UI on a different port, or to deploy somewhere other than
 `localhost`? Copy `.env.example` to `.env` and set values there —
@@ -1147,23 +1154,25 @@ docker compose up -d --build
 ```
 
 Your data is safe across updates — the SQLite database and session secret
-live in the `nodedr-pos_data` Docker volume, entirely separate from the
+live in the `./data` folder in this project, entirely separate from the
 container filesystem, so rebuilding or recreating containers never touches
-them. Run `docker volume ls` to see it.
+them.
 
 ## Backing up your data
 
-The database lives inside a Docker-managed volume rather than a plain host
-folder, so back it up via a throwaway container that mounts the volume
-read-only and copies the file out:
+All shop data is in the `data/` folder in this project. **Backup = copy
+that folder** (stop the stack first for a perfectly consistent copy, or
+copy while running — SQLite WAL makes a live copy almost always fine):
 
 ```bash
-docker run --rm -v nodedr-pos_data:/data:ro -v "$PWD":/backup alpine \
-  cp /data/pos.db /backup/pos-backup-$(date +%Y%m%d).db
+docker compose down                 # optional, for a clean copy
+cp -r data "data-backup-$(date +%Y%m%d)"
+docker compose up -d
 ```
 
-That drops a timestamped copy of `pos.db` in your current directory on the
-host.
+On Windows, just copy the `data` folder in Explorer. **Restore = replace
+the `data` folder** with your backup copy while the stack is stopped,
+then start again. Keep a copy off the machine (USB/cloud) regularly.
 
 ## Resetting / clearing data
 
@@ -1172,18 +1181,18 @@ go through onboarding again — useful after testing, or to start a real shop
 from a clean slate:
 
 ```bash
-# 1. Stop the stack AND remove the named volume (the -v is what deletes
-#    the database and session secret; without it, `down` only removes
-#    the containers and your data is untouched).
-docker compose down -v
+# 1. Stop the stack.
+docker compose down
 
-# 2. Start back up — a fresh volume is created automatically and
-#    you'll land on the onboarding wizard again.
+# 2. Delete (or rename, to keep a fallback) the data folder. This is what
+#    deletes the database and session secret; `docker compose down -v`
+#    alone no longer touches shop data.
+mv data data-old
+
+# 3. Start back up — a fresh empty data folder is created and you'll land
+#    on the onboarding wizard again.
 docker compose up -d
 ```
-
-To remove the volume without also touching the containers:
-`docker volume rm nodedr-pos_data` (stack must be stopped first).
 
 If you only want to clear the *catalog and sales history* but keep your
 admin login and shop settings, don't delete the files — instead delete
@@ -1194,7 +1203,7 @@ current admin-account-preserving "factory reset" endpoint.
 
 ```
 nfs-pos/
-├── docker-compose.yml         # declares the nodedr-pos_data named volume
+├── docker-compose.yml         # bind-mounts ./data (visible shop data folder)
 ├── docs/screenshots/          # README images
 ├── casaos/                    # CasaOS/ZimaOS app store manifest + assets — see casaos/README.md
 ├── packaging/                 # optional desktop tray helper

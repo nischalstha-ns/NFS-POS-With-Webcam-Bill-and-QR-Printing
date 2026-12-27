@@ -154,6 +154,38 @@ if exist ".env" (
   for /f "tokens=1,2 delims==" %%a in ('findstr /b /i "HOST_PORT=" ".env" 2^>nul') do set "PORT=%%b"
 )
 
+rem --- 5b. Visible data folder: migrate old Docker volume into .\data -----
+rem One-time, idempotent, never overwrites an existing data\pos.db. The old
+rem volume is kept untouched as a backup.
+if not exist "data" mkdir "data"
+if exist "data\pos.db" goto data_ready
+set "OLD_VOL="
+for %%v in (nfs-pos_data nodedr-pos_data) do (
+  if not defined OLD_VOL (
+    docker volume inspect %%v >nul 2>nul
+    if not errorlevel 1 set "OLD_VOL=%%v"
+  )
+)
+if not defined OLD_VOL goto data_ready
+set "HELPER=alpine:latest"
+docker image inspect nfs-pos-backend:latest >nul 2>nul
+if not errorlevel 1 set "HELPER=nfs-pos-backend:latest"
+docker run --rm -v %OLD_VOL%:/from:ro %HELPER% test -f /from/pos.db >nul 2>nul
+if errorlevel 1 goto data_ready
+echo Found your existing shop data in Docker volume %OLD_VOL%.
+echo Copying it into the visible data folder ^(volume kept as backup^)...
+docker stop nfs-pos-backend >nul 2>nul
+docker run --rm -v %OLD_VOL%:/from:ro -v "%CD%\data:/to" %HELPER% sh -c "cp -a /from/. /to/"
+if exist "data\pos.db" (
+  echo [OK] Shop data copied to .\data - back up by copying that folder.
+) else (
+  echo [X] Copy did not produce data\pos.db. Data is still safe in the volume.
+  echo     Check disk space, then double-click NFS-POS.bat again.
+  pause
+  exit /b 1
+)
+:data_ready
+
 rem --- 6. Start the stack (builds images on first run) ----------------------
 echo Starting NFS-POS... ^(first run downloads/builds and can take a few minutes^)
 docker compose %COMPOSE_FILES% up -d --build

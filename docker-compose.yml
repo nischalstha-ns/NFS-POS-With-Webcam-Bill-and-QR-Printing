@@ -49,20 +49,27 @@ services:
       # 2 when Caddy (--profile https) or a Cloudflare Tunnel sits in front of the frontend.
       TRUST_PROXY_HOPS: "${TRUST_PROXY_HOPS:-1}"
       UPDATER_TOKEN: "${UPDATER_TOKEN:-}"
+      # Host user ids so files in the bind-mounted ./data folder stay owned
+      # by you, not root (start.sh writes these to .env on Linux/macOS;
+      # unset = container runs as root, the historical behaviour).
+      NFS_POS_UID: "${NFS_POS_UID:-0}"
+      NFS_POS_GID: "${NFS_POS_GID:-0}"
     # The backend is intentionally NOT published to the host. It's reachable
     # only over the internal Docker network via the frontend's /api proxy,
     # which keeps the API off the LAN and shrinks the attack surface. To hit
     # it directly for debugging, temporarily add `ports: ["4000:4000"]`.
     expose:
       - "4000"
-    # Named, Docker-managed volume — persists the SQLite database and the
-    # auto-generated session secret independently of the container
-    # lifecycle. Survives `docker compose down`, image rebuilds, and
-    # `docker compose up --build`; only `docker compose down -v` (or
-    # `docker volume rm nodedr-pos_data`) removes it. See README > Backing
-    # up / resetting data.
+    # Visible data folder: the SQLite database, session secret, product
+    # photos and payment QRs live in ./data in this project folder, so you
+    # can see, copy and back them up without digging into Docker volumes.
+    # Survives `docker compose down`, image rebuilds and updates; deleting
+    # the ./data folder is what resets the shop. Existing installs that
+    # used the old named volume are migrated into ./data automatically by
+    # start.sh / NFS-POS.bat (scripts/migrate-data-volume.sh). See
+    # README > Backing up your data.
     volumes:
-      - data:/app/data
+      - ./data:/app/data
       # Direct-USB thermal printing (see backend/src/lib/escposUsb.js) needs
       # the backend to see the host's USB device nodes. Bind-mounting the
       # whole /dev/bus/usb tree (not `devices:` with a literal path, which
@@ -112,7 +119,7 @@ services:
   # Settings > Updates > "Update now" (admin + password confirm), the backend
   # tells it which published version to move to; it pulls that exact version of
   # the backend and frontend images and recreates those two containers with
-  # the same settings (data volume untouched, rolled back if it fails). It
+  # the same settings (./data folder untouched, rolled back if it fails). It
   # needs the Docker socket, which is why this is its own container on the
   # internal network (no published port) instead of privilege handed to the
   # POS backend.
@@ -201,5 +208,4 @@ services:
       - frontend
 
 volumes:
-  data:
   caddy_data:

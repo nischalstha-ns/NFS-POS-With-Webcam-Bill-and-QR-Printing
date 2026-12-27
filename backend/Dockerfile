@@ -34,7 +34,7 @@ FROM node:24-alpine AS runtime
 # packages installed (no compiler, no libusb-dev) and requiring it
 # successfully. libusb itself is statically linked into the addon, so no
 # separate libusb runtime package is needed.
-RUN apk add --no-cache openssl eudev-libs libstdc++
+RUN apk add --no-cache openssl eudev-libs libstdc++ su-exec
 # node:24-alpine ships a global npm/npx/corepack that this stage never uses
 # (CMD below calls the local prisma binary directly) — but npm vendors its
 # own internal copies of tar/brace-expansion/undici, and those specific
@@ -52,6 +52,8 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/package.json /app/prisma.config.js ./
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/src ./src
+COPY docker-entrypoint.sh ./docker-entrypoint.sh
+RUN chmod +x ./docker-entrypoint.sh
 
 EXPOSE 4000
 
@@ -59,4 +61,7 @@ EXPOSE 4000
 # to this same local binary since prisma is present in node_modules/.bin;
 # see the removal note above), just invoked directly so it works with npm
 # gone from the image.
+# Entrypoint chowns the bind-mounted ./data to the host user and drops
+# privileges when NFS_POS_UID/GID are set (see docker-entrypoint.sh).
+ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["sh", "-c", "node node_modules/.bin/prisma migrate deploy && node src/server.js"]
