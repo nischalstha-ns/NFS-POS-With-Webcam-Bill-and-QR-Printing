@@ -170,3 +170,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 ## Visible data folder (2026-12-27)
 - [x] 57. ./data bind mount replaces named volume; entrypoint chown+drop-privileges via NFS_POS_UID/GID; launchers auto-migrate old volume (never overwrite, idempotent); data/ gitignored; backup=copy folder — `43-visible-data-folder.md`
 - [ ] Real Docker migration + USB printing as non-root on shop device — NOT TESTED
+
+## POS UI redesign (2026-12-27)
+- [x] 58. Three-column POS: center search/cart independent scroll, sticky resizable (drag+keyboard 300-560px) collapsible right checkout sidebar, drawer below lg, collapsible Customer/Exchange/Discount/Payment sections, sticky Grand Total footer, per-user persisted layout; layout only, logic untouched; frontend 167/167 + tsc + build — `44-pos-ui-redesign.md`
+- [ ] Real browser visual check desktop/tablet/mobile — NOT TESTED

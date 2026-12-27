@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX } from "lucide-react";
+import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
@@ -28,6 +28,9 @@ import { productImageSrc } from "@/lib/productImage";
 import { PaymentReview } from "@/components/pos/PaymentReview";
 import { PaymentStep } from "@/components/pos/PaymentStep";
 import { CheckoutSteps } from "@/components/pos/CheckoutSteps";
+import { CheckoutSidebar, CheckoutSection } from "@/components/pos/CheckoutSidebar";
+import { DEFAULT_LAYOUT_PREFS, layoutStorageKey, parseLayoutPrefs, serializeLayoutPrefs, toggleSection, type CheckoutSectionId, type PosLayoutPrefs } from "@/lib/posLayout";
+import { useMe } from "@/hooks/useAuth";
 import { resolveScan } from "@/lib/scanResolve";
 import { readScaleKg, scaleSupported } from "@/lib/scale";
 import { SerialPrompt } from "@/components/pos/SerialPrompt";
@@ -104,6 +107,25 @@ export default function PosPage() {
   const reviewVisible = isReviewState(checkoutState) || checkoutState === "PAYMENT_PROCESSING";
   const paymentVisible = isPaymentState(checkoutState);
   const currentStep = checkoutStep(checkoutState);
+  // Checkout sidebar layout prefs (audit 44): width/collapsed/sections,
+  // persisted per user. Layout only — never touches checkout state.
+  const { data: me } = useMe();
+  const [layout, setLayout] = useState<PosLayoutPrefs>(DEFAULT_LAYOUT_PREFS);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const layoutReadyRef = useRef(false);
+  useEffect(() => {
+    if (!me) return;
+    queueMicrotask(() => {
+      setLayout(parseLayoutPrefs(localStorage.getItem(layoutStorageKey(me.id))));
+      layoutReadyRef.current = true;
+    });
+  }, [me]);
+  useEffect(() => {
+    if (layoutReadyRef.current && me)
+      localStorage.setItem(layoutStorageKey(me.id), serializeLayoutPrefs(layout));
+  }, [layout, me]);
+  const toggleCheckoutSection = (id: CheckoutSectionId) =>
+    setLayout((prev) => ({ ...prev, sections: toggleSection(prev.sections, id) }));
   // Shown when Enter is pressed with an empty cart: never opens payment.
   const [emptyHint, setEmptyHint] = useState(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -917,7 +939,9 @@ export default function PosPage() {
   const maxRedeemable = customer && shop?.loyaltyEnabled ? customer.loyaltyPoints : 0;
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col lg:h-[calc(100dvh-7.6rem)] lg:flex-row lg:overflow-hidden">
+      {/* Center workspace: search + cart, scrolls independently on desktop */}
+      <div className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-1 lg:pr-5">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-foreground">{t("pos.title")}</h1>
@@ -1111,8 +1135,7 @@ export default function PosPage() {
         </p>
       )}
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-        <Card className="p-5 lg:col-span-2">
+        <Card className="p-5">
           <div className="mb-4 flex items-center justify-between gap-2">
             <h2 className="text-base font-semibold text-foreground">{t("pos.cart")}</h2>
             {(draftRestored || cart.length > 0) && (
@@ -1151,7 +1174,7 @@ export default function PosPage() {
               Enter add without a mouse, Esc clears. Empty query shows
               frequent/recent suggestions. */}
           <div
-            className="relative mb-1.5"
+            className="sticky top-0 z-20 mb-1.5 bg-surface pb-2 pt-1"
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                 setSearchFocused(false);
@@ -1262,10 +1285,16 @@ export default function PosPage() {
           <p className="mb-4 text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
 
           {cart.length === 0 ? (
-            <p className="py-10 text-center text-sm text-foreground/50">{t("pos.cartEmpty")}</p>
+            <div className="flex flex-col items-center gap-2 py-12 text-center">
+              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
+                <ShoppingCart className="h-7 w-7" aria-hidden="true" />
+              </span>
+              <p className="text-sm font-medium text-foreground">{t("pos.cartEmpty")}</p>
+              <p className="max-w-sm text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
+            </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-max text-left text-sm">
+              <table className="w-full min-w-[540px] text-left text-sm">
                 <thead>
                   <tr className="text-xs uppercase text-foreground/50">
                     <th className="py-2 pr-4">{t("pos.colItem")}</th>
@@ -1286,10 +1315,20 @@ export default function PosPage() {
                       aria-label={t("pos.cartLineAria", { name: item.product.name, quantity: item.quantity })}
                       onFocus={() => setCartFocusIdx(idx)}
                       onKeyDown={(e) => onCartKeyDown(e, item, idx)}
-                      className="outline-none focus-visible:bg-brand-soft focus-visible:shadow-[inset_3px_0_0_var(--brand)]"
+                      className="outline-none transition-colors hover:bg-surface-muted focus-visible:bg-brand-soft focus-visible:shadow-[inset_3px_0_0_var(--brand)]"
                     >
                       <td className="py-2.5 pr-4 font-medium text-foreground">
-                        {item.product.name}
+                        <span className="flex items-center gap-2.5">
+                          {productImageSrc(item.product.imageFile) ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img src={productImageSrc(item.product.imageFile)!} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
+                          ) : (
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface-muted text-foreground/30">
+                              <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+                            </span>
+                          )}
+                          <span>{item.product.name}</span>
+                        </span>
                         {item.variant && (
                           <span className="ml-1.5 rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">
                             {variantLabel(item.variant)}
@@ -1408,10 +1447,96 @@ export default function PosPage() {
             </div>
           )}
         </Card>
+      </div>
 
-        <div className="flex flex-col gap-4">
-          <Card className="flex flex-col gap-3 p-5">
-            <h2 className="text-base font-semibold text-foreground">{t("pos.customer")}</h2>
+      <CheckoutSidebar
+        width={layout.width}
+        onWidthChange={(width) => setLayout((prev) => ({ ...prev, width }))}
+        collapsed={layout.collapsed}
+        onCollapsedChange={(collapsed) => setLayout((prev) => ({ ...prev, collapsed }))}
+        drawerOpen={drawerOpen}
+        onDrawerClose={() => setDrawerOpen(false)}
+        railTotal={money(collectTotal)}
+        footer={
+          <div className="flex flex-col gap-2 px-4 py-4">
+            <p className="text-xs text-foreground/50">
+              {t("pos.itemsCount", { count: cart.reduce((n, i) => n + i.quantity, 0) })} · {paymentMethod === "SPLIT" ? t("pos.splitPayment") : methodLabel(paymentMethod)}
+            </p>
+            {(() => {
+              const adjusted = returnTotal > 0 || creditUse > 0 || dueToClear > 0;
+              return (
+                <>
+                  <Row label={adjusted ? t("pos.thisSale") : t("pos.subtotal")} value={money(adjusted ? quote.total : quote.subtotal)} />
+                  {!adjusted && quote.discountAmount > 0 && <Row label={t("pos.discount")} value={`- ${money(quote.discountAmount)}`} />}
+                  {!adjusted && shop?.gstEnabled && quote.taxAmount > 0 && <Row label={t("pos.gstIncluded")} value={money(quote.taxAmount)} />}
+                  {!adjusted && quote.loyaltyDiscount > 0 && <Row label={t("pos.loyalty")} value={`- ${money(quote.loyaltyDiscount)}`} />}
+                  {returnTotal > 0 && <Row label={t("pos.returns")} value={`- ${money(returnTotal)}`} />}
+                  {creditUse > 0 && <Row label={t("pos.storeCreditUsed")} value={`- ${money(creditUse)}`} />}
+                  {/* Show what will ACTUALLY clear given the tender so far
+                      (duePaidFinal), not the intended amount (dueToClear) —
+                      on a cash bill that's still short, the due hasn't been
+                      funded yet, and claiming it's cleared here is exactly
+                      what made cashiers think a due had been paid when the
+                      backend correctly left it standing. */}
+                  {dueToClear > 0 && (
+                    <Row
+                      label={duePaidFinal < dueToClear ? t("pos.dueNeedsFull") : t("pos.previousDueCleared")}
+                      value={money(duePaidFinal)}
+                    />
+                  )}
+                </>
+              );
+            })()}
+            <div className="my-1 border-t border-border" />
+            {refundValue > 0 ? (
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-warning">{t("pos.refundLabel", { mode: refundMode === "CREDIT" ? t("pos.storeCredit") : t("pos.cash") })}</span>
+                <span className="tabular text-2xl font-bold text-warning">{money(refundValue)}</span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-foreground/70">
+                  {returnTotal > 0 || creditUse > 0 || dueToClear > 0 ? t("pos.toCollect") : t("pos.grandTotal")}
+                </span>
+                <span className="tabular text-2xl font-bold text-foreground">{money(collectTotal)}</span>
+              </div>
+            )}
+            {paymentMethod === "CASH" && Number(amountPaid) > 0 && changeDue > 0 && (
+              <Row label={t("pos.change")} value={money(changeDue)} />
+            )}
+            {shortNow > 0 && (
+              <p className={`rounded-lg px-3 py-2 text-xs font-medium ${customer ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger"}`}>
+                {customer
+                  ? t("pos.shortWithCustomer", { amount: money(shortNow), name: customer.name })
+                  : t("pos.shortNoCustomer", { amount: money(shortNow) })}
+              </p>
+            )}
+            {shop?.loyaltyEnabled && customer && quote.pointsEarned > 0 && (
+              <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
+            )}
+            <Button
+              onClick={advanceCheckout}
+              disabled={isCheckingOut}
+              className="mt-2 w-full py-3 text-base"
+            >
+              {isCheckingOut
+                ? t("pos.processing")
+                : refundValue > 0 && cart.length === 0
+                  ? t("pos.processReturn")
+                  : cart.length === 0 && returnLines.length === 0 && dueToClear > 0
+                    ? t("pos.collectDue")
+                    : t("pos.finalizeSale")}
+            </Button>
+          </div>
+        }
+      >
+        <CheckoutSection
+          id="customer"
+          title={<><User className="h-4 w-4 text-brand" aria-hidden="true" />{t("pos.customer")}</>}
+          badge={customer ? <span className="max-w-28 truncate rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">{customer.name}</span> : undefined}
+          open={layout.sections.customer}
+          onToggle={() => toggleCheckoutSection("customer")}
+        >
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <Field
@@ -1473,19 +1598,20 @@ export default function PosPage() {
             {shop?.gstEnabled && (
               <Field label={t("pos.customerGstin")} value={gstin} maxLength={15} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="22AAAAA0000A1Z5" />
             )}
-          </Card>
+        </CheckoutSection>
 
           {/* Exchange / returns — highlighted: a first-class checkout flow,
               not a buried option. Returned items net against the cart on
               this same bill; the difference is paid, refunded, kept as
               store credit, or left as due (server-computed). */}
-          <Card className="flex flex-col gap-3 border-2 border-brand/50 bg-brand/5 p-5">
-            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand text-brand-foreground">
-                <Repeat className="h-4 w-4" aria-hidden="true" />
-              </span>
-              {t("pos.exchangeTitle")}
-            </h2>
+        <CheckoutSection
+          id="exchange"
+          accent
+          title={<><span className="flex h-6 w-6 items-center justify-center rounded-md bg-brand text-brand-foreground"><Repeat className="h-3.5 w-3.5" aria-hidden="true" /></span>{t("pos.exchangeTitle")}</>}
+          badge={returnLines.length > 0 ? <span className="rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning">- {money(returnTotal)}</span> : undefined}
+          open={layout.sections.exchange}
+          onToggle={() => toggleCheckoutSection("exchange")}
+        >
             <p className="-mt-1 text-xs leading-snug text-foreground-muted">{t("pos.exchangeHint")}</p>
             <ReturnPanel
               sym={sym}
@@ -1574,11 +1700,15 @@ export default function PosPage() {
                 </div>
               </div>
             )}
-          </Card>
+        </CheckoutSection>
 
-          {/* Discount + payment */}
-          <Card className="flex flex-col gap-3 p-5">
-            <h2 className="text-base font-semibold text-foreground">{t("pos.discount")}</h2>
+        <CheckoutSection
+          id="discount"
+          title={<><Percent className="h-4 w-4 text-brand" aria-hidden="true" />{t("pos.discount")}</>}
+          badge={discountType && discountValue > 0 ? <span className="rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-semibold text-success">- {money(quote.discountAmount)}</span> : undefined}
+          open={layout.sections.discount}
+          onToggle={() => toggleCheckoutSection("discount")}
+        >
             <div className="flex gap-2">
               <select
                 aria-label={t("pos.discountTypeAria")}
@@ -1603,7 +1733,14 @@ export default function PosPage() {
               />
             </div>
 
-            <h2 className="mt-2 text-base font-semibold text-foreground">{t("pos.payment")}</h2>
+        </CheckoutSection>
+        <CheckoutSection
+          id="payment"
+          title={<><Wallet className="h-4 w-4 text-brand" aria-hidden="true" />{t("pos.payment")}</>}
+          badge={<span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">{paymentMethod === "SPLIT" ? t("pos.splitPayment") : methodLabel(paymentMethod)}</span>}
+          open={layout.sections.payment}
+          onToggle={() => toggleCheckoutSection("payment")}
+        >
             <div ref={paymentGroupNavRef} onKeyDown={paymentGroupNavKeyDown} role="group" aria-label={t("pos.payment")} className="flex flex-wrap gap-2">
               {([...tenderMethods, "SPLIT"] as PaymentMethod[]).map((m) => (
                 <button
@@ -1715,77 +1852,24 @@ export default function PosPage() {
                 </Button>
               </div>
             )}
-          </Card>
+        </CheckoutSection>
+      </CheckoutSidebar>
 
-          <Card className="flex flex-col gap-2 p-5">
-            {(() => {
-              const adjusted = returnTotal > 0 || creditUse > 0 || dueToClear > 0;
-              return (
-                <>
-                  <Row label={adjusted ? t("pos.thisSale") : t("pos.subtotal")} value={money(adjusted ? quote.total : quote.subtotal)} />
-                  {!adjusted && quote.discountAmount > 0 && <Row label={t("pos.discount")} value={`- ${money(quote.discountAmount)}`} />}
-                  {!adjusted && shop?.gstEnabled && quote.taxAmount > 0 && <Row label={t("pos.gstIncluded")} value={money(quote.taxAmount)} />}
-                  {!adjusted && quote.loyaltyDiscount > 0 && <Row label={t("pos.loyalty")} value={`- ${money(quote.loyaltyDiscount)}`} />}
-                  {returnTotal > 0 && <Row label={t("pos.returns")} value={`- ${money(returnTotal)}`} />}
-                  {creditUse > 0 && <Row label={t("pos.storeCreditUsed")} value={`- ${money(creditUse)}`} />}
-                  {/* Show what will ACTUALLY clear given the tender so far
-                      (duePaidFinal), not the intended amount (dueToClear) —
-                      on a cash bill that's still short, the due hasn't been
-                      funded yet, and claiming it's cleared here is exactly
-                      what made cashiers think a due had been paid when the
-                      backend correctly left it standing. */}
-                  {dueToClear > 0 && (
-                    <Row
-                      label={duePaidFinal < dueToClear ? t("pos.dueNeedsFull") : t("pos.previousDueCleared")}
-                      value={money(duePaidFinal)}
-                    />
-                  )}
-                </>
-              );
-            })()}
-            <div className="my-1 border-t border-border" />
-            {refundValue > 0 ? (
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-warning">{t("pos.refundLabel", { mode: refundMode === "CREDIT" ? t("pos.storeCredit") : t("pos.cash") })}</span>
-                <span className="text-xl font-semibold text-warning">{money(refundValue)}</span>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-foreground/70">
-                  {returnTotal > 0 || creditUse > 0 || dueToClear > 0 ? t("pos.toCollect") : t("pos.grandTotal")}
-                </span>
-                <span className="text-xl font-semibold text-foreground">{money(collectTotal)}</span>
-              </div>
-            )}
-            {paymentMethod === "CASH" && Number(amountPaid) > 0 && changeDue > 0 && (
-              <Row label={t("pos.change")} value={money(changeDue)} />
-            )}
-            {shortNow > 0 && (
-              <p className={`rounded-lg px-3 py-2 text-xs font-medium ${customer ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger"}`}>
-                {customer
-                  ? t("pos.shortWithCustomer", { amount: money(shortNow), name: customer.name })
-                  : t("pos.shortNoCustomer", { amount: money(shortNow) })}
-              </p>
-            )}
-            {shop?.loyaltyEnabled && customer && quote.pointsEarned > 0 && (
-              <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
-            )}
-            <Button
-              onClick={advanceCheckout}
-              disabled={isCheckingOut}
-              className="mt-2 w-full"
-            >
-              {isCheckingOut
-                ? t("pos.processing")
-                : refundValue > 0 && cart.length === 0
-                  ? t("pos.processReturn")
-                  : cart.length === 0 && returnLines.length === 0 && dueToClear > 0
-                    ? t("pos.collectDue")
-                    : t("pos.finalizeSale")}
-            </Button>
-          </Card>
-        </div>
-      </div>
+      {/* Small screens: checkout panel is a drawer; this bar opens it and
+          always shows the total above the bottom navigation. */}
+      <button
+        type="button"
+        onClick={() => setDrawerOpen(true)}
+        aria-haspopup="dialog"
+        aria-expanded={drawerOpen}
+        className="fixed inset-x-4 bottom-20 z-30 flex items-center justify-between gap-3 rounded-2xl bg-brand px-5 py-3.5 text-brand-foreground shadow-2xl transition-transform active:scale-[0.99] lg:hidden"
+      >
+        <span className="flex items-center gap-2 text-sm font-semibold">
+          <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+          {t("pos.openCheckout")}
+        </span>
+        <span className="tabular text-base font-bold">{money(refundValue > 0 ? refundValue : collectTotal)}</span>
+      </button>
     </div>
   );
 }
