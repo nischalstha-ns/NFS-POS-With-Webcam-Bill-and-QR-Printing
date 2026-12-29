@@ -158,7 +158,7 @@ function buildReceiptHtml({ shop, invoice, copy = false }) {
       ${esc(shop.address1)}${shop.address2 ? `, ${esc(shop.address2)}` : ''}<br>
       ${[shop.city, shop.state].filter(Boolean).map(esc).join(', ')}
       ${shop.phone ? `<br>Ph: ${esc(shop.phone)}` : ''}
-      ${es && shop.vfNif ? `<br>NIF: ${esc(shop.vfNif)}` : bill.isNepal && bill.sellerPan ? `<br>${esc(bill.sellerPanLabel)}: ${esc(bill.sellerPan)}` : shop.gstEnabled && shop.gstNumber ? `<br>GSTIN: ${esc(shop.gstNumber)}` : ''}
+      ${es && shop.vfNif ? `<br>NIF: ${esc(shop.vfNif)}` : ''}${!es && bill.sellerPan ? `<br>${esc(bill.sellerPanLabel)}: ${esc(bill.sellerPan)}` : ''}${!es && !bill.isNepal && shop.gstEnabled && shop.gstNumber ? `<br>GSTIN: ${esc(shop.gstNumber)}` : ''}
     </p>
     ${bill.isNepal ? `<p class="center" style="font-weight:700;font-size:13px">${esc(bill.titleEn)} / ${esc(bill.titleNe)}</p>` : ''}
     ${bill.cancelled ? `<p class="center" style="font-weight:700;font-size:14px;border:2px solid #111;padding:2px">CANCELLED${invoice.cancelReason ? ` — ${esc(invoice.cancelReason)}` : ''}</p>` : ''}

@@ -1106,6 +1106,9 @@ export default function PosPage() {
             <ScanBarcode className="h-4 w-4" aria-hidden="true" />
             {t("pos.subtitle")}
           </p>
+          {shop && !shop.panNumber && !shop.vfEnabled && (
+            <p role="alert" className="mt-1 text-xs font-medium text-warning">{t("pos.panNotSet")}</p>
+          )}
         </div>
         <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" variant="secondary" onClick={() => setDisplayLinkOpen(true)}>

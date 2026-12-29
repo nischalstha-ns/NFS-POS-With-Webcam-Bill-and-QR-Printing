@@ -51,7 +51,8 @@ function estimateHeight({ shop, invoice, copy = false }) {
   if ([shop.address1, shop.address2].filter(Boolean).join(', ')) h += 10;
   if ([shop.city, shop.state].filter(Boolean).join(', ')) h += 10;
   if (shop.phone) h += 10;
-  if ((es && shop.vfNif) || (shop.gstEnabled && shop.gstNumber)) h += 10;
+  if ((es && shop.vfNif) || (!es && bill.sellerPan) || (!es && !bill.isNepal && shop.gstEnabled && shop.gstNumber)) h += 10;
+  if (!es && !bill.isNepal && bill.sellerPan && shop.gstEnabled && shop.gstNumber) h += 10; // legacy GSTIN + PAN both print
   if (bill.isNepal) h += 44; // title + PAN + BS date + buyer/payment lines (generous)
   if (bill.copy || bill.cancelled) h += 14;
   h += 12; // spacer + rule
@@ -113,8 +114,11 @@ function buildReceiptPdf({ shop, invoice, copy = false }) {
     if (cityState) doc.text(cityState, { align: 'center' });
     if (shop.phone) doc.text(`Ph: ${shop.phone}`, { align: 'center' });
     if (es && shop.vfNif) doc.text(`NIF: ${shop.vfNif}`, { align: 'center' });
-    else if (bill.isNepal && bill.sellerPan) doc.text(`${bill.sellerPanLabel} ${bill.sellerPan}`, { align: 'center' });
-    else if (shop.gstEnabled && shop.gstNumber) doc.text(`GSTIN: ${shop.gstNumber}`, { align: 'center' });
+    // Seller PAN/VAT prints whenever configured (snapshot or settings),
+    // independent of billing mode; GSTIN only on legacy (non-Nepal) bills,
+    // so the two never duplicate each other.
+    if (!es && bill.sellerPan) doc.text(`${bill.sellerPanLabel} ${bill.sellerPan}`, { align: 'center' });
+    if (!es && !bill.isNepal && shop.gstEnabled && shop.gstNumber) doc.text(`GSTIN: ${shop.gstNumber}`, { align: 'center' });
     if (bill.isNepal) {
       // Core PDF fonts have no Devanagari glyphs — transliteration here,
       // real Devanagari on the HTML receipt.
@@ -249,6 +253,7 @@ function buildReceiptPdf({ shop, invoice, copy = false }) {
       if (invoice.dueAmount > 0) totalLine('Balance Due', formatMoney(sym, invoice.dueAmount));
     }
 
+    doc.x = doc.page.margins.left;
     if (shop.loyaltyEnabled && invoice.pointsEarned > 0) {
       doc.moveDown(0.3);
       doc.fontSize(8).text(`You earned ${invoice.pointsEarned} loyalty points!`, { align: 'center' });
@@ -277,6 +282,7 @@ function buildReceiptPdf({ shop, invoice, copy = false }) {
       doc.moveDown(1.2);
       doc.text(`Signature: ______________________${shop.signatoryName ? `  ${shop.signatoryName}` : ''}`);
     }
+    doc.x = doc.page.margins.left;
     doc.moveDown(0.5);
     rule(doc, { dashed: true });
     doc.fontSize(8).text(shop.receiptFooter || 'Thank You! Visit Again.', { align: 'center' });

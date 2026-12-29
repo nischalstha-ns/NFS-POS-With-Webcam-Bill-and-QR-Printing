@@ -60,6 +60,11 @@ function computeSale(lines, opts) {
   // its own positive taxRate keeps that rate; otherwise the standard
   // Nepal VAT rate of 13% applies.
   const vatRegistered = !!settings?.vatRegistered;
+  // Nepal PAN-only shop (valid 9-digit PAN, not VAT-registered): no VAT/GST
+  // is charged, even if the legacy gstEnabled toggle was left on — mirrors
+  // billingMode() in nepalBilling.js. Spanish vf shops are unaffected.
+  const panOnly =
+    !vatRegistered && !settings?.vfEnabled && /^[0-9]{9}$/.test(String(settings?.panNumber ?? '').trim());
 
   const effectivePrices = lines.map((l) => effectivePrice(l.product));
   // MRP-inclusive line totals — this IS what the customer pays before any
@@ -122,7 +127,7 @@ function computeSale(lines, opts) {
       ? l.product.taxRate > 0
         ? l.product.taxRate
         : 13
-      : gstEnabled
+      : gstEnabled && !panOnly
         ? l.product.taxRate || 0
         : 0;
     const taxAmount = rate > 0 ? round2(discountedBase - discountedBase / (1 + rate / 100)) : 0;

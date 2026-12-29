@@ -839,7 +839,9 @@ async function performCheckoutOnce(body, ctx = {}) {
           customerGstin: body.customerGstin || null,
           customerAddress: buyerAddress || null,
           customerPan: buyerPan || null,
-          sellerPan: mode !== 'legacy' ? settings.panNumber || null : null,
+          // Snapshot whenever a PAN is configured, independent of mode,
+          // so reprints keep the PAN even if settings change later.
+          sellerPan: settings.panNumber || null,
           isVatInvoice: mode === 'vat',
           fiscalYear,
           billSeq,

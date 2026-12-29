@@ -136,8 +136,8 @@ function buildReceiptEscPos({ shop, invoice, width = 42, copy = false }) {
   if (cityState) push(center(toPrinterText(cityState), width));
   if (shop.phone) push(center(toPrinterText(`Ph: ${shop.phone}`), width));
   if (es && shop.vfNif) push(center(toPrinterText(`NIF: ${shop.vfNif}`), width));
-  else if (bill.isNepal && bill.sellerPan) push(center(toPrinterText(`${bill.sellerPanLabel} ${bill.sellerPan}`), width));
-  else if (shop.gstEnabled && shop.gstNumber) push(center(toPrinterText(`GSTIN: ${shop.gstNumber}`), width));
+  if (!es && bill.sellerPan) push(center(toPrinterText(`${bill.sellerPanLabel} ${bill.sellerPan}`), width));
+  if (!es && !bill.isNepal && shop.gstEnabled && shop.gstNumber) push(center(toPrinterText(`GSTIN: ${shop.gstNumber}`), width));
   if (bill.isNepal) push(center(`${bill.titleEn} / ${bill.titleRoman}`, width), { bold: true });
   if (bill.cancelled) push(center('*** CANCELLED ***', width), { bold: true });
   if (bill.copy) push(center('COPY OF ORIGINAL', width), { bold: true });

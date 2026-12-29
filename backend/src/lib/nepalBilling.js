@@ -120,12 +120,22 @@ const normalizePan = (v) => String(v ?? '').trim();
 // 'pan'  -> INVOICE / बीजक, PAN only, no VAT charged
 // 'legacy' -> pre-existing GST/Spain/plain receipt behaviour, untouched
 function billingMode(shop, invoice) {
+  // Spanish VERI*FACTU shops keep their own invoice format untouched,
+  // even if a 9-digit value sits in panNumber or an old sellerPan
+  // snapshot exists — usesSpanishInvoices() governs those bills.
+  if (shop?.vfEnabled) return 'legacy';
   if (invoice && (invoice.sellerPan || invoice.isVatInvoice)) {
     return invoice.isVatInvoice ? 'vat' : 'pan';
   }
   if (!shop) return 'legacy';
   if (shop.vatRegistered) return 'vat';
-  if (isValidNepalPan(shop.panNumber) && !shop.gstEnabled) return 'pan';
+  // A valid 9-digit Nepal PAN means Nepal PAN billing, full stop.
+  // gstEnabled left on (e.g. PAN set via Company/Nepal tab while the
+  // old GST toggle stayed on) must NOT drop the shop back to legacy
+  // and silently hide the PAN from every bill — that was the bug.
+  // An Indian PAN (AAAAA9999A) never matches the 9-digit test, so
+  // Indian GST shops stay legacy exactly as before.
+  if (isValidNepalPan(shop.panNumber)) return 'pan';
   return 'legacy';
 }
 

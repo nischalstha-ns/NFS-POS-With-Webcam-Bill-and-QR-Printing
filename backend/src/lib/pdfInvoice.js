@@ -71,9 +71,10 @@ async function buildInvoicePdf({ shop, invoice, copy = false, pageSize = 'A4' })
     const contact = [shop.phone && `Ph: ${shop.phone}`, shop.email].filter(Boolean).join('  |  ');
     if (contact) doc.text(contact, { width: W * 0.6 });
     if (es && shop.vfNif) doc.text(`NIF: ${shop.vfNif}`, { width: W * 0.6 });
-    else if (bill.isNepal && bill.sellerPan) doc.text(`${bill.sellerPanLabel} ${bill.sellerPan}`, { width: W * 0.6 });
-    else if (shop.gstEnabled && shop.gstNumber) doc.text(`GSTIN: ${shop.gstNumber}`, { width: W * 0.6 });
-    if (!bill.isNepal && shop.panNumber) doc.text(`PAN: ${shop.panNumber}`, { width: W * 0.6 });
+    // Seller PAN/VAT whenever configured (invoice snapshot, else current
+    // settings — bill.sellerPan already falls back), any mode, once only.
+    if (!es && bill.sellerPan) doc.text(`${bill.sellerPanLabel} ${bill.sellerPan}`, { width: W * 0.6 });
+    if (!es && !bill.isNepal && shop.gstEnabled && shop.gstNumber) doc.text(`GSTIN: ${shop.gstNumber}`, { width: W * 0.6 });
     const leftEnd = doc.y;
 
     // Core PDF fonts have no Devanagari glyphs: transliterated title here,
@@ -253,16 +254,27 @@ async function buildInvoicePdf({ shop, invoice, copy = false, pageSize = 'A4' })
     // it can never wrap past the page margin and trigger an extra page.
     const SIG_H = 74;
     const pageBottom = doc.page.height - doc.page.margins.bottom;
+    // Terms stay left-aligned in the TERMS block; the receipt footer is
+    // NOT terms text — it is its own centered, full-width line at the
+    // very bottom (same centering as HTML/thermal/ESC-POS). The exchange
+    // note stays with the terms, left-aligned, as on the other formats.
     const termsText =
-      [shop.termsText || shop.receiptFooter || '', bill.isNepal && shop.exchangeValidityDays > 0 ? `Exchange within ${shop.exchangeValidityDays} days with this bill.` : '']
+      [shop.termsText || '', bill.isNepal && shop.exchangeValidityDays > 0 ? `Exchange within ${shop.exchangeValidityDays} days with this bill.` : '']
         .filter(Boolean)
         .join(' ');
+    const footerText = String(shop.receiptFooter || '').trim();
     let termsH = 0;
     if (termsText) {
       doc.font('Helvetica').fontSize(8);
       termsH = 12 + Math.min(doc.heightOfString(termsText, { width: W * 0.55 }), 60);
     }
-    if (y + Math.max(termsH, SIG_H) > pageBottom) {
+    let footerH = 0;
+    if (footerText) {
+      doc.font('Helvetica').fontSize(9);
+      footerH = Math.min(doc.heightOfString(footerText, { width: W, align: 'center' }), 40);
+    }
+    const footerReserve = footerText ? footerH + 12 : 0;
+    if (y + Math.max(termsH, SIG_H) + footerReserve > pageBottom) {
       doc.addPage();
       y = doc.page.margins.top;
     }
@@ -272,7 +284,7 @@ async function buildInvoicePdf({ shop, invoice, copy = false, pageSize = 'A4' })
     }
     const sigW = 150;
     const sigX = R - sigW;
-    const sigY = Math.max(y, pageBottom - SIG_H);
+    const sigY = Math.max(y, pageBottom - footerReserve - SIG_H);
     if (shopSig) {
       try {
         // Scaled to fit the box and centred in it, so a tall or wide image can't overflow.
@@ -290,6 +302,10 @@ async function buildInvoicePdf({ shop, invoice, copy = false, pageSize = 'A4' })
       let name = shop.signatoryName;
       while (name.length > 1 && doc.widthOfString(name) > sigW) name = name.slice(0, -2).trimEnd() + (name.endsWith('…') ? '' : '…');
       doc.text(name, sigX + (sigW - doc.widthOfString(name)) / 2, sigY + 59, { lineBreak: false });
+    }
+    if (footerText) {
+      doc.font('Helvetica').fontSize(9).fillColor(MUTED);
+      doc.text(footerText, L, pageBottom - footerH, { width: W, align: 'center', height: 40, ellipsis: true });
     }
 
     doc.end();

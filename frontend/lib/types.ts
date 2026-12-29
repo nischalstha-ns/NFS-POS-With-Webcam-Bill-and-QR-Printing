@@ -68,6 +68,7 @@ export interface ShopSettings {
   // Nepal billing (Settings > Nepal Billing / PAN). panNumber is the
   // 9-digit Nepal PAN; vatRegistered bills are TAX INVOICE with 13% VAT.
   vatRegistered?: boolean;
+  vfEnabled?: boolean; // Spain VERI*FACTU — no Nepal PAN warning/format
   billPrefix?: string | null;
   billStartNumber?: number | null;
   billStartFiscalYear?: string | null;

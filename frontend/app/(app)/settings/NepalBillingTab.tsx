@@ -60,6 +60,11 @@ export function NepalBillingTab({ settings }: { settings: ShopSettings }) {
               onChange={(e) => setPan(e.target.value.replace(/\D/g, "").slice(0, 9))}
             />
             <p className="mt-1 text-xs text-foreground-muted">{t("settings.nepalBilling.panHint")}</p>
+            {!pan.trim() && (
+              <p role="alert" className="mt-2 rounded-lg bg-warning/10 px-3 py-2 text-sm font-medium text-foreground">
+                {t("settings.nepalBilling.panNotSet")}
+              </p>
+            )}
             {pan && (
               <p className={`mt-1 text-xs ${panOk ? "text-success" : "text-warning"}`}>
                 {panOk ? t("settings.nepalBilling.panValid") : t("settings.nepalBilling.panInvalid")}
