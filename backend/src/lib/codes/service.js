@@ -258,17 +258,19 @@ async function resolveJobItem(db, raw, { mode, qrConfig }) {
       barcodeType = 'CODE128'; barcodeValue = product.barcode;
     }
   }
+  // Unique per-piece QR label: payload and printed code are the unit code.
+  const unitCode = raw?.unitCode ? String(raw.unitCode).trim().toUpperCase().slice(0, 64) : null;
   const snapshot = {
     ...base,
     productId: product.id,
     productCodeId,
     productName: product.name,
     sku: product.sku || null,
-    nfsCode: product.nfsCode || null,
+    nfsCode: unitCode || product.nfsCode || null,
     price: product.sellingPrice,
-    qrPayload: buildQrPayload(product, qrConfig),
+    qrPayload: unitCode || buildQrPayload(product, qrConfig),
     barcodeType: barcodeType ? String(barcodeType).toUpperCase() : null,
-    barcodeValue: barcodeValue ? String(barcodeValue) : null,
+    barcodeValue: unitCode || (barcodeValue ? String(barcodeValue) : null),
     status: 'QUEUED',
     error: null,
   };

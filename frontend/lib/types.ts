@@ -252,6 +252,8 @@ export interface CartItem {
   quantity: number;
   // IMEI / serial numbers for serial-tracked products (quantity === serials.length).
   serials?: string[];
+  // Unique per-piece QR codes reserved in this cart line (audit 64).
+  unitCodes?: string[];
   // Manual per-line discount (cashier-applied, on top of the product's
   // standing discount). "percent" = % of the line total; "amount" = money
   // off the line total (not per unit). Absent/null = no manual discount.

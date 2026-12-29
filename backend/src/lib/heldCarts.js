@@ -33,6 +33,9 @@ function normalizeHeldItems(raw) {
       name: typeof it?.name === 'string' ? it.name.trim().slice(0, 200) : null,
       variantLabel: typeof it?.variantLabel === 'string' ? it.variantLabel.trim().slice(0, 120) : null,
       price: Number.isFinite(Number(it?.price)) ? Math.max(0, Number(it.price)) : null,
+      unitCodes: Array.isArray(it?.unitCodes)
+        ? [...new Set(it.unitCodes.map((c) => String(c).trim().toUpperCase()).filter(Boolean))].slice(0, 1000)
+        : [],
     };
   });
 }

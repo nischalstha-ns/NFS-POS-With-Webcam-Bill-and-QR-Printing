@@ -212,6 +212,7 @@ model Product {
   supplier      Supplier?     @relation(fields: [supplierId], references: [id])
   poItems       PurchaseOrderItem[]
   codes          ProductCode[]
+  unitCodes      UnitCode[]
   printJobItems  PrintJobItem[]
   stockMovements StockMovement[]
   countLines     StockCountLine[]
@@ -434,6 +435,7 @@ model InvoiceItem {
   variant        ProductVariant? @relation(fields: [variantId], references: [id])
   returnItems ReturnItem[]
   serials   SerialUnit[]
+  unitCodes UnitCode[]
 
   @@index([invoiceId])
   @@index([productId])
@@ -822,6 +824,7 @@ model ProductVariant {
   updatedAt    DateTime      @updatedAt
   product      Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
   invoiceItems InvoiceItem[]
+  unitCodes    UnitCode[]
 
   @@index([productId])
 }
@@ -1190,4 +1193,36 @@ model AuditLog {
   @@index([createdAt])
   @@index([action, createdAt])
   @@index([userId, createdAt])
+}
+
+// One unique QR per physical piece (audit 64): code is
+// "<product NFS>-<4-digit sequence>" e.g. NFS-001-0007. A sold unit is
+// removed from the available pool automatically at checkout (status SOLD);
+// scanning it again is blocked. RETURNED units are back on the shelf and
+// scannable again; DAMAGED units are held aside and never sellable.
+// invoiceItemId keeps the last sale line so returns can find their units.
+model UnitCode {
+  id            Int          @id @default(autoincrement())
+  code          String       @unique
+  productId     Int
+  variantId     Int?
+  sequence      Int
+  status        String       @default("AVAILABLE") // AVAILABLE | SOLD | RETURNED | DAMAGED
+  invoiceItemId Int?
+  soldAt        DateTime?
+  returnedAt    DateTime?
+  printedAt     DateTime?
+  batchId       String?
+  createdBy     String?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+  product       Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variant       ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  invoiceItem   InvoiceItem? @relation(fields: [invoiceItemId], references: [id], onDelete: SetNull)
+
+  @@unique([productId, sequence])
+  @@index([productId, status])
+  @@index([variantId, status])
+  @@index([invoiceItemId])
+  @@index([status])
 }

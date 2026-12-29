@@ -13,6 +13,7 @@ const prisma = require('./prisma');
 const { allocateNfsCode } = require('./nfs');
 
 const { httpError } = require('./http');
+const { generateForStockIncrease } = require('./unitCodes');
 const { assertSafeZip } = require('./zipGuard');
 const { csvCell } = require('./format');
 const MAX_ROWS = 5000;
@@ -185,7 +186,8 @@ async function importProducts(buffer, format, { dryRun }) {
           supplierId.set(name.toLowerCase(), s.id);
         }
         for (const item of toCreate) {
-          await tx.product.create({ data: { ...item.data, nfsCode: await allocateNfsCode(tx), supplierId: item.supplierKey ? supplierId.get(item.supplierKey) : null } });
+          const created = await tx.product.create({ data: { ...item.data, nfsCode: await allocateNfsCode(tx), supplierId: item.supplierKey ? supplierId.get(item.supplierKey) : null } });
+          if (created.stock > 0) await generateForStockIncrease(tx, { product: created, addedQty: created.stock });
         }
       },
       { timeout: 120000, maxWait: 10000 }

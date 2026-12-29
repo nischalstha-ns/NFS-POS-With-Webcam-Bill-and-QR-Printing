@@ -9,6 +9,7 @@ const { checkoutSchema, performCheckout } = require('../lib/checkout');
 const { invoiceFor } = require('../lib/serialize');
 const { csvCell } = require('../lib/format');
 const { recordMovement } = require('../lib/stockMovements');
+const { releaseInvoiceUnits } = require('../lib/unitCodes');
 const { normalizeHeldItems, holdExpiry, serializeHold, MAX_HELD_PER_USER } = require('../lib/heldCarts');
 const { audit } = require('../lib/audit');
 const router = express.Router();
@@ -330,6 +331,7 @@ router.post('/:id/cancel', requireAdmin, requirePasswordConfirm, async (req, res
       const serials = itemIds.length
         ? await tx.serialUnit.findMany({ where: { invoiceItemId: { in: itemIds }, status: 'SOLD' } })
         : [];
+      await releaseInvoiceUnits(tx, itemIds);
       for (const unit of serials) {
         await tx.serialUnit.update({ where: { id: unit.id }, data: { status: 'RETURNED' } });
         await tx.serialEvent.create({

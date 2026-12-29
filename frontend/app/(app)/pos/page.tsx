@@ -291,7 +291,7 @@ export default function PosPage() {
   );
 
   const addToCart = useCallback(
-    (product: Product, serial?: string, variant?: ProductVariant) => {
+    (product: Product, serial?: string, variant?: ProductVariant, unitCode?: string) => {
       setCompletedSale(null);
       // Size/color products must pick a variant first (unless the scan
       // already identified one via its variant barcode).
@@ -310,6 +310,19 @@ export default function PosPage() {
       const stockCap = variant ? variant.stock : product.stock;
       setCart((prev) => {
         const existing = prev.find((item) => cartKey(item) === key);
+        if (unitCode) {
+          // Unique piece QR: reserved in this cart; same unit twice blocked.
+          if (prev.some((i) => i.unitCodes?.includes(unitCode))) {
+            show(t("pos.unitAlreadyInCart", { code: unitCode }), "error");
+            return prev;
+          }
+          if (!existing) return [...prev, { product, variant, quantity: 1, unitCodes: [unitCode] }];
+          if (!shop?.allowNegativeStock && existing.quantity + 1 > stockCap + 1e-9) {
+            show(t("pos.onlyInStock", { count: r3(stockCap), name: product.name }), "error");
+            return prev;
+          }
+          return prev.map((i) => (cartKey(i) === key ? { ...i, quantity: i.quantity + 1, unitCodes: [...(i.unitCodes ?? []), unitCode] } : i));
+        }
         if (asksSerial && serial) {
           if (existing?.serials?.includes(serial)) {
             show(t("pos.serialAlready", { serial }), "error");
@@ -354,17 +367,19 @@ export default function PosPage() {
       lastScanRef.current = { code, time: now };
       // One lookup resolves a barcode or an external SKU.
       let scannedVariant: ProductVariant | undefined;
+      let scannedUnit: string | undefined;
       const r = await resolveScan<Product, Customer>(code, {
         product: async (c) => {
-          const res = await api.get<{ type: "product"; product: Product; variantId?: number }>(
+          const res = await api.get<{ type: "product"; product: Product; variantId?: number; unitCode?: string }>(
             `/products/scan/${encodeURIComponent(c)}`
           );
           if (res.variantId) scannedVariant = res.product.variants?.find((v) => v.id === res.variantId);
+          scannedUnit = res.unitCode;
           return res.product;
         },
         customerByCard: (c) => api.get<Customer>(`/customers/by-card/${encodeURIComponent(c)}`),
       });
-      if (r.type === "product") addToCart(r.product, undefined, scannedVariant);
+      if (r.type === "product") addToCart(r.product, undefined, scannedVariant, scannedUnit);
       else if (r.type === "customer") {
         setCustomer(r.customer);
         setCustomerName(r.customer.name);
@@ -374,7 +389,7 @@ export default function PosPage() {
         show(t("pos.pointsToast", { name: r.customer.name, points: r.customer.loyaltyPoints }), "success");
       } else {
         // Invalid code: clear error, cart untouched.
-        const msg = r.type === "unmatched" ? t("pos.nothingMatches") : t("pos.lookupFailed");
+        const msg = r.type === "unmatched" ? t("pos.nothingMatches") : r.message !== "Lookup failed" ? r.message : t("pos.lookupFailed");
         setScanError(msg);
         playScanFeedback(false);
       }
@@ -511,7 +526,7 @@ export default function PosPage() {
       // Idempotency: one key per bill content. A retry after a lost
       // response reuses it (server returns the original invoice, stock
       // deducted once); editing the bill mints a fresh key.
-      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid: effectiveAmountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, billNote, payCurrency, terminalPaymentId });
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0, i.unitCodes ?? []]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid: effectiveAmountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, billNote, payCurrency, terminalPaymentId });
       if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
         checkoutKeyRef.current = {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
@@ -525,7 +540,7 @@ export default function PosPage() {
           ...(splitPayments ? { payments: splitPayments } : {}),
           customerName,
           customerPhone,
-          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, ...(item.variant ? { variantId: item.variant.id } : {}), ...(item.serials?.length ? { serials: item.serials } : {}), ...(item.discountType && item.discountValue ? { discountType: item.discountType, discountValue: item.discountValue } : {}) })),
+          items: cart.map((item) => ({ productId: item.product.id, quantity: item.quantity, ...(item.variant ? { variantId: item.variant.id } : {}), ...(item.serials?.length ? { serials: item.serials } : {}), ...(item.unitCodes?.length ? { unitCodes: item.unitCodes } : {}), ...(item.discountType && item.discountValue ? { discountType: item.discountType, discountValue: item.discountValue } : {}) })),
           discountType,
           discountValue: Number(discountValue) || 0,
           pointsRedeemed: Number(pointsRedeemed) || 0,
@@ -988,7 +1003,10 @@ export default function PosPage() {
             show(t("pos.onlyInStock", { count: r3(cap), name: item.product.name }), "error");
             return item;
           }
-          return { ...item, quantity: q };
+          const unitCodes = item.unitCodes && item.unitCodes.length > q
+            ? item.unitCodes.slice(0, Math.max(0, Math.floor(q)))
+            : item.unitCodes;
+          return { ...item, quantity: q, ...(unitCodes ? { unitCodes } : {}) };
         })
         .filter((item) => item.quantity > 0)
     );
@@ -1229,6 +1247,7 @@ export default function PosPage() {
                       name: i.product.name,
                       variantLabel: i.variant ? variantLabel(i.variant) : null,
                       price: i.variant?.sellingPrice ?? i.product.sellingPrice ?? null,
+                      unitCodes: i.unitCodes ?? [],
                     })),
                   });
                   queryClient.invalidateQueries({ queryKey: ["held-carts"] });
@@ -1538,7 +1557,7 @@ export default function PosPage() {
                   if (!product) continue;
                   const variant = line.variantId ? product.variants?.find((v) => v.id === line.variantId) : undefined;
                   if (line.variantId && !variant) continue;
-                  lines.push({ product, variant, quantity: line.quantity });
+                  lines.push({ product, variant, quantity: line.quantity, ...(line.unitCodes?.length ? { unitCodes: line.unitCodes } : {}) });
                 }
                 setCart(lines);
                 if (hold.customerName) setCustomerName(hold.customerName);
@@ -1701,6 +1720,23 @@ export default function PosPage() {
                           </span>
                         )}
                         {item.product.unit && <span className="ml-1.5 font-normal text-foreground/40">({item.product.unit})</span>}
+                        {item.unitCodes && item.unitCodes.length > 0 && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {item.unitCodes.map((uc) => (
+                              <button
+                                key={uc}
+                                type="button"
+                                title={t("pos.unitRemoveHint")}
+                                onClick={() => setCart((prev) => prev.map((i) => cartKey(i) === cartKey(item)
+                                  ? { ...i, quantity: i.quantity - 1, unitCodes: (i.unitCodes ?? []).filter((c) => c !== uc) }
+                                  : i).filter((i) => i.quantity > 0))}
+                                className="inline-flex items-center gap-0.5 rounded-full bg-success/15 px-2 py-0.5 font-mono text-[11px] font-normal text-success"
+                              >
+                                {uc} ×
+                              </button>
+                            ))}
+                          </div>
+                        )}
                         {item.serials && item.serials.length > 0 && (
                           <div className="mt-1 flex flex-wrap gap-1">
                             {item.serials.map((sn) => (

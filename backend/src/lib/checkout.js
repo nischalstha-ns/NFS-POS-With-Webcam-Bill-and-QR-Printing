@@ -20,6 +20,7 @@ const { billingMode, allocateBillNumber, isValidNepalPan } = require('./nepalBil
 const { recordMovement } = require('./stockMovements');
 const { creditLimitBreach, creditLimitError, resolveDueDate } = require('./credit');
 const { saveEntityImage } = require('./entityImages');
+const { planUnitCodes, recordUnitSales, recordUnitReturns } = require('./unitCodes');
 const checkoutSchema = z
   .object({
     customerName: z.string().trim().max(200).optional().or(z.literal('')),
@@ -35,6 +36,8 @@ const checkoutSchema = z
           // IMEI / serial numbers for serial-tracked products — exactly
           // `quantity` of them, each an in-stock unit of that product.
           serials: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
+          // Unique per-piece QR codes scanned for this line (audit 64).
+          unitCodes: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
           // Per-line manual discount (percent of line base / flat amount
           // capped at line base). Counts toward the cashier discount cap.
           discountType: z.enum(['percent', 'amount']).nullish(),
@@ -83,6 +86,8 @@ const checkoutSchema = z
                 refundAmount: z.number().min(0).optional(),
                 // Required for serial-tracked items: which sold units come back.
                 serials: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
+                unitCodes: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
+                condition: z.enum(['GOOD', 'DAMAGED']).optional(),
               })
             )
             .min(1),
@@ -237,6 +242,7 @@ async function collectReturns(tx, returns, { settings = null, user = null, overr
   const restockVariants = new Map();
   const returnRecords = [];
   const returnSerials = [];
+  const returnUnits = [];
   for (const grp of returns) {
     const original = await tx.invoice.findUnique({ where: { id: grp.invoiceId }, include: { items: true } });
     if (!original) throw httpError(`Invoice ${grp.invoiceId} not found for return`, 404);
@@ -274,6 +280,10 @@ async function collectReturns(tx, returns, { settings = null, user = null, overr
         }
         returnSerials.push(...back.map((u) => ({ id: u.id, invoiceId: original.id })));
       }
+      returnUnits.push({
+        invoiceItemId: invItem.id, quantity: rl.quantity,
+        unitCodes: rl.unitCodes, condition: rl.condition,
+      });
       lines.push({
         invoiceItemId: invItem.id,
         productId: invItem.productId,
@@ -284,7 +294,7 @@ async function collectReturns(tx, returns, { settings = null, user = null, overr
     }
     returnRecords.push({ invoiceId: original.id, customerId: original.customerId, groupRefund, lines, originalItems: original.items });
   }
-  return { returnValue, restock, restockVariants, returnRecords, returnSerials };
+  return { returnValue, restock, restockVariants, returnRecords, returnSerials, returnUnits };
 }
 
 // Loads the products being sold and refuses a line the shop can't cover.
@@ -627,6 +637,7 @@ async function performCheckoutOnce(body, ctx = {}) {
       const lines = await loadSaleLines(tx, settings, body.items);
 
       const serialPlan = await planSerials(tx, settings, body.items, lines);
+      const unitPlan = await planUnitCodes(tx, body.items, lines);
 
       const { customer, pointsRedeemed } = await resolveCustomer(tx, body, settings);
 
@@ -660,7 +671,7 @@ async function performCheckoutOnce(body, ctx = {}) {
 
       assertDiscountAllowed(ctx.user, computed);
 
-      const { returnValue, restock, restockVariants, returnRecords, returnSerials } = await collectReturns(tx, body.returns, {
+      const { returnValue, restock, restockVariants, returnRecords, returnSerials, returnUnits } = await collectReturns(tx, body.returns, {
         settings,
         user: ctx.user || null,
         override: Boolean(body.exchangeOverride),
@@ -887,6 +898,10 @@ async function performCheckoutOnce(body, ctx = {}) {
       await verifactu.recordSale(tx, settings, created);
 
       await recordSerialMovements(tx, { serialPlan, returnSerials, lines, created, invoiceNumber });
+      // Unique unit QR: sold pieces leave the available pool automatically;
+      // returned pieces go back (RETURNED) or aside (DAMAGED).
+      await recordUnitSales(tx, { unitPlan, items: body.items, created });
+      for (const ru of returnUnits) await recordUnitReturns(tx, ru);
 
       if (previousDuePaid > 0) {
         await tx.customerDuePayment.create({

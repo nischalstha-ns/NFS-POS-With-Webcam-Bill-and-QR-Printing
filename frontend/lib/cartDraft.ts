@@ -86,6 +86,9 @@ function validCartItem(v: unknown): CartItem | null {
   if (v.serials !== undefined && (!Array.isArray(v.serials) || v.serials.some((s) => typeof s !== "string"))) {
     return null;
   }
+  if (v.unitCodes !== undefined && (!Array.isArray(v.unitCodes) || v.unitCodes.some((s) => typeof s !== "string"))) {
+    return null;
+  }
   if (
     v.discountType !== undefined &&
     v.discountType !== null &&
@@ -348,7 +351,11 @@ export function revalidateCart(
       item.serials && item.serials.length > quantity
         ? item.serials.slice(0, Math.floor(quantity))
         : item.serials;
-    out.push({ ...item, product: fresh, variant, quantity, ...(serials ? { serials } : {}) });
+    const unitCodes =
+      item.unitCodes && item.unitCodes.length > quantity
+        ? item.unitCodes.slice(0, Math.floor(quantity))
+        : item.unitCodes;
+    out.push({ ...item, product: fresh, variant, quantity, ...(serials ? { serials } : {}), ...(unitCodes ? { unitCodes } : {}) });
   }
   return { cart: out, changed, removed, clamped };
 }

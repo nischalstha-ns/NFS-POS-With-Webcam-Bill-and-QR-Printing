@@ -382,6 +382,142 @@ for (const [verb, status, action] of [
   }));
 }
 
+// ---- Unique unit QR (audit 64; admin-only via router.use) -----------------
+const unitSvc = require('../lib/unitCodes');
+const serializeUnit = (u) => ({
+  id: u.id, code: u.code, productId: u.productId, variantId: u.variantId,
+  sequence: u.sequence, status: u.status, invoiceItemId: u.invoiceItemId,
+  soldAt: u.soldAt, returnedAt: u.returnedAt, printedAt: u.printedAt,
+  createdAt: u.createdAt,
+  product: u.product ? { id: u.product.id, name: u.product.name, nfsCode: u.product.nfsCode, sellingPrice: u.product.sellingPrice } : null,
+  variantLabel: u.variant ? [u.variant.size, u.variant.color, u.variant.customValue].filter(Boolean).join(' · ') || null : null,
+});
+const unitInclude = { product: true, variant: true };
+
+// GET /api/codes/units?search&status&productId&page&pageSize
+router.get('/units', h(async (req, res) => {
+  const { page, pageSize, skip } = pageParams(req);
+  const where = {};
+  if (req.query.status) {
+    const status = String(req.query.status).toUpperCase();
+    if (!unitSvc.UNIT_STATUSES.includes(status)) return res.status(400).json({ error: `Unknown status: ${req.query.status}` });
+    where.status = status;
+  }
+  if (req.query.productId) where.productId = Number(req.query.productId);
+  const search = String(req.query.search || '').trim();
+  if (search) {
+    where.OR = [
+      { code: { contains: search.toUpperCase() } },
+      { product: { name: { contains: search } } },
+      { product: { nfsCode: { contains: search.toUpperCase() } } },
+    ];
+  }
+  const [total, rows, summary] = await Promise.all([
+    prisma.unitCode.count({ where }),
+    prisma.unitCode.findMany({ where, include: unitInclude, orderBy: [{ productId: 'asc' }, { sequence: 'asc' }], skip, take: pageSize }),
+    unitSvc.reconcile(prisma),
+  ]);
+  res.json({ units: rows.map(serializeUnit), total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)), summary });
+}));
+
+// GET /api/codes/units/backfill-preview — counts only, writes nothing.
+router.get('/units/backfill-preview', h(async (req, res) => {
+  const plan = await unitSvc.backfillPlan(prisma);
+  res.json({
+    rows: plan,
+    missingTotal: plan.reduce((s, r) => s + r.missing, 0),
+    excessTotal: plan.reduce((s, r) => s + r.excess, 0),
+    productsNeeding: plan.filter((r) => r.missing > 0).length,
+  });
+}));
+
+// POST /api/codes/units/backfill {productId?} — generate missing unit QRs
+// for existing stock (admin action; preview first in the UI).
+router.post('/units/backfill', h(async (req, res) => {
+  const productId = req.body?.productId ? Number(req.body.productId) : null;
+  const result = await prisma.$transaction(
+    (tx) => unitSvc.runBackfill(tx, { productId, createdBy: actor(req) }),
+    { timeout: 120000, maxWait: 10000 }
+  );
+  audit(req, 'codes.unit-backfill', 'UnitCode', null, { generated: result.generated, productId });
+  await codesSvc.recordHistory(prisma, {
+    action: 'UNIT_QR_BACKFILL', quantity: result.generated, createdBy: actor(req),
+    details: { productId, details: result.details.slice(0, 50) },
+  });
+  res.status(201).json(result);
+}));
+
+// POST /api/codes/units/generate {productId, variantId?, quantity}
+router.post('/units/generate', h(async (req, res) => {
+  const productId = Number(req.body?.productId);
+  const quantity = Math.floor(Number(req.body?.quantity));
+  if (!Number.isInteger(productId) || productId <= 0) return res.status(400).json({ error: 'Invalid product id' });
+  if (!Number.isInteger(quantity) || quantity <= 0 || quantity > 5000) {
+    return res.status(400).json({ error: 'Quantity must be between 1 and 5000' });
+  }
+  const product = await prisma.product.findUnique({ where: { id: productId } });
+  if (!product) return res.status(404).json({ error: 'Product not found' });
+  let variantId = req.body?.variantId ? Number(req.body.variantId) : null;
+  if (variantId) {
+    const variant = await prisma.productVariant.findFirst({ where: { id: variantId, productId } });
+    if (!variant) return res.status(400).json({ error: 'Variant does not belong to this product' });
+  }
+  const codes = await prisma.$transaction((tx) =>
+    unitSvc.generateUnitCodes(tx, { product, variantId, count: quantity, createdBy: actor(req), batchId: 'manual' })
+  );
+  audit(req, 'codes.unit-generate', 'UnitCode', null, { productId, variantId, quantity });
+  await codesSvc.recordHistory(prisma, {
+    action: 'UNIT_QR_GENERATED', productId, productName: product.name, nfsCode: product.nfsCode,
+    quantity, createdBy: actor(req), details: { from: codes[0], to: codes[codes.length - 1], variantId },
+  });
+  res.status(201).json({ codes, generated: codes.length });
+}));
+
+// POST /api/codes/units/:id/status {status} — manual correction between
+// AVAILABLE/RETURNED/DAMAGED. SOLD is only set by checkout.
+router.post('/units/:id/status', h(async (req, res) => {
+  const id = Number(req.params.id);
+  const status = String(req.body?.status || '').toUpperCase();
+  if (!['AVAILABLE', 'RETURNED', 'DAMAGED'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be AVAILABLE, RETURNED or DAMAGED (SOLD is set by checkout)' });
+  }
+  const existing = await prisma.unitCode.findUnique({ where: { id }, include: unitInclude });
+  if (!existing) return res.status(404).json({ error: 'Unit code not found' });
+  if (existing.status === 'SOLD') return res.status(409).json({ error: 'A sold unit cannot be changed here — process a return instead' });
+  const unit = await prisma.unitCode.update({ where: { id }, data: { status }, include: unitInclude });
+  audit(req, 'codes.unit-status', 'UnitCode', id, { code: unit.code, from: existing.status, to: status });
+  res.json({ unit: serializeUnit(unit) });
+}));
+
+// GET /api/codes/units/reconcile — available units vs stock mismatches.
+router.get('/units/reconcile', h(async (req, res) => {
+  res.json(await unitSvc.reconcile(prisma));
+}));
+
+// POST /api/codes/units/print {unitIds, layout?, output?, printerKey?} —
+// one label per unit, QR payload = the unique unit code.
+router.post('/units/print', h(async (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body?.unitIds) ? req.body.unitIds : []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+  if (ids.length === 0) return res.status(400).json({ error: 'Select at least one unit label' });
+  if (ids.length > 2000) return res.status(413).json({ error: 'Too many labels (max 2000 per job)' });
+  const units = await prisma.unitCode.findMany({ where: { id: { in: ids } }, include: unitInclude, orderBy: { sequence: 'asc' } });
+  if (units.length !== ids.length) return res.status(404).json({ error: 'Some unit codes were not found' });
+  const { job, created } = await codesSvc.createPrintJob(prisma, {
+    mode: 'qr',
+    output: req.body?.output || 'pdf',
+    printerKey: req.body?.printerKey,
+    layout: req.body?.layout,
+    templateId: req.body?.templateId,
+    items: units.map((u) => ({
+      productId: u.productId, unitCode: u.code, copies: 1, barcode: false, qr: true,
+      variantLabel: u.variant ? [u.variant.size, u.variant.color, u.variant.customValue].filter(Boolean).join(' · ') || null : null,
+    })),
+  }, actor(req));
+  await prisma.unitCode.updateMany({ where: { id: { in: ids } }, data: { printedAt: new Date() } });
+  audit(req, 'codes.unit-print', 'PrintJob', job.id, { labels: ids.length });
+  res.status(201).json({ job: codesSvc.serializeJob(job), created, labels: ids.length });
+}));
+
 // ---- History ----------------------------------------------------------------
 function historyWhere(req) {
   const where = {};

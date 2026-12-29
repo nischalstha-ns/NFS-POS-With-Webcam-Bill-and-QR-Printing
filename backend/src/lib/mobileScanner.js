@@ -366,6 +366,15 @@ function createMobileScanner(opts = {}) {
     device.lastScanAt = t;
 
     const hit = await lookup(code);
+    if (hit?.error) {
+      const event = {
+        seq: ++lastSeq, type: 'scan-error', status: 'unit-unavailable', code,
+        deviceId: device.id, deviceName: device.name, at: iso(t),
+        product: null, unitCode: hit.unitCode || null, message: hit.error,
+      };
+      emitEvent(event);
+      return event;
+    }
     if (!hit || !hit.product) {
       const event = {
         seq: ++lastSeq,
@@ -398,6 +407,7 @@ function createMobileScanner(opts = {}) {
       product: minimalProduct(hit.product, variant),
       variantId: hit.variantId ?? variant?.id ?? null,
       variantLabel: hit.variantLabel ?? null,
+      unitCode: hit.unitCode ?? null,
     };
     emitEvent(event);
     return event;

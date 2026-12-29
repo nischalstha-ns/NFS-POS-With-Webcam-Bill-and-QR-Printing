@@ -14,6 +14,7 @@ const prisma = require('./prisma');
 const { allocateNfsCode } = require('./nfs');
 const { internalEan13 } = require('./bulkImport');
 const { httpError } = require('./http');
+const { generateForStockIncrease } = require('./unitCodes');
 
 const MAX_ROWS = 1000;
 const clean = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -162,6 +163,13 @@ async function bulkCreateProducts(rawRows, { batchKey } = {}) {
           },
           include: { variants: { orderBy: { id: 'asc' } } },
         });
+        if (g.variants) {
+          for (const v of product.variants) {
+            await generateForStockIncrease(tx, { product, variantId: v.id, addedQty: v.stock });
+          }
+        } else if (product.stock > 0) {
+          await generateForStockIncrease(tx, { product, addedQty: product.stock });
+        }
         created.push({
           id: product.id,
           name: product.name,

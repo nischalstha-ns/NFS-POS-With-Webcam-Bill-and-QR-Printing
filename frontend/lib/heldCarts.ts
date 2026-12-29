@@ -12,6 +12,7 @@ export interface HeldCartItem {
   name: string | null;
   variantLabel: string | null;
   price: number | null;
+  unitCodes?: string[];
 }
 
 export interface HeldCart {

@@ -9,6 +9,7 @@ const { qtySchema, r3 } = require('../lib/qty');
 const { buildPurchaseOrderPdf } = require('../lib/pdfPurchaseOrder');
 
 const { getSettings } = require('../lib/settings');
+const { generateForStockIncrease } = require('../lib/unitCodes');
 const { httpError } = require('../lib/http');
 const { PURCHASE_ORDER_STATUS, PURCHASE_ORDER_STATUSES, isPurchaseOrderClosed } = require('../lib/statuses');
 const { recordMovement } = require('../lib/stockMovements');
@@ -394,7 +395,8 @@ router.post('/orders/:id/receive', wrap(async (req, res) => {
       if (!it) throw httpError('Item is not on this order', 404);
       if (r3(it.receivedQty + line.quantity) > it.quantity + 1e-9) throw httpError(`Cannot receive more than ordered for "${it.name}"`, 409);
       const beforeProduct = await tx.product.findUnique({ where: { id: it.productId }, select: { name: true, stock: true } });
-      await tx.product.update({ where: { id: it.productId }, data: { stock: { increment: line.quantity }, purchasePrice: it.unitCost } });
+      const updatedProduct = await tx.product.update({ where: { id: it.productId }, data: { stock: { increment: line.quantity }, purchasePrice: it.unitCost } });
+      await generateForStockIncrease(tx, { product: updatedProduct, addedQty: line.quantity, createdBy: req.user?.name || null });
       if (beforeProduct) {
         await recordMovement(tx, {
           productId: it.productId, productName: beforeProduct.name, type: 'PURCHASE',

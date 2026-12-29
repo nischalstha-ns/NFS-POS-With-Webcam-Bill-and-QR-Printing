@@ -9,6 +9,7 @@
 // Returns { product, variant?, variantId?, variantLabel? } or null.
 const { parseScanPayload } = require('./posSearch');
 const { variantLabel } = require('./variants');
+const { normalizeUnitCode } = require('./unitCodes');
 
 const INCLUDE = { variants: { orderBy: { id: 'asc' } } };
 
@@ -20,6 +21,25 @@ async function lookupScanCode(rawCode, prismaClient) {
   if (!code || code.length > 512) return null;
   const prisma = prismaClient || require('./prisma');
 
+  // Unique per-piece QR first: it pins product + variant + exact unit.
+  if (prisma.unitCode?.findUnique) {
+    const unit = await prisma.unitCode.findUnique({
+      where: { code: normalizeUnitCode(code) },
+      include: { product: { include: INCLUDE }, variant: true },
+    });
+    if (unit) {
+      if (unit.status === 'SOLD') return { error: `Unit QR ${unit.code} is already sold`, unitCode: unit.code, unitStatus: unit.status };
+      if (unit.status === 'DAMAGED') return { error: `Unit QR ${unit.code} is damaged and cannot be sold`, unitCode: unit.code, unitStatus: unit.status };
+      return {
+        product: unit.product,
+        variant: unit.variant || undefined,
+        variantId: unit.variantId ?? undefined,
+        variantLabel: unit.variant ? variantLabel(unit.variant) : undefined,
+        unitCode: unit.code,
+        unitStatus: unit.status,
+      };
+    }
+  }
   let product = await prisma.product.findUnique({ where: { barcode: code }, include: INCLUDE });
   if (!product) product = await prisma.product.findUnique({ where: { sku: code }, include: INCLUDE });
   if (product) return { product };

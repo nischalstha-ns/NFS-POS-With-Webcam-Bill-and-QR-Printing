@@ -12,6 +12,7 @@ const { productFor } = require('../lib/serialize');
 const { normalizeVariants, variantLabel } = require('../lib/variants');
 const { rankProducts, parseScanPayload, tokensOf } = require('../lib/posSearch');
 const { recordMovement, lowStockRows, reorderSuggestion, countDiscrepancy } = require('../lib/stockMovements');
+const { generateForStockIncrease, transitionUnits, normalizeUnitCode, SELLABLE } = require('../lib/unitCodes');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -159,6 +160,10 @@ async function syncVariants(tx, productId, rawList, fallbackStock, ctx = {}) {
         referenceType: 'PRODUCT', referenceId: productId, user: ctx.user,
       });
     }
+    if (fallbackStock != null && ctx.previousStock != null && fallbackStock > ctx.previousStock) {
+      const prod = await tx.product.findUnique({ where: { id: productId } });
+      await generateForStockIncrease(tx, { product: prod, addedQty: fallbackStock - ctx.previousStock, createdBy: ctx.user?.name || null });
+    }
     return tx.product.findUnique({
       where: { id: productId },
       include: { variants: { orderBy: { id: 'asc' } } },
@@ -179,6 +184,10 @@ async function syncVariants(tx, productId, rawList, fallbackStock, ctx = {}) {
       keepIds.add(id);
       const before = existingById.get(id);
       await tx.productVariant.update({ where: { id }, data });
+      if (data.stock > before.stock) {
+        const prod = await tx.product.findUnique({ where: { id: productId } });
+        await generateForStockIncrease(tx, { product: prod, variantId: id, addedQty: data.stock - before.stock, createdBy: ctx.user?.name || null });
+      }
       const prevTotal = runningTotal;
       runningTotal += data.stock - before.stock;
       await recordMovement(tx, {
@@ -192,6 +201,10 @@ async function syncVariants(tx, productId, rawList, fallbackStock, ctx = {}) {
     } else {
       const created = await tx.productVariant.create({ data: { ...data, productId } });
       keepIds.add(created.id);
+      if (data.stock > 0) {
+        const prod = await tx.product.findUnique({ where: { id: productId } });
+        await generateForStockIncrease(tx, { product: prod, variantId: created.id, addedQty: data.stock, createdBy: ctx.user?.name || null });
+      }
       const prevTotal = runningTotal;
       runningTotal += data.stock;
       await recordMovement(tx, {
@@ -514,6 +527,21 @@ router.get('/scan/:code', async (req, res) => {
   // 512: QR payloads (JSON / URL) are longer than a plain barcode.
   if (!code || code.length > 512) return res.status(400).json({ error: 'Invalid code' });
   const include = { variants: { orderBy: { id: 'asc' } } };
+  // Unique per-piece QR (NFS-001-0007): pins product + variant + unit.
+  const unit = await prisma.unitCode.findUnique({
+    where: { code: normalizeUnitCode(code) },
+    include: { product: { include }, variant: true },
+  });
+  if (unit) {
+    if (unit.status === 'SOLD') return res.status(409).json({ error: `Unit QR ${unit.code} is already sold`, code: 'UNIT_SOLD', unitCode: unit.code });
+    if (unit.status === 'DAMAGED') return res.status(409).json({ error: `Unit QR ${unit.code} is damaged and cannot be sold`, code: 'UNIT_DAMAGED', unitCode: unit.code });
+    return res.json({
+      type: 'product', product: withNfs(req.user, unit.product),
+      variantId: unit.variantId ?? undefined,
+      variantLabel: unit.variant ? variantLabel(unit.variant) : undefined,
+      unitCode: unit.code, unitStatus: unit.status,
+    });
+  }
   let product = await prisma.product.findUnique({ where: { barcode: code }, include });
   if (!product) product = await prisma.product.findUnique({ where: { sku: code }, include });
   if (product) return res.json({ type: 'product', product: withNfs(req.user, product) });
@@ -597,6 +625,10 @@ router.patch('/bulk-edit', requirePerm('inventory'), async (req, res) => {
         try {
           const before = patch.stock != null ? await tx.product.findUnique({ where: { id }, select: { name: true, stock: true } }) : null;
           await tx.product.update({ where: { id }, data: patch });
+          if (before && patch.stock > before.stock) {
+            const prod = await tx.product.findUnique({ where: { id } });
+            await generateForStockIncrease(tx, { product: prod, addedQty: patch.stock - before.stock, createdBy: req.user?.name || null });
+          }
           if (before && before.stock !== patch.stock) {
             await recordMovement(tx, {
               productId: id, productName: before.name, type: 'MANUAL_ADJUST',
@@ -674,6 +706,7 @@ router.post('/', requirePerm('inventory'), async (req, res) => {
         return syncVariants(tx, created.id, rawVariants, data.stock, { user: req.user, movementType: 'OPENING', reason: 'Opening stock (new product)' });
       }
       if (created.stock > 0) {
+        await generateForStockIncrease(tx, { product: created, addedQty: created.stock, createdBy: req.user?.name || null });
         await recordMovement(tx, {
           productId: created.id, productName: created.name, type: 'OPENING',
           previousStock: 0, newStock: created.stock, reason: 'Opening stock (new product)',
@@ -723,6 +756,10 @@ router.put('/:id', requirePerm('inventory'), async (req, res) => {
       await tx.product.update({ where: { id }, data });
       if (rawVariants !== undefined) {
         return syncVariants(tx, id, rawVariants, data.stock, { user: req.user, previousStock: before.stock, reason: typeof req.body?.stockReason === 'string' && req.body.stockReason.trim() ? req.body.stockReason.trim().slice(0, 300) : undefined });
+      }
+      if ('stock' in data && data.stock > before.stock) {
+        const prod = await tx.product.findUnique({ where: { id } });
+        await generateForStockIncrease(tx, { product: prod, addedQty: data.stock - before.stock, createdBy: req.user?.name || null });
       }
       if ('stock' in data && data.stock !== before.stock) {
         await recordMovement(tx, {
@@ -883,6 +920,11 @@ router.post('/:id/damage', requirePerm('inventory'), wrapInv(async (req, res) =>
         data: { stock: variant.stock + sellableDelta, damagedStock: variant.damagedStock + damagedDelta },
       });
     }
+    if (action === 'mark') {
+      await transitionUnits(tx, { productId: id, variantId: variant?.id ?? null, quantity, from: SELLABLE, to: 'DAMAGED' });
+    } else if (action === 'restore') {
+      await transitionUnits(tx, { productId: id, variantId: variant?.id ?? null, quantity, from: ['DAMAGED'], to: 'RETURNED' });
+    }
     await recordMovement(tx, {
       productId: id, productName: product.name,
       variantId: variant?.id ?? null, variantLabel: variant ? variantLabel(variant) : null,
@@ -1040,6 +1082,9 @@ router.post('/stock-counts/:id/complete', wrapInv(async (req, res) => {
         reason: `Physical count #${id}: expected ${line.expectedStock}, counted ${line.countedStock}`,
         referenceType: 'STOCK_COUNT', referenceId: id, user: req.user,
       });
+      if (appliedDelta > 0) {
+        await generateForStockIncrease(tx, { product, variantId: line.variantId ?? null, addedQty: appliedDelta, createdBy: req.user?.name || null });
+      }
       if (appliedDelta !== 0) adjusted++;
       await tx.stockCountLine.update({ where: { id: line.id }, data: { applied: true } });
     }

@@ -14,6 +14,7 @@ const { assertExchangeValidity } = require('../lib/exchangeValidity');
 const { httpError } = require('../lib/http');
 const { audit } = require('../lib/audit');
 const { recordMovement } = require('../lib/stockMovements');
+const { recordUnitReturns } = require('../lib/unitCodes');
 const router = express.Router();
 router.use(requireAuth, requirePerm('returns'));
 
@@ -25,6 +26,8 @@ const returnSchema = z.object({
         invoiceItemId: z.number().int().positive(),
         quantity: qtySchema,
         serials: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
+        unitCodes: z.array(z.string().trim().min(1).max(64)).max(1000).optional(),
+        condition: z.enum(['GOOD', 'DAMAGED']).optional(),
       })
     )
     .min(1)
@@ -94,7 +97,7 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
             throw httpError(`Returning "${invoiceItem.name}": enter the ${line.quantity} IMEI / serial number(s) being returned (from this bill)`, 400);
           }
         }
-        returnLines.push({ invoiceItem, quantity: line.quantity, refundAmount, units });
+        returnLines.push({ invoiceItem, quantity: line.quantity, refundAmount, units, unitCodes: line.unitCodes, condition: line.condition });
       }
 
       const totalRefund = round2(returnLines.reduce((sum, l) => sum + l.refundAmount, 0));
@@ -131,6 +134,10 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
       await verifactu.recordReturn(tx, await getSettings(tx), created, invoice.items);
 
       for (const l of returnLines) {
+        await recordUnitReturns(tx, {
+          invoiceItemId: l.invoiceItem.id, quantity: l.quantity,
+          unitCodes: l.unitCodes, condition: l.condition,
+        });
         for (const u of l.units) {
           await tx.serialUnit.update({ where: { id: u.id }, data: { status: 'RETURNED' } });
           await tx.serialEvent.create({ data: { serialId: u.id, type: 'RETURNED', invoiceId: invoice.id, note: `Return #${created.id}` } });

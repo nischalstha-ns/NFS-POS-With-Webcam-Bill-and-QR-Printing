@@ -23,7 +23,11 @@ export async function resolveScan<P, C>(
   try {
     return { type: "product", product: await lookups.product(code) };
   } catch (err) {
-    if (!isNotFound(err)) return { type: "error", message: "Lookup failed" };
+    if (!isNotFound(err)) {
+      // Plain server refusal (e.g. unit QR already sold, 409) is shown as-is.
+      const e = err as { status?: number; message?: string };
+      return { type: "error", message: e.status === 409 && e.message ? e.message : "Lookup failed" };
+    }
   }
   try {
     return { type: "customer", customer: await lookups.customerByCard(code) };

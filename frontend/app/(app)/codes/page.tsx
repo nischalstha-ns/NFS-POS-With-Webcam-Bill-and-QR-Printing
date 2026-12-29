@@ -19,11 +19,13 @@ import { QueueTab } from "@/components/codes/QueueTab";
 import { HistoryTab } from "@/components/codes/HistoryTab";
 import { PrintersTab } from "@/components/codes/PrintersTab";
 import { TemplatesTab } from "@/components/codes/TemplatesTab";
+import { UnitCodesTab } from "@/components/codes/UnitCodesTab";
 import type { PrintLayout, PrintTemplate, SelectedProduct } from "@/components/codes/logic";
 
 const TABS = [
   { id: "overview", labelKey: "codes.tabOverview" },
   { id: "all", labelKey: "codes.tabAll" },
+  { id: "units", labelKey: "codes.tabUnits" },
   { id: "print", labelKey: "codes.tabPrint" },
   { id: "queue", labelKey: "codes.tabQueue" },
   { id: "history", labelKey: "codes.tabHistory" },
@@ -214,6 +216,7 @@ export default function CodesPage() {
             }}
           />
         )}
+        {tab === "units" && <UnitCodesTab goQueue={() => setTab("queue")} />}
         {tab === "print" && (
           <PrintCenterTab
             selection={effectiveSelection}
