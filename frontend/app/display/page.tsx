@@ -11,7 +11,11 @@ export default function CustomerDisplay() {
   const [s, setS] = useState<DisplayState | null>(null);
   const { t } = useTranslation();
 
-  const [link, setLink] = useState<"local" | "connecting" | "live" | "offline" | "invalid">("local");
+  const [link, setLink] = useState<"local" | "connecting" | "live" | "offline" | "invalid">(() =>
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("key")
+      ? "connecting"
+      : "local"
+  );
 
   // Same-browser window: instant updates over BroadcastChannel.
   useEffect(() => {
@@ -29,7 +33,6 @@ export default function CustomerDisplay() {
     let since = 0;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
-    setLink("connecting");
     async function tick() {
       try {
         const res = await fetch(`/api/display/state?key=${encodeURIComponent(key!)}&since=${since}&v=${viewer}`, { cache: "no-store" });

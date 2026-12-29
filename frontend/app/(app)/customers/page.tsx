@@ -14,6 +14,8 @@ import { Field } from "@/components/ui/Field";
 import { SettleDueModal } from "@/components/SettleDueModal";
 import { useToast } from "@/components/Toast";
 import { useCustomers, useCreateCustomer, useSettleDue } from "@/hooks/useCustomers";
+import { flattenPages } from "@/lib/pagination";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { formatMoney, currencySymbolOf } from "@/lib/format";
 import { ApiError } from "@/lib/api";
@@ -39,7 +41,13 @@ export default function CustomersPage() {
   const [showForm, setShowForm] = useState(false);
   const [settleTarget, setSettleTarget] = useState<Customer | null>(null);
   const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
-  const { data: customers, isLoading, isError, refetch } = useCustomers(search);
+  // Server search + pagination (audit 66): debounced q, Load more,
+  // "Showing X of Y" — customer 501+ is reachable, never silently hidden.
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
+  const customersQ = useCustomers(debouncedSearch, { pageSize: 100 });
+  const { isLoading, isError, refetch } = customersQ;
+  const customers = flattenPages(customersQ.data?.pages);
+  const customersTotal = customersQ.data?.pages[customersQ.data.pages.length - 1]?.total ?? 0;
   const { data: shop } = useShopSettings();
   const createCustomer = useCreateCustomer();
   const settleDue = useSettleDue();
@@ -177,7 +185,7 @@ export default function CustomersPage() {
             <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
             <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
           </div>
-        ) : !customers || customers.length === 0 ? (
+        ) : customers.length === 0 ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("customers.empty")}</p>
         ) : (
           <div className="overflow-x-auto">
@@ -282,6 +290,18 @@ export default function CustomersPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {customers.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p role="status" aria-live="polite" className="text-xs text-foreground/50">
+              {t("pagination.showing", { shown: customers.length, total: customersTotal })}
+            </p>
+            {customersQ.hasNextPage && (
+              <Button variant="secondary" disabled={customersQ.isFetchingNextPage} onClick={() => void customersQ.fetchNextPage()}>
+                {t("pagination.loadMore")}
+              </Button>
+            )}
           </div>
         )}
       </Card>

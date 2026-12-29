@@ -58,6 +58,8 @@ interface ShiftRow {
 
 interface DaySummary {
   expectedCash: number | null;
+  unshiftedIncluded: boolean;
+  unshiftedCashNet: number;
   breakdown: PaymentBreakdown;
   splitIsSubset: boolean;
   expensesTotal: number | null;
@@ -72,6 +74,8 @@ async function fetchDaySummary(date: string): Promise<DaySummary | null> {
     const { breakdown, splitIsSubset } = normalizeBreakdown(raw.breakdown ?? raw.salesByMethod);
     return {
       expectedCash: raw.expectedCash != null ? num(raw.expectedCash) : null,
+      unshiftedIncluded: raw.unshiftedIncluded === true,
+      unshiftedCashNet: num(raw.unshiftedCashNet),
       breakdown,
       splitIsSubset,
       expensesTotal: raw.expensesTotal != null ? num(raw.expensesTotal) : null,
@@ -275,6 +279,12 @@ export default function DayEndPage() {
         <Card className="p-6">
           <h2 className={`font-semibold text-foreground ${easy ? "text-xl" : "text-lg"}`}>{tt("dayEnd.noShift")}</h2>
           <p className="mt-1 max-w-xl text-sm text-foreground/60">{tt("dayEnd.noShiftHint")}</p>
+          {summary?.unshiftedIncluded && (
+            <p role="status" className="mt-3 max-w-xl rounded-xl border border-warning/40 bg-warning-soft p-3 text-sm text-warning">
+              {tt("dayEnd.unshiftedNote", { amount: formatMoney(Math.abs(summary.unshiftedCashNet), sym) })}
+              {" "}{tt("dayEnd.expectedCash")}: {formatMoney(summary.expectedCash ?? 0, sym)}
+            </p>
+          )}
           <form onSubmit={submitOpen} noValidate className="mt-5 flex max-w-md flex-col gap-4">
             <MoneyField
               label={tt("dayEnd.openingCash")}
@@ -331,6 +341,11 @@ export default function DayEndPage() {
                   <p className="mt-1 text-3xl font-bold tabular-nums text-foreground">
                     {formatMoney(derived.expectedCash, sym)}
                   </p>
+                  {summary?.unshiftedIncluded && (
+                    <p role="status" className="mt-2 max-w-md rounded-xl border border-warning/40 bg-warning-soft p-3 text-sm text-warning">
+                      {tt("dayEnd.unshiftedNote", { amount: formatMoney(Math.abs(summary.unshiftedCashNet), sym) })}
+                    </p>
+                  )}
                 </div>
                 <MoneyField
                   label={tt("dayEnd.countedCash")}

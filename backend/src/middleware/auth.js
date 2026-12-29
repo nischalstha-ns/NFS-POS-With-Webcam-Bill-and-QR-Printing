@@ -2,6 +2,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const { getJwtSecret } = require('../lib/secret');
 const prisma = require('../lib/prisma');
+const { audit } = require('../lib/audit');
 
 const JWT_SECRET = getJwtSecret();
 const TOKEN_COOKIE = 'nodedr_session';
@@ -11,13 +12,34 @@ const TOKEN_COOKIE = 'nodedr_session';
 // "same device" side of that; verifyPassword() below is the "except for
 // important actions" side — sensitive routes re-check the password inline
 // rather than relying on session length for protection.
-const TOKEN_TTL = '30d';
-const TOKEN_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+// Session lifetime depends on how the cookie travels (audit 66 #5): on
+// HTTPS or localhost (the shop till itself) the long 30-day "same device"
+// session is fine; on plain HTTP over the LAN anyone on the network could
+// sniff the cookie, so those sessions last 12 hours — one shift — and the
+// login page warns about it. Localhost stays long-lived so the shop till
+// is never interrupted mid-day.
+const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PLAIN_HTTP_TTL_MS = 12 * 60 * 60 * 1000;
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+function requestHostname(req) {
+  const host = String(req?.hostname || req?.headers?.host || '').toLowerCase();
+  return host.startsWith('[') ? host.slice(0, host.indexOf(']') + 1) : host.split(':')[0];
+}
+function isLocalhostRequest(req) {
+  const h = requestHostname(req);
+  return LOCAL_HOSTNAMES.has(h) || h.endsWith('.localhost');
+}
+function isPlainHttpRequest(req) {
+  return !cookieSecure(req) && !isLocalhostRequest(req);
+}
+function sessionTtlMs(req) {
+  return isPlainHttpRequest(req) ? PLAIN_HTTP_TTL_MS : TOKEN_TTL_MS;
+}
 
-function issueToken(user) {
+function issueToken(user, req) {
   return jwt.sign({ sub: user.id, email: user.email, role: user.role, tv: user.tokenVersion ?? 0 }, JWT_SECRET, {
     algorithm: 'HS256',
-    expiresIn: TOKEN_TTL,
+    expiresIn: Math.floor(sessionTtlMs(req) / 1000),
   });
 }
 
@@ -44,7 +66,7 @@ function sessionCookieOptions(req) {
 }
 
 function setSessionCookie(res, token, req) {
-  res.cookie(TOKEN_COOKIE, token, { ...sessionCookieOptions(req), maxAge: TOKEN_MAX_AGE_MS });
+  res.cookie(TOKEN_COOKIE, token, { ...sessionCookieOptions(req), maxAge: sessionTtlMs(req) });
 }
 
 function clearSessionCookie(res, req) {
@@ -207,20 +229,28 @@ function recordFailedAttempt(userId) {
   }
 }
 
-async function verifyPassword(userId, password) {
+async function verifyPassword(userId, password, req = null) {
   // Non-string JSON values (object/number/array confirmPassword) made
-  // bcrypt.compare throw, turning a bad confirm into a 500.
+  // bcrypt.compare throw, turning a bad confirm into a 500. A missing
+  // password is the normal "prompt me" first step, not a failed attempt,
+  // so it is neither throttled nor audited.
   if (typeof password !== 'string' || !password) return false;
-  if (tooManyFailedAttempts(userId)) return false;
+  // Failed step-ups are audited (audit 66 #4): a stolen session guessing
+  // at the password leaves a trail. Never the password itself.
+  const fail = (reason) => {
+    if (req) audit(req, 'auth.password-confirm-failed', 'User', userId, { method: req.method, path: req.originalUrl?.split('?')[0] || req.path, reason });
+    return false;
+  };
+  if (tooManyFailedAttempts(userId)) return fail('throttled');
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return false;
   const ok = await bcrypt.compare(password, user.password);
   if (ok) {
     failedPasswordAttempts.delete(userId);
-  } else {
-    recordFailedAttempt(userId);
+    return true;
   }
-  return ok;
+  recordFailedAttempt(userId);
+  return fail('wrong-password');
 }
 
 // Express middleware wrapping verifyPassword() — must run after requireAuth
@@ -229,7 +259,7 @@ async function verifyPassword(userId, password) {
 // can show a "confirm your password" prompt instead of treating this like a
 // session-expired 401.
 async function requirePasswordConfirm(req, res, next) {
-  const ok = await verifyPassword(req.user.id, req.body?.confirmPassword);
+  const ok = await verifyPassword(req.user.id, req.body?.confirmPassword, req);
   if (!ok) {
     return res.status(401).json({ error: 'Confirm your password to continue', code: 'PASSWORD_CONFIRM_REQUIRED' });
   }
@@ -254,5 +284,10 @@ module.exports = {
   verifyPassword,
   readSession,
   cookieSecure,
+  sessionTtlMs,
+  isPlainHttpRequest,
+  isLocalhostRequest,
+  TOKEN_TTL_MS,
+  PLAIN_HTTP_TTL_MS,
   TOKEN_COOKIE,
 };

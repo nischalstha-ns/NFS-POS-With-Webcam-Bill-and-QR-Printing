@@ -66,13 +66,17 @@ const ISSUE_KEY: Record<string, TranslationKey> = {
 const inputCls =
   "w-full min-w-0 rounded-md border border-border bg-transparent px-2 py-1.5 text-sm text-foreground outline-none focus:border-brand focus:ring-2 focus:ring-brand/40";
 
+// Idempotency key for one bulk-save attempt; regenerated after a save
+// creates rows, kept across retries of the same attempt.
+const newBatchKey = () => `bulk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
 export function BulkAddPanel({ products, onClose }: { products: Product[]; onClose: () => void }) {
   const { t } = useTranslation();
   const { show } = useToast();
   const qc = useQueryClient();
   const { easy } = useEasyMode();
   const [rows, setRows] = useState<BulkRow[]>(() => Array.from({ length: 10 }, () => emptyBulkRow()));
-  const [draftFound, setDraftFound] = useState<BulkRow[] | null>(null);
+  const [draftFound, setDraftFound] = useState<BulkRow[] | null>(() => loadBulkDraft()?.rows ?? null);
   const [autosaveState, setAutosaveState] = useState<"saved" | "saving">("saved");
   const [focusRow, setFocusRow] = useState(0);
   const restoredRef = useRef(false);
@@ -80,8 +84,6 @@ export function BulkAddPanel({ products, onClose }: { products: Product[]; onClo
   // Auto-save: restore an unfinished entry (refresh / power cut) once, then
   // keep every keystroke saved. Typed rows are never lost.
   useEffect(() => {
-    const draft = loadBulkDraft();
-    if (draft) setDraftFound(draft.rows);
     restoredRef.current = true;
   }, []);
   useEffect(() => {
@@ -99,7 +101,7 @@ export function BulkAddPanel({ products, onClose }: { products: Product[]; onClo
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<BulkResult | null>(null);
   const [csvNote, setCsvNote] = useState("");
-  const batchKeyRef = useRef(`bulk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const [batchKey, setBatchKey] = useState(newBatchKey);
   const gridRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -200,7 +202,7 @@ export function BulkAddPanel({ products, onClose }: { products: Product[]; onClo
     try {
       const res = await api.post<BulkResult>("/products/bulk", {
         rows: rowsToPayload(rows),
-        batchKey: batchKeyRef.current,
+        batchKey,
       });
       setResult(res);
       qc.invalidateQueries({ queryKey: queryKeys.products });
@@ -212,7 +214,7 @@ export function BulkAddPanel({ products, onClose }: { products: Product[]; onClo
         const kept = payloadRows.filter((_, i) => errorRows.has(i + 1));
         setRows(kept.length ? [...kept, emptyBulkRow()] : Array.from({ length: 10 }, () => emptyBulkRow()));
         if (kept.length === 0) clearBulkDraft();
-        batchKeyRef.current = `bulk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        setBatchKey(newBatchKey());
       }
     } catch (err) {
       show(err instanceof ApiError ? err.message : t("common.loadFailed"), "error");

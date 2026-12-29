@@ -13,6 +13,7 @@ const { normalizeVariants, variantLabel } = require('../lib/variants');
 const { rankProducts, parseScanPayload, tokensOf } = require('../lib/posSearch');
 const { recordMovement, lowStockRows, reorderSuggestion, countDiscrepancy } = require('../lib/stockMovements');
 const { generateForStockIncrease, transitionUnits, normalizeUnitCode, SELLABLE } = require('../lib/unitCodes');
+const { parsePagination, pageEnvelope, setPageHeaders, parseIds } = require('../lib/pagination');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -268,63 +269,122 @@ function extractVariants(body) {
   return body.variants;
 }
 
-// GET /api/products?q=search
+// GET /api/products?q=&category=&inStock=1&lowStock=1&ids=1,2&sort=&page=&limit=
+// Server-side search/filter/sort + pagination (audit 66 HIGH: the old
+// limit=2000 grid silently hid product 2001+). With ?page= the reply is
+// { items, total, page, limit, hasMore, totalPages }; without it legacy
+// callers keep the bare array (limit default 2000, max 5000) plus
+// X-Total-Count / X-Truncated headers so a cap is never silent.
 router.get('/', async (req, res) => {
-  const q = (req.query.q || '').toString().trim();
-  // Inventory management: search name/barcode/category/NFS code/SKU and
-  // variant size/color; optional low-stock filter and sorting.
-  const searchWhere = q
-    ? {
-        OR: [
-          { name: { contains: q } },
-          { barcode: { contains: q } },
-          { category: { contains: q } },
-          { nfsCode: { contains: q.toUpperCase() } },
-          { sku: { contains: q } },
-          { variants: { some: { OR: [{ size: { contains: q } }, { color: { contains: q } }] } } },
-        ],
-      }
-    : {};
-  let where = searchWhere;
-  let lowStockSettings = null;
-  if (['1', 'true'].includes(String(req.query.lowStock))) {
-    lowStockSettings = (await getSettings()) || {}; // no settings row yet = shop defaults
-    // Per-product thresholds can exceed the shop default, so fetch a
-    // superset (stock <= max(shop, any threshold) is unknowable in SQL
-    // without a join) and refine in JS below.
-    where = searchWhere;
-  }
-  const sortMap = {
-    newest: { id: 'desc' },
-    name: { name: 'asc' },
-    stockAsc: { stock: 'asc' },
-    stockDesc: { stock: 'desc' },
-    priceAsc: { sellingPrice: 'asc' },
-    priceDesc: { sellingPrice: 'desc' },
-  };
-  const products = await prisma.product.findMany({
-    where,
-    orderBy: sortMap[String(req.query.sort)] || { name: 'asc' },
-    take: Math.min(Number(req.query.limit) || 2000, 5000),
-    skip: Math.max(Number(req.query.offset) || 0, 0),
+  const q = (req.query.q || '').toString().trim().slice(0, 120);
+  // Every query token must match somewhere (name/barcode/category/NFS/
+  // SKU/variant size/color/custom/barcode), mirroring the POS grid rule.
+  const tokenWhere = (t) => ({
+    OR: [
+      { name: { contains: t } },
+      { barcode: { contains: t } },
+      { category: { contains: t } },
+      { nfsCode: { contains: t.toUpperCase() } },
+      { sku: { contains: t } },
+      { variants: { some: { OR: [{ size: { contains: t } }, { color: { contains: t } }, { customName: { contains: t } }, { customValue: { contains: t } }, { barcode: { contains: t } }] } } },
+    ],
   });
+  const and = q.split(/\s+/).filter(Boolean).slice(0, 6).map(tokenWhere);
+  const category = (req.query.category || '').toString().trim().slice(0, 80);
+  if (category) and.push({ category });
+  if (['1', 'true'].includes(String(req.query.inStock))) and.push({ stock: { gt: 0 } });
+  const ids = parseIds(req.query.ids);
+  if (ids) and.push({ id: { in: ids } });
+  const where = and.length ? { AND: and } : {};
+
+  const sortMap = {
+    newest: [{ id: 'desc' }],
+    name: [{ name: 'asc' }, { id: 'asc' }],
+    stockAsc: [{ stock: 'asc' }, { id: 'asc' }],
+    stockDesc: [{ stock: 'desc' }, { id: 'asc' }],
+    priceAsc: [{ sellingPrice: 'asc' }, { id: 'asc' }],
+    priceDesc: [{ sellingPrice: 'desc' }, { id: 'asc' }],
+  };
+  // ids= with no explicit sort keeps the caller's id order (favorites /
+  // recently / frequently tabs rank by their id list, not by name).
+  const preserveIdOrder = Boolean(ids) && !req.query.sort;
+  const orderBy = sortMap[String(req.query.sort)] || [{ name: 'asc' }, { id: 'asc' }];
+
+  const pg = parsePagination(req.query, { defaultLimit: 48, maxLimit: 200 });
+  const legacyLimit = Math.min(Math.max(Number(req.query.limit) || 2000, 1), 5000);
+  const legacyOffset = Math.max(Number(req.query.offset) || 0, 0);
+  const take = pg.paginated ? pg.limit : legacyLimit;
+  const skip = pg.paginated ? pg.offset : legacyOffset;
+
+  const lowStock = ['1', 'true'].includes(String(req.query.lowStock));
+  let pageIds;
+  let total;
+  if (lowStock || preserveIdOrder) {
+    // Low-stock compares stock to a per-product threshold (no column-vs-
+    // column filter in Prisma) and id-order lives in the caller, so page
+    // over a lightweight id scan, then fetch only the page in full.
+    // Filtering happens BEFORE paging — the old code filtered after
+    // take, which could hide low-stock rows past the cap entirely.
+    const light = await prisma.product.findMany({
+      where,
+      orderBy,
+      select: { id: true, stock: true, lowStockThreshold: true },
+    });
+    let ordered = light;
+    if (lowStock) {
+      const settings = (await getSettings()) || {};
+      const { isLowStock } = require('../lib/stockMovements');
+      ordered = ordered.filter((p) => isLowStock(p, settings));
+    }
+    if (preserveIdOrder) {
+      const rank = new Map(ids.map((id, i) => [id, i]));
+      ordered = [...ordered].sort((a, b) => rank.get(a.id) - rank.get(b.id));
+    }
+    total = ordered.length;
+    pageIds = ordered.slice(skip, skip + take).map((p) => p.id);
+  } else {
+    total = await prisma.product.count({ where });
+    const page = await prisma.product.findMany({ where, orderBy, take, skip, select: { id: true } });
+    pageIds = page.map((p) => p.id);
+  }
+
+  const found = pageIds.length
+    ? await prisma.product.findMany({ where: { id: { in: pageIds } } })
+    : [];
+  const byId = new Map(found.map((p) => [p.id, p]));
+  const products = pageIds.map((id) => byId.get(id)).filter(Boolean);
   // Variants fetched in chunks: a relation include over >~1000 products
   // exceeds SQLite's bound-variable limit (Prisma P2029 -> HTTP 500).
   const variantsByProduct = new Map(products.map((p) => [p.id, []]));
   for (let i = 0; i < products.length; i += 500) {
-    const ids = products.slice(i, i + 500).map((p) => p.id);
+    const chunk = products.slice(i, i + 500).map((p) => p.id);
     const variants = await prisma.productVariant.findMany({
-      where: { productId: { in: ids } },
+      where: { productId: { in: chunk } },
       orderBy: { id: 'asc' },
     });
     for (const v of variants) variantsByProduct.get(v.productId)?.push(v);
   }
-  let rows = products.map((p) => withNfs(req.user, { ...p, variants: variantsByProduct.get(p.id) || [] }));
-  if (lowStockSettings) {
-    const { isLowStock } = require('../lib/stockMovements');
-    rows = rows.filter((p) => isLowStock(p, lowStockSettings));
+  const rows = products.map((p) => withNfs(req.user, { ...p, variants: variantsByProduct.get(p.id) || [] }));
+  setPageHeaders(res, { total, returned: rows.length, offset: skip });
+  if (pg.paginated) return res.json(pageEnvelope(rows, total, pg));
+  return res.json(rows);
+});
+
+// GET /api/products/categories — every distinct category in the catalog,
+// so POS category chips / product-form suggestions never depend on how
+// many product rows happen to be loaded.
+router.get('/categories', async (req, res) => {
+  const groups = await prisma.product.groupBy({
+    by: ['category'],
+    where: { category: { not: null } },
+    orderBy: { category: 'asc' },
+  });
+  const seen = new Map();
+  for (const g of groups) {
+    const c = (g.category || '').trim();
+    if (c && !seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c);
   }
-  res.json(rows);
+  res.json({ categories: [...seen.values()].sort((a, b) => a.localeCompare(b)) });
 });
 
 // GET /api/products/pos-search?q=&limit= — ranked POS product search.

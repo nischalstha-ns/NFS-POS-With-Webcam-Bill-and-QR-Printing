@@ -3,12 +3,13 @@
 // Udharo book (audit 48 §2.4): one page for all customer dues, oldest /
 // largest first, one-tap WhatsApp/Viber reminder (opens the app with a
 // polite Nepali message ready — never auto-sends).
-// Contract (parallel backend): GET /customers/udharo,
-// POST /customers/:id/due-payments {amount}.
-// Existing in tree: GET /customers (totalDue) and
-// POST /customers/:id/settle-due {amount,note} — used as fallbacks.
+// Contract: GET /customers/udharo?q=&sort=&page=&limit= and
+// GET /customers/dena-baki?q=&page=&limit= (audit 66: server search /
+// sort / pagination, totals are server aggregates over everyone —
+// never a sum of loaded rows, debtor 1001+ reachable via Load more).
+// POST /customers/:id/settle-due {amount,note} records a payment.
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { HandCoins, MessageCircle, Phone } from "lucide-react";
 import { api, describeApiError } from "@/lib/api";
 import { Card } from "@/components/ui/Card";
@@ -22,15 +23,14 @@ import { useEasyMode } from "@/hooks/useEasyMode";
 import { currencySymbolOf, formatMoney } from "@/lib/format";
 import {
   agingBucket,
-  asArray,
-  matchesSearch,
   normalizeUdharoRow,
   reminderMessage,
-  sortUdharo,
   viberReminderLink,
   whatsappReminderLink,
   type UdharoRow,
 } from "@/lib/phaseB";
+import { flattenPages, pageParams, type Paginated } from "@/lib/pagination";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import {
   ErrorState,
   LoadingState,
@@ -42,21 +42,12 @@ import {
   usePhaseBT,
 } from "@/components/phaseB/shared";
 
-async function fetchUdharo(): Promise<UdharoRow[]> {
-  try {
-    const raw = await api.get<unknown>("/customers/udharo");
-    const rows = asArray<Record<string, unknown>>(raw, "customers", "udharo").map((r) => normalizeUdharoRow(r));
-    // A single-object reply means the route fell through to /customers/:id
-    // style handling on an old backend — treat as "not built" and fall back.
-    if (rows.length > 0 || Array.isArray(raw)) return rows.filter((r) => r.due > 0);
-  } catch (err) {
-    if (!isNotFound(err)) throw err;
-  }
-  const raw = await api.get<unknown>("/customers");
-  return asArray<Record<string, unknown>>(raw, "customers")
-    .map((r) => normalizeUdharoRow(r))
-    .filter((r) => r.due > 0);
-}
+type UdharoPage = Paginated<Record<string, unknown> & { id: number }> & {
+  totalDue: number;
+  count: number;
+};
+type DenaRow = { id: number; name: string; phone: string; imageFile?: string | null; denaBaki: number; linaBaki: number; net: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] };
+type DenaPage = Paginated<DenaRow> & { totalDenaBaki: number; totalLinaBaki: number; net: number; count: number };
 
 async function postDuePayment(customerId: number, amount: number, note: string) {
   const body = { amount, note: note || undefined };
@@ -82,16 +73,36 @@ export default function UdharoPage() {
   const [payTarget, setPayTarget] = useState<UdharoRow | null>(null);
   const [tab, setTab] = useState<"lina" | "dena">("lina");
   const [denaPayTarget, setDenaPayTarget] = useState<{ id: number; name: string; phone: string; imageFile?: string | null; denaBaki: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] } | null>(null);
-  const denaQ = useQuery({
-    queryKey: ["phaseB", "dena-baki"],
-    queryFn: () => api.get<{ customers: { id: number; name: string; phone: string; imageFile?: string | null; denaBaki: number; linaBaki: number; net: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] }[]; totalDenaBaki: number; totalLinaBaki: number; net: number }>("/customers/dena-baki"),
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
+  const denaQ = useInfiniteQuery({
+    queryKey: ["phaseB", "dena-baki", debouncedSearch],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (debouncedSearch) params.set("q", debouncedSearch);
+      pageParams(params, pageParam, 50);
+      return api.get<DenaPage>(`/customers/dena-baki?${params.toString()}`);
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
-  const denaRows = (denaQ.data?.customers ?? []).filter((r) => matchesSearch(search, r.name, r.phone));
+  const denaRows = flattenPages(denaQ.data?.pages);
+  const denaTotal = denaQ.data?.pages[denaQ.data.pages.length - 1]?.total ?? 0;
+  const totalDenaBaki = denaQ.data?.pages[0]?.totalDenaBaki ?? 0;
   const denaPayMut = useMutation({
     mutationFn: ({ id, amount, note }: { id: number; amount: number; note: string }) =>
-      api.post(`/customers/${id}/dena-baki-pay`, { amount, method: "CASH", note: note || undefined }),
-    onSuccess: () => {
-      show(tt("udharo.denaPaid", { name: denaPayTarget?.name ?? "" }), "success");
+      api.post<{ paidAmount: number; requestedAmount: number; capped: boolean }>(`/customers/${id}/dena-baki-pay`, { amount, method: "CASH", note: note || undefined }),
+    onSuccess: (result) => {
+      // Over-cap payouts cap at the balance — say what was really paid.
+      show(
+        result?.capped
+          ? tt("udharo.denaPaidCapped", {
+              name: denaPayTarget?.name ?? "",
+              amount: formatMoney(result.paidAmount, sym),
+              requested: formatMoney(result.requestedAmount, sym),
+            })
+          : tt("udharo.denaPaid", { name: denaPayTarget?.name ?? "" }),
+        "success"
+      );
       setDenaPayTarget(null);
       qc.invalidateQueries({ queryKey: ["phaseB", "dena-baki"] });
       qc.invalidateQueries({ queryKey: ["phaseB", "udharo"] });
@@ -100,13 +111,26 @@ export default function UdharoPage() {
     onError: (err) => show(describeApiError(err, tt("phaseB.paymentFailed")), "error"),
   });
 
-  const listQ = useQuery({ queryKey: ["phaseB", "udharo"], queryFn: fetchUdharo });
-  const all = useMemo(() => listQ.data ?? [], [listQ.data]);
+  const listQ = useInfiniteQuery({
+    queryKey: ["phaseB", "udharo", debouncedSearch, sortMode],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (debouncedSearch) params.set("q", debouncedSearch);
+      params.set("sort", sortMode);
+      pageParams(params, pageParam, 50);
+      return api.get<UdharoPage>(`/customers/udharo?${params.toString()}`);
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
+  });
   const rows = useMemo(
-    () => sortUdharo(all.filter((r) => matchesSearch(search, r.name, r.phone)), sortMode),
-    [all, search, sortMode]
+    () => flattenPages(listQ.data?.pages).map((r) => normalizeUdharoRow(r)).filter((r) => r.due > 0),
+    [listQ.data]
   );
-  const totalDue = useMemo(() => all.reduce((s, r) => s + r.due, 0), [all]);
+  const udharoTotal = listQ.data?.pages[listQ.data.pages.length - 1]?.total ?? 0;
+  // Server aggregates over EVERY debtor — never a sum of loaded rows.
+  const totalDue = listQ.data?.pages[0]?.totalDue ?? 0;
+  const debtorCount = listQ.data?.pages[0]?.count ?? 0;
 
   const payMut = useMutation({
     mutationFn: ({ id, amount, note }: { id: number; amount: number; note: string }) => postDuePayment(id, amount, note),
@@ -125,9 +149,9 @@ export default function UdharoPage() {
   return (
     <PageShell title={tt("udharo.title")} subtitle={tt("udharo.subtitle")}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard label={tt("udharo.linaBaki")} value={formatMoney(totalDue, sym)} sub={tt("udharo.customersCount", { count: all.length })} accent />
-        <StatCard label={tt("udharo.totalDenaBaki")} value={formatMoney(denaQ.data?.totalDenaBaki ?? 0, sym)} />
-        <StatCard label={tt("udharo.netPosition")} value={formatMoney(totalDue - (denaQ.data?.totalDenaBaki ?? 0), sym)} />
+        <StatCard label={tt("udharo.linaBaki")} value={formatMoney(totalDue, sym)} sub={tt("udharo.customersCount", { count: debtorCount })} accent />
+        <StatCard label={tt("udharo.totalDenaBaki")} value={formatMoney(totalDenaBaki, sym)} />
+        <StatCard label={tt("udharo.netPosition")} value={formatMoney(totalDue - totalDenaBaki, sym)} />
       </div>
       <div className="flex gap-2" role="tablist" aria-label="Lina Baki / Dena Baki">
         {(["lina", "dena"] as const).map((m) => (
@@ -196,6 +220,18 @@ export default function UdharoPage() {
               </li>
             ))}
           </ul>
+        )}
+        {denaRows.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p role="status" aria-live="polite" className="text-xs text-foreground/50">
+              {tt("pagination.showing", { shown: denaRows.length, total: denaTotal })}
+            </p>
+            {denaQ.hasNextPage && (
+              <Button type="button" variant="secondary" disabled={denaQ.isFetchingNextPage} onClick={() => void denaQ.fetchNextPage()}>
+                {tt("pagination.loadMore")}
+              </Button>
+            )}
+          </div>
         )}
       </Card>
       ) : (
@@ -267,6 +303,18 @@ export default function UdharoPage() {
               );
             })}
           </ul>
+        )}
+        {rows.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p role="status" aria-live="polite" className="text-xs text-foreground/50">
+              {tt("pagination.showing", { shown: rows.length, total: udharoTotal })}
+            </p>
+            {listQ.hasNextPage && (
+              <Button type="button" variant="secondary" disabled={listQ.isFetchingNextPage} onClick={() => void listQ.fetchNextPage()}>
+                {tt("pagination.loadMore")}
+              </Button>
+            )}
+          </div>
         )}
       </Card>
       )}

@@ -10,6 +10,7 @@ const { receiptUrl } = require('../lib/publicLink');
 
 const { getSettings } = require('../lib/settings');
 const { publicBaseUrl } = require('../lib/http');
+const { audit } = require('../lib/audit');
 const { withCountryPrefix } = require('../lib/region');
 const router = express.Router();
 router.use(requireAuth);
@@ -85,8 +86,11 @@ router.post('/terminal/charge', async (req, res) => {
   const parsed = z.object({ amount: z.number().positive().max(10_000_000), reference: z.string().trim().max(60).optional() }).safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid amount' });
   try {
-    res.status(201).json(await terminal.startCharge(parsed.data));
+    const charge = await terminal.startCharge(parsed.data);
+    audit(req, 'payments.terminal-charge', 'TerminalPayment', charge?.id ?? null, { amount: parsed.data.amount, reference: parsed.data.reference || null, ok: true });
+    res.status(201).json(charge);
   } catch (err) {
+    audit(req, 'payments.terminal-charge', 'TerminalPayment', null, { amount: parsed.data.amount, reference: parsed.data.reference || null, ok: false, status: err.status || 500 });
     res.status(err.status || 500).json({ error: err.message });
   }
 });
@@ -102,8 +106,10 @@ router.get('/terminal/status/:id', async (req, res) => {
 router.post('/terminal/cancel/:id', async (req, res) => {
   try {
     await terminal.cancel(req.params.id);
+    audit(req, 'payments.terminal-cancel', 'TerminalPayment', req.params.id, { ok: true });
     res.json({ ok: true });
   } catch (err) {
+    audit(req, 'payments.terminal-cancel', 'TerminalPayment', req.params.id, { ok: false, status: err.status || 500 });
     res.status(err.status || 500).json({ error: err.message });
   }
 });
@@ -123,6 +129,9 @@ router.get('/share/:invoiceId', async (req, res) => {
   const text = `Thank you for shopping at ${shop.shopName}!\nBill ${inv.invoiceNumber}: ${shop.currencySymbol} ${inv.totalAmount.toFixed(2)}\nYour receipt: ${link}`;
   const phone = withCountryPrefix(shop, String(req.query.phone || inv.customerPhone || '').replace(/\D/g, ''));
   const whatsappUrl = phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : `https://wa.me/?text=${encodeURIComponent(text)}`;
+  // Minting a signed receipt share link is audited (audit 66 #4) — never
+  // the link or the phone number it was addressed to.
+  audit(req, 'invoice.share-link-mint', 'Invoice', inv.id, { invoiceNumber: inv.invoiceNumber });
   res.json({ whatsappUrl, receiptUrl: link, text, hasPhone: Boolean(phone) });
 });
 

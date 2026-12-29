@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
@@ -20,6 +20,18 @@ export default function LoginPage() {
   const router = useRouter();
   const { t } = useTranslation();
   const [serverError, setServerError] = useState<string | null>(null);
+  // Plain HTTP on the LAN (not localhost): the session cookie can be
+  // sniffed on the network, so the backend keeps it to 12 hours — warn
+  // plainly instead of surprising the shopkeeper (audit 66 #5).
+  const plainHttp = useSyncExternalStore(
+    () => () => undefined,
+    () => {
+      const { protocol, hostname } = window.location;
+      const local = hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1" || hostname.endsWith(".localhost");
+      return protocol === "http:" && !local;
+    },
+    () => false
+  );
   const loginSchema = useMemo(
     () =>
       z.object({
@@ -54,6 +66,11 @@ export default function LoginPage() {
           <Image src="/logo.png" alt="NFS-POS" width={64} height={64} className="h-16 w-16 object-contain" priority />
           <h1 className="text-xl font-semibold text-foreground">{t("login.title")}</h1>
         </div>
+        {plainHttp && (
+          <p role="alert" className="mb-4 rounded-xl border border-warning/40 bg-warning-soft p-3 text-sm text-warning">
+            {t("login.plainHttpWarning")}
+          </p>
+        )}
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="flex flex-col gap-4">
           <Field
             label={t("login.email")}

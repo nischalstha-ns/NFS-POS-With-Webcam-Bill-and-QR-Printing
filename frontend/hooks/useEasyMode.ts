@@ -1,27 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { EASY_MODE_EVENT, applyEasyMode, loadEasyMode, saveEasyMode } from "@/lib/easyMode";
 import { useMe } from "@/hooks/useAuth";
 
 /** Easy Mode state, shared across header toggle, Inventory and POS. */
 export function useEasyMode() {
   const { data: me } = useMe();
-  const [easy, setEasy] = useState(false);
-
-  useEffect(() => {
-    const initial = loadEasyMode(me?.id);
-    setEasy(initial);
-    applyEasyMode(initial);
-    const onChange = (e: Event) => setEasy(Boolean((e as CustomEvent).detail));
+  const userId = me?.id;
+  const subscribe = useCallback((onChange: () => void) => {
     window.addEventListener(EASY_MODE_EVENT, onChange);
     return () => window.removeEventListener(EASY_MODE_EVENT, onChange);
-  }, [me?.id]);
+  }, []);
+  const getSnapshot = useCallback(() => loadEasyMode(userId), [userId]);
+  // Server snapshot false keeps hydration in agreement; the stored value
+  // takes over right after mount.
+  const easy = useSyncExternalStore(subscribe, getSnapshot, () => false);
+
+  useEffect(() => {
+    applyEasyMode(easy);
+  }, [easy]);
 
   const toggle = () => {
     const next = !easy;
-    setEasy(next);
-    saveEasyMode(next, me?.id);
+    saveEasyMode(next, userId);
     return next;
   };
 

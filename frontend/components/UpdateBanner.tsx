@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { ArrowUpCircle, X } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
@@ -14,13 +14,19 @@ const DISMISS_KEY = "nfs-pos-update-dismissed";
 export function UpdateBanner({ isAdmin }: { isAdmin: boolean }) {
   const { t } = useTranslation();
   const { data } = useUpdateStatus(isAdmin);
-  const [dismissed, setDismissed] = useState<string | null>(null);
-
-  useEffect(() => {
-    try {
-      setDismissed(localStorage.getItem(DISMISS_KEY));
-    } catch {}
-  }, []);
+  const storedDismissed = useSyncExternalStore(
+    () => () => undefined,
+    () => {
+      try {
+        return localStorage.getItem(DISMISS_KEY);
+      } catch {
+        return null;
+      }
+    },
+    () => null
+  );
+  const [dismissedOverride, setDismissed] = useState<string | null>(null);
+  const dismissed = dismissedOverride ?? storedDismissed;
 
   if (!isAdmin || !data?.updateAvailable || !data.latest || dismissed === data.latest) return null;
 

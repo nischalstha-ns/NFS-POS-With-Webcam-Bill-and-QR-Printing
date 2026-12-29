@@ -121,7 +121,7 @@ router.post('/register', registerLimiter, async (req, res) => {
   }
 
   consumeSetupToken();
-  const token = issueToken(user);
+  const token = issueToken(user, req);
   setSessionCookie(res, token, req);
   res.status(201).json(publicUser(user));
 });
@@ -145,7 +145,7 @@ router.post('/login', loginAccountLimiter, loginLimiter, async (req, res) => {
   }
   audit({ user, ip: req.ip }, 'auth.login', 'User', user.id);
 
-  const token = issueToken(user);
+  const token = issueToken(user, req);
   setSessionCookie(res, token, req);
   res.json(publicUser(user));
 });
@@ -183,13 +183,13 @@ router.post('/change-password', requireAuth, async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'New password must be at least 8 characters' });
   }
-  const ok = await verifyPassword(req.user.id, parsed.data.currentPassword);
+  const ok = await verifyPassword(req.user.id, parsed.data.currentPassword, req);
   if (!ok) return res.status(401).json({ error: 'Current password is incorrect' });
 
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
   // Every other session for this account ends; this one continues on a fresh token.
   const user = await prisma.user.update({ where: { id: req.user.id }, data: { password: passwordHash, tokenVersion: { increment: 1 } } });
-  setSessionCookie(res, issueToken(user), req);
+  setSessionCookie(res, issueToken(user, req), req);
   audit(req, 'auth.password-change', 'User', req.user.id);
   res.status(204).end();
 });

@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Vendored face-api.js + model shards (public/models, audit 63) —
+    // third-party minified code, loaded lazily at runtime, never edited.
+    "public/models/**",
   ]),
 ]);
 

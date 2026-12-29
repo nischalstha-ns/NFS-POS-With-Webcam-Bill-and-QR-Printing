@@ -1,6 +1,7 @@
 const express = require('express');
 const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
 const { getStatus, applyUpdate, getProgress } = require('../lib/update');
+const { audit } = require('../lib/audit');
 
 const router = express.Router();
 
@@ -16,8 +17,10 @@ router.get('/status', requireAuth, requireAdmin, async (req, res) => {
 router.post('/apply', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
   try {
     const { version } = await applyUpdate();
+    audit(req, 'update.apply', 'Update', version ?? null, { version: version ?? null, ok: true });
     res.status(202).json({ status: 'updating', version });
   } catch (err) {
+    audit(req, 'update.apply', 'Update', null, { ok: false, status: err.status || 500 });
     res.status(err.status || 500).json({ error: err.message });
   }
 });

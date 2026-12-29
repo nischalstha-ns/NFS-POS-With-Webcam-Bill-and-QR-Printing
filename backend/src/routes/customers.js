@@ -7,6 +7,7 @@ const { encryptJson, decryptJson } = require('../lib/secretBox');
 const { allocateDueInvoices, buildLedger } = require('../lib/credit');
 const { makePortalToken } = require('../lib/publicLink');
 const { round2 } = require('../lib/pricing');
+const { parsePagination, pageEnvelope, setPageHeaders } = require('../lib/pagination');
 
 const { publicBaseUrl, httpError } = require('../lib/http');
 const { audit } = require('../lib/audit');
@@ -32,17 +33,37 @@ const customerSchema = z.object({
 // view; changing one is manager/admin, or at customer creation).
 router.get('/image/:name', serveEntityImage);
 
-// GET /api/customers?q=search
+// GET /api/customers?q=&page=&limit=&sort=newest|name|dueDesc
+// Server search + pagination (audit 66 HIGH: the old take=500 silently
+// hid customer 501+). With ?page= the reply is the { items, total, page,
+// limit, hasMore, totalPages } envelope; without it legacy callers keep
+// the bare array (limit default 500, max 1000) + truncation headers.
 router.get('/', requirePerm('customers'), async (req, res) => {
-  const q = (req.query.q || '').toString().trim();
-  const customers = await prisma.customer.findMany({
-    where: q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { panNumber: { contains: q } }] } : undefined,
-    orderBy: { createdAt: 'desc' },
-    take: 500,
-    include: { face: { select: { id: true } } },
-  });
+  const q = (req.query.q || '').toString().trim().slice(0, 120);
+  const where = q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { panNumber: { contains: q } }] } : undefined;
+  const sortMap = {
+    newest: [{ createdAt: 'desc' }, { id: 'desc' }],
+    name: [{ name: 'asc' }, { id: 'asc' }],
+    dueDesc: [{ totalDue: 'desc' }, { id: 'asc' }],
+  };
+  const pg = parsePagination(req.query, { defaultLimit: 50, maxLimit: 200 });
+  const take = pg.paginated ? pg.limit : Math.min(Math.max(Number(req.query.limit) || 500, 1), 1000);
+  const skip = pg.paginated ? pg.offset : Math.max(Number(req.query.offset) || 0, 0);
+  const [customers, total] = await Promise.all([
+    prisma.customer.findMany({
+      where,
+      orderBy: sortMap[String(req.query.sort)] || sortMap.newest,
+      take,
+      skip,
+      include: { face: { select: { id: true } } },
+    }),
+    prisma.customer.count({ where }),
+  ]);
   // faceEnrolled boolean only — descriptor never leaves via list payloads.
-  res.json(customers.map(({ cardUid, face, ...c }) => ({ ...c, faceEnrolled: Boolean(face) })));
+  const rows = customers.map(({ cardUid, face, ...c }) => ({ ...c, faceEnrolled: Boolean(face) }));
+  setPageHeaders(res, { total, returned: rows.length, offset: skip });
+  if (pg.paginated) return res.json(pageEnvelope(rows, total, pg));
+  return res.json(rows);
 });
 
 // GET /api/customers/top-loyalty?limit=5 — dashboard widget, ranked by
@@ -86,28 +107,46 @@ const AGING_BUCKETS = [
 ];
 const bucketForAge = (ageDays) => AGING_BUCKETS.find((b) => ageDays <= b.maxDays).bucket;
 
+// ?q=&sort=oldest|largest&page=&limit= — server search/sort/pagination
+// (audit 66 HIGH: take=1000 hid debtor 1001+ and the page summed only
+// loaded rows). totalDue/count are SQL aggregates over EVERY debtor,
+// never a page sum; bucketTotals cover the full filtered set. Aging /
+// oldest-due need FIFO over due invoices, so that scan is lightweight
+// (ids + due fields) and only the requested page is serialized in full.
+// Legacy shape kept: { customers, totalDue, count, bucketTotals, ... }
+// plus items/total/page/hasMore for paginated callers.
 router.get('/udharo', requirePerm('customers'), async (req, res) => {
   const now = new Date();
-  const customers = await prisma.customer.findMany({
-    where: { totalDue: { gt: 0 } },
-    orderBy: { totalDue: 'desc' },
-    take: 1000,
-  });
+  const q = (req.query.q || '').toString().trim().slice(0, 120);
+  const where = {
+    totalDue: { gt: 0 },
+    ...(q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }] } : {}),
+  };
+  const [agg, filteredAgg] = await Promise.all([
+    prisma.customer.aggregate({ where: { totalDue: { gt: 0 } }, _sum: { totalDue: true }, _count: true }),
+    prisma.customer.aggregate({ where, _sum: { totalDue: true }, _count: true }),
+  ]);
+  const customers = await prisma.customer.findMany({ where, orderBy: { totalDue: 'desc' } });
   const ids = customers.map((c) => c.id);
-  const [dueInvoices, lastPayments] = ids.length
-    ? await Promise.all([
-        prisma.invoice.findMany({
-          where: { customerId: { in: ids }, dueAmount: { gt: 0 } },
-          select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
-          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        }),
-        prisma.customerDuePayment.groupBy({
-          by: ['customerId'],
-          where: { customerId: { in: ids } },
-          _max: { createdAt: true },
-        }),
-      ])
-    : [[], []];
+  const dueInvoices = [];
+  const lastPayments = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const chunk = ids.slice(i, i + 500);
+    const [invs, pays] = await Promise.all([
+      prisma.invoice.findMany({
+        where: { customerId: { in: chunk }, dueAmount: { gt: 0 } },
+        select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      }),
+      prisma.customerDuePayment.groupBy({
+        by: ['customerId'],
+        where: { customerId: { in: chunk } },
+        _max: { createdAt: true },
+      }),
+    ]);
+    dueInvoices.push(...invs);
+    lastPayments.push(...pays);
+  }
   const invoicesByCustomer = new Map();
   for (const inv of dueInvoices) {
     const list = invoicesByCustomer.get(inv.customerId) || [];
@@ -163,16 +202,33 @@ router.get('/udharo', requirePerm('customers'), async (req, res) => {
       whatsappUrl: `https://wa.me/${c.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste ${c.name}, tapai ko udharo Rs. ${round2(c.totalDue)} baki chha. Dhanyabad!`)}`,
     };
   });
-  // Oldest due first (unknown-age last), then biggest due.
-  rows.sort((a, b) => {
-    const at = a.oldestDueDate ? new Date(a.oldestDueDate).getTime() : Infinity;
-    const bt = b.oldestDueDate ? new Date(b.oldestDueDate).getTime() : Infinity;
-    return at - bt || b.totalDue - a.totalDue;
-  });
+  if (String(req.query.sort) === 'largest') {
+    rows.sort((a, b) => b.totalDue - a.totalDue || (b.oldestAgeDays ?? -1) - (a.oldestAgeDays ?? -1));
+  } else {
+    // Oldest due first (unknown-age last), then biggest due.
+    rows.sort((a, b) => {
+      const at = a.oldestDueDate ? new Date(a.oldestDueDate).getTime() : Infinity;
+      const bt = b.oldestDueDate ? new Date(b.oldestDueDate).getTime() : Infinity;
+      return at - bt || b.totalDue - a.totalDue;
+    });
+  }
+  const pg = parsePagination(req.query, { defaultLimit: 50, maxLimit: 200 });
+  const total = filteredAgg._count;
+  const pageRows = pg.paginated ? rows.slice(pg.offset, pg.offset + pg.limit) : rows;
+  setPageHeaders(res, { total, returned: pageRows.length, offset: pg.paginated ? pg.offset : 0 });
   res.json({
-    customers: rows,
-    totalDue: round2(rows.reduce((sum, r) => sum + r.totalDue, 0)),
-    count: rows.length,
+    customers: pageRows,
+    items: pageRows,
+    total,
+    page: pg.paginated ? pg.page : 1,
+    limit: pg.paginated ? pg.limit : total,
+    hasMore: pg.paginated ? pg.page * pg.limit < total : false,
+    totalPages: pg.paginated ? Math.max(1, Math.ceil(total / pg.limit)) : 1,
+    // Aggregates over every debtor (SQL), never the page/filter sum.
+    totalDue: round2(agg._sum.totalDue || 0),
+    count: agg._count,
+    customersWithDue: agg._count,
+    filteredTotalDue: round2(filteredAgg._sum.totalDue || 0),
     bucketTotals,
     agingBuckets: Object.entries(bucketTotals).map(([bucket, amount]) => ({ bucket, amount })),
   });
@@ -181,24 +237,42 @@ router.get('/udharo', requirePerm('customers'), async (req, res) => {
 // GET /api/customers/dena-baki — money WE owe customers (दिन बाँकी):
 // store credit / exchange refund kept as payable. Source bills are
 // invoices with refundMode CREDIT; balance is Customer.creditBalance.
+// ?q=&page=&limit= — same pagination contract as the udharo book;
+// totals are SQL aggregates over everyone owed, never a page sum
+// (audit 66 HIGH: take=1000 hid dena customer 1001+).
 router.get('/dena-baki', requirePerm('customers'), async (req, res) => {
-  const customers = await prisma.customer.findMany({
-    where: { creditBalance: { gt: 0 } },
-    orderBy: { creditBalance: 'desc' },
-    take: 1000,
-  });
+  const q = (req.query.q || '').toString().trim().slice(0, 120);
+  const where = {
+    creditBalance: { gt: 0 },
+    ...(q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }] } : {}),
+  };
+  const pg = parsePagination(req.query, { defaultLimit: 50, maxLimit: 200 });
+  const [customers, filteredCount, agg] = await Promise.all([
+    prisma.customer.findMany({
+      where,
+      orderBy: [{ creditBalance: 'desc' }, { id: 'asc' }],
+      ...(pg.paginated ? { take: pg.limit, skip: pg.offset } : {}),
+    }),
+    prisma.customer.count({ where }),
+    prisma.customer.aggregate({
+      where: { creditBalance: { gt: 0 } },
+      _sum: { creditBalance: true, totalDue: true },
+      _count: true,
+    }),
+  ]);
   const ids = customers.map((c) => c.id);
-  const sources = ids.length
-    ? await prisma.invoice.findMany({
-        where: { customerId: { in: ids }, refundMode: 'CREDIT', refundValue: { gt: 0 } },
-        select: { id: true, invoiceNumber: true, customerId: true, refundValue: true, createdAt: true, note: true },
-        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      })
-    : [];
+  const sources = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    sources.push(...await prisma.invoice.findMany({
+      where: { customerId: { in: ids.slice(i, i + 500) }, refundMode: 'CREDIT', refundValue: { gt: 0 } },
+      select: { id: true, invoiceNumber: true, customerId: true, refundValue: true, createdAt: true, note: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    }));
+  }
   const byCustomer = new Map();
-  for (const s of sources) {
-    const list = byCustomer.get(s.customerId) || [];
-    list.push(s); byCustomer.set(s.customerId, list);
+  for (const src of sources) {
+    const list = byCustomer.get(src.customerId) || [];
+    list.push(src); byCustomer.set(src.customerId, list);
   }
   const rows = customers.map((c) => ({
     id: c.id, name: c.name, phone: c.phone, imageFile: c.imageFile ?? null, address: c.address,
@@ -208,9 +282,22 @@ router.get('/dena-baki', requirePerm('customers'), async (req, res) => {
     sources: byCustomer.get(c.id) || [],
     whatsappUrl: `https://wa.me/${c.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste ${c.name}, tapai ko Rs. ${round2(c.creditBalance)} dena baki chha hamro pasal ma. Aayera lina wa arko kinmel ma milaauna saknu huncha. Dhanyabad!`)}`,
   }));
-  const totalDenaBaki = round2(rows.reduce((s, r) => s + r.denaBaki, 0));
-  const totalLinaBaki = round2(rows.reduce((s, r) => s + r.linaBaki, 0));
-  res.json({ customers: rows, totalDenaBaki, totalLinaBaki, net: round2(totalLinaBaki - totalDenaBaki), count: rows.length });
+  const totalDenaBaki = round2(agg._sum.creditBalance || 0);
+  const totalLinaBaki = round2(agg._sum.totalDue || 0);
+  setPageHeaders(res, { total: filteredCount, returned: rows.length, offset: pg.paginated ? pg.offset : 0 });
+  res.json({
+    customers: rows,
+    items: rows,
+    total: filteredCount,
+    page: pg.paginated ? pg.page : 1,
+    limit: pg.paginated ? pg.limit : filteredCount,
+    hasMore: pg.paginated ? pg.page * pg.limit < filteredCount : false,
+    totalPages: pg.paginated ? Math.max(1, Math.ceil(filteredCount / pg.limit)) : 1,
+    totalDenaBaki,
+    totalLinaBaki,
+    net: round2(totalLinaBaki - totalDenaBaki),
+    count: agg._count,
+  });
 });
 
 // POST /api/customers/:id/dena-baki-pay — pay cash (or tender) out to a
@@ -241,10 +328,21 @@ router.post('/:id/dena-baki-pay', requirePerm('customers'), async (req, res) => 
       }
       return { customer, paidAmount: amount, remaining: customer.creditBalance };
     });
+    // Over-cap payouts used to cap silently (audit 66 low): say plainly
+    // what was actually paid so the cashier hands over the right cash.
+    const requestedAmount = round2(parsed.data.amount);
+    const capped = result.paidAmount < requestedAmount - 0.004;
     audit(req, 'customer.dena-baki-payout', 'Customer', id, {
-      amount: result.paidAmount, method: parsed.data.method, remaining: result.remaining,
+      amount: result.paidAmount, requestedAmount, capped, method: parsed.data.method, remaining: result.remaining,
     });
-    res.json(result);
+    res.json({
+      ...result,
+      requestedAmount,
+      capped,
+      message: capped
+        ? `Only Rs. ${result.paidAmount} dena baki was there, so Rs. ${result.paidAmount} was paid (you entered Rs. ${requestedAmount}).`
+        : `Rs. ${result.paidAmount} dena baki paid.`,
+    });
   } catch (err) {
     const status = err.status || 500;
     if (status === 500) console.error(err);
@@ -287,7 +385,11 @@ router.put('/:id/card', requirePerm('customers'), async (req, res) => {
   if (!Number.isInteger(id) || !parsed.success) return res.status(400).json({ error: 'Invalid input' });
   try {
     const uid = parsed.data.cardUid ? parsed.data.cardUid.toUpperCase().replace(/[:\-]/g, '') : null;
-    res.json(await prisma.customer.update({ where: { id }, data: { cardUid: uid } }));
+    const updated = await prisma.customer.update({ where: { id }, data: { cardUid: uid } });
+    // Linking an NFC card gives whoever holds it a customer lookup key —
+    // audited (audit 66 #4), never the card UID itself.
+    audit(req, uid ? 'customer.card-link' : 'customer.card-unlink', 'Customer', id, null);
+    res.json(updated);
   } catch (e) {
     res.status(e.code === 'P2002' ? 409 : 404).json({ error: e.code === 'P2002' ? 'That card is linked to another customer' : 'Customer not found' });
   }
@@ -343,6 +445,14 @@ async function settleDue(id, { amount: requested, method, note }, user) {
     const payment = await tx.customerDuePayment.create({
       data: { customerId: id, amount, method: method || null, note: note || null, createdById: user?.id ?? null, createdByName: user?.name ?? null },
     });
+    // Cash udharo collected into the drawer is a shift IN movement, like
+    // dena/expense OUT movements — otherwise day-end expected cash misses
+    // it. With no open shift, day-summary counts the payment row itself
+    // as unshifted cash (routes/shifts.js), so it is never double-counted.
+    if ((method || null) === 'CASH' && user) {
+      const openShift = await tx.shift.findFirst({ where: { userId: user.id, closedAt: null }, select: { id: true } });
+      if (openShift) await tx.shiftMovement.create({ data: { shiftId: openShift.id, type: 'IN', amount, note: `Udharo collected from ${existing.name}` } });
+    }
     const customer = await tx.customer.update({
       where: { id },
       data: { totalDue: round2(existing.totalDue - amount) },
@@ -568,19 +678,28 @@ router.get('/:id/history', requirePerm('customers'), async (req, res) => {
 // registration order and these have no param segment, so they are safe here
 // only because no GET /:id route exists in this router.
 
+
+// Due invoices for many customers, chunked under SQLite's variable cap.
+// No row cap: overdue/credit totals must cover debtor 1001+ too (audit 66).
+async function dueInvoicesFor(ids) {
+  const invoices = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    invoices.push(...await prisma.invoice.findMany({
+      where: { customerId: { in: ids.slice(i, i + 500) }, dueAmount: { gt: 0 }, status: { not: 'CANCELLED' } },
+      select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }));
+  }
+  return invoices;
+}
+
 // GET /api/customers/overdue — every unpaid due invoice past its due date
 // (FIFO-allocated), most overdue first, plus per-customer rollup.
 router.get('/overdue', requirePerm('customers'), async (req, res) => {
   const now = new Date();
-  const customers = await prisma.customer.findMany({ where: { totalDue: { gt: 0 } }, take: 1000 });
+  const customers = await prisma.customer.findMany({ where: { totalDue: { gt: 0 } } });
   const ids = customers.map((c) => c.id);
-  const invoices = ids.length
-    ? await prisma.invoice.findMany({
-        where: { customerId: { in: ids }, dueAmount: { gt: 0 }, status: { not: 'CANCELLED' } },
-        select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      })
-    : [];
+  const invoices = await dueInvoicesFor(ids);
   const byCustomer = new Map();
   for (const inv of invoices) {
     const list = byCustomer.get(inv.customerId) || [];
@@ -610,7 +729,7 @@ router.get('/credit-report', requirePerm('reports'), async (req, res) => {
   if (req.query.to) range.lte = new Date(String(req.query.to));
   const dateWhere = Object.keys(range).length ? { createdAt: range } : {};
   const [customers, dueAgg, repayAgg, adjAgg, creditSales] = await Promise.all([
-    prisma.customer.findMany({ where: { totalDue: { gt: 0 } }, orderBy: { totalDue: 'desc' }, take: 1000 }),
+    prisma.customer.findMany({ where: { totalDue: { gt: 0 } }, orderBy: { totalDue: 'desc' } }),
     prisma.customer.aggregate({ where: { totalDue: { gt: 0 } }, _sum: { totalDue: true }, _count: true }),
     prisma.customerDuePayment.aggregate({ where: dateWhere, _sum: { amount: true }, _count: true }),
     prisma.customerCreditAdjustment.aggregate({ where: dateWhere, _sum: { amount: true }, _count: true }),
@@ -620,13 +739,7 @@ router.get('/credit-report', requirePerm('reports'), async (req, res) => {
     }),
   ]);
   const ids = customers.map((c) => c.id);
-  const invoices = ids.length
-    ? await prisma.invoice.findMany({
-        where: { customerId: { in: ids }, dueAmount: { gt: 0 }, status: { not: 'CANCELLED' } },
-        select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      })
-    : [];
+  const invoices = await dueInvoicesFor(ids);
   const byCustomer = new Map();
   for (const inv of invoices) {
     const list = byCustomer.get(inv.customerId) || [];

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Copy, Check, Plus, KeyRound } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Field } from "@/components/ui/Field";
@@ -24,9 +24,13 @@ const SCOPE_INFO: { key: string; label: TranslationKey; hint: TranslationKey }[]
 ];
 
 function ApiGuide() {
-  const [origin, setOrigin] = useState("");
   const { t } = useTranslation();
-  useEffect(() => setOrigin(window.location.origin), []);
+  // Browser-only value: server snapshot "" keeps hydration in agreement.
+  const origin = useSyncExternalStore(
+    () => () => undefined,
+    () => window.location.origin,
+    () => ""
+  );
   return (
     <Card className="p-6">
       <h2 className="text-base font-semibold text-foreground">{t("settings.integrations.guideTitle")}</h2>

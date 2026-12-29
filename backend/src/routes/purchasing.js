@@ -213,8 +213,19 @@ router.post('/suppliers/:id/payments', wrap(async (req, res) => {
       supplierId: id, amount: p.data.amount, method: p.data.method,
       note: p.data.note || null, purchaseOrderId: p.data.purchaseOrderId, user: req.user,
     });
+    // Cash paid to a supplier leaves the drawer (audit 66 low): record a
+    // shift OUT movement like dena/expense payouts. With no open shift,
+    // day-summary counts the SupplierPayment row as unshifted cash out.
+    let drawerMovement = false;
+    if (p.data.method === 'CASH' && req.user) {
+      const openShift = await tx.shift.findFirst({ where: { userId: req.user.id, closedAt: null }, select: { id: true } });
+      if (openShift) {
+        await tx.shiftMovement.create({ data: { shiftId: openShift.id, type: 'OUT', amount: round2(p.data.amount), note: `Supplier payment to ${supplier.name}` } });
+        drawerMovement = true;
+      }
+    }
     const { orders, ...balance } = await supplierPayable(id, tx);
-    return { supplier: { ...supplier, ...balance }, payments, ...balance };
+    return { supplier: { ...supplier, ...balance }, payments, drawerMovement, ...balance };
   });
   res.status(201).json({ ...result, payment: result.payments[0] || null, paidAmount: round2(p.data.amount) });
 }));
@@ -298,6 +309,11 @@ router.post('/orders', wrap(async (req, res) => {
           createdById: req.user.id, createdByName: req.user.name,
         },
       });
+      // Same drawer rule as a standalone supplier payment (see above).
+      if ((p.data.paymentMethod || 'CASH') === 'CASH') {
+        const openShift = await tx.shift.findFirst({ where: { userId: req.user.id, closedAt: null }, select: { id: true } });
+        if (openShift) await tx.shiftMovement.create({ data: { shiftId: openShift.id, type: 'OUT', amount: paidAmount, note: `Supplier payment to ${supplier.name}` } });
+      }
     }
     // An earlier overpayment sits as unallocated advance: apply it to this
     // new order (splitting a row when only part is needed) so per-order
@@ -320,6 +336,9 @@ router.post('/orders', wrap(async (req, res) => {
             data: {
               supplierId: supplier.id, purchaseOrderId: order.id, amount: use,
               method: adv.method, note: adv.note, createdById: adv.createdById, createdByName: adv.createdByName,
+              // Cash left the drawer on the advance's original day, not
+              // the day it was allocated — keep day-end honest.
+              createdAt: adv.createdAt,
             },
           });
         }

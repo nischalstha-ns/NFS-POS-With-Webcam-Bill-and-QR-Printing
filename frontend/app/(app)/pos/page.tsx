@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Pause, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet, StickyNote } from "lucide-react";
+import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, CheckCircle2, X, Monitor, Pause, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet, StickyNote } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
@@ -18,6 +18,7 @@ import { useToast } from "@/components/Toast";
 import { useTranslation } from "@/components/I18nProvider";
 import { usePasswordConfirm } from "@/components/PasswordConfirm";
 import { api, ApiError, describeApiError } from "@/lib/api";
+import type { Paginated } from "@/lib/pagination";
 import { formatMoney, round2, currencySymbolOf } from "@/lib/format";
 import { openReceiptPrint } from "@/lib/print";
 import { effectivePrice, quoteSale } from "@/lib/quote";
@@ -108,7 +109,7 @@ export default function PosPage() {
   const customerPhoneRef = useRef<HTMLInputElement>(null);
   const [displayLinkOpen, setDisplayLinkOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
-  useEffect(() => setSoundOn(paymentSoundEnabled()), []);
+  useEffect(() => { queueMicrotask(() => setSoundOn(paymentSoundEnabled())); }, []);
   const [beepOn, setBeepOn] = useState(true);
   useEffect(() => { queueMicrotask(() => setBeepOn(scanBeepEnabled())); }, []);
   // Step-wise checkout state machine (lib/checkoutMachine.ts, audit 42):
@@ -213,7 +214,7 @@ export default function PosPage() {
   useEffect(() => { focusSearch(); }, [focusSearch]);
 
   const sym = currencySymbolOf(shop);
-  const money = (n: number) => formatMoney(n, sym);
+  const money = useCallback((n: number) => formatMoney(n, sym), [sym]);
 
   const quote = useMemo(
     () => quoteSale({ cart, discountType, discountValue, pointsRedeemed, settings: shop }),
@@ -985,12 +986,16 @@ export default function PosPage() {
 
   // Customer search by name or phone (autofill; walk-in stays the default).
   const customerQuery = useDebouncedValue((customerPhone || customerName).trim(), 250);
-  const { data: customerMatches } = useQuery({
+  // Server search, first page only (audit 66): total is shown when more
+  // customers match than the dropdown lists — never a silent cap.
+  const { data: customerSearch } = useQuery({
     queryKey: ["pos-customers", customerQuery],
-    queryFn: () => api.get<Customer[]>(`/customers?q=${encodeURIComponent(customerQuery)}`),
+    queryFn: () => api.get<Paginated<Customer>>(`/customers?q=${encodeURIComponent(customerQuery)}&page=1&limit=5`),
     enabled: customerQuery.length >= 2 && !customer,
     staleTime: 15_000,
   });
+  const customerMatches = customerSearch?.items;
+  const customerMatchTotal = customerSearch?.total ?? 0;
 
   function setQuantity(key: string, qty: number) {
     setCart((prev) =>
@@ -1162,7 +1167,6 @@ export default function PosPage() {
   // padding/gap, which Tailwind orders after the smaller utilities.
   const headerButtonClass = "gap-1.5! px-2.5! py-1.5! text-xs";
 
-  const maxRedeemable = customer && shop?.loyaltyEnabled ? customer.loyaltyPoints : 0;
 
   return (
     <div className="flex flex-col gap-3 lg:h-[calc(100dvh-7.6rem)]">
@@ -1548,8 +1552,14 @@ export default function PosPage() {
             sym={sym}
             onResume={async (hold: HeldCart, items: ResumedLine[]) => {
               try {
-                const res = await api.get<{ products: Product[] } | Product[]>("/products?limit=2000");
-                const list = Array.isArray(res) ? res : res.products;
+                // Fetch exactly the held cart's products by id — the old
+                // limit=2000 catalog load silently dropped lines whose
+                // product sat past row 2000 (audit 66).
+                const heldIds = [...new Set(items.map((line) => line.productId))];
+                const res = await api.get<Paginated<Product>>(
+                  `/products?ids=${heldIds.join(",")}&page=1&limit=${Math.min(Math.max(heldIds.length, 1), 200)}`
+                );
+                const list = res.items;
                 const byId = new Map(list.map((p) => [p.id, p]));
                 const lines: CartItem[] = [];
                 for (const line of items) {
@@ -1888,7 +1898,7 @@ export default function PosPage() {
             />
             {!customer && customerMatches && customerMatches.length > 0 && (
               <div ref={customerListNavRef} onKeyDown={customerListNavKeyDown} className="overflow-hidden rounded-lg border border-border" role="listbox" aria-label={t("pos.customer")}>
-                {customerMatches.slice(0, 5).map((c) => (
+                {customerMatches.map((c) => (
                   <button
                     key={c.id}
                     type="button"
@@ -1910,6 +1920,11 @@ export default function PosPage() {
                     <span className="shrink-0 text-xs text-foreground/50">{c.phone}</span>
                   </button>
                 ))}
+                {customerMatchTotal > customerMatches.length && (
+                  <p role="status" className="px-3 py-2 text-xs text-foreground/50">
+                    {t("pagination.showing", { shown: customerMatches.length, total: customerMatchTotal })}
+                  </p>
+                )}
               </div>
             )}
             {customer && (

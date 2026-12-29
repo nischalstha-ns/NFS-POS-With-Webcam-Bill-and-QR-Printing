@@ -13,6 +13,8 @@ import { useShopSettings } from "@/hooks/useShopSettings";
 import { useToast } from "@/components/Toast";
 import { Select } from "@/components/ui/Select";
 import { useProducts } from "@/hooks/useProducts";
+import { flattenPages } from "@/lib/pagination";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useTranslation } from "@/components/I18nProvider";
 import { purchaseOrderStatusLabel } from "@/lib/enumLabels";
 import type { Supplier } from "@/lib/types";
@@ -209,7 +211,10 @@ function NewPoDialog({ suppliers, onCreated, onClose }: { suppliers: Supplier[];
   const [notes, setNotes] = useState("");
   const [search, setSearch] = useState("");
   const [lines, setLines] = useState<PoLine[]>([]);
-  const { data: products = [] } = useProducts(search);
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
+  const productsQ = useProducts(debouncedSearch, { pageSize: 20 });
+  const products = flattenPages(productsQ.data?.pages);
+  const productsTotal = productsQ.data?.pages[productsQ.data.pages.length - 1]?.total ?? 0;
   const { ref: resultsNavRef, onKeyDown: resultsNavKeyDown } = useRovingNavigation({ itemSelector: "button:not([disabled])", orientation: "vertical", manageTabIndex: false });
 
   const total = lines.reduce((n, l) => n + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0);
@@ -229,7 +234,7 @@ function NewPoDialog({ suppliers, onCreated, onClose }: { suppliers: Supplier[];
         <Field label={t("purchasing.addProducts")} placeholder={t("purchasing.searchByNameBarcode")} value={search} onChange={(e) => setSearch(e.target.value)} data-enter-advance="off" onKeyDown={(e) => { if (e.key === "ArrowDown") { e.preventDefault(); document.querySelector<HTMLElement>("[data-po-results] button:not([disabled])")?.focus(); } }} />
         {search.trim() && (
           <ul ref={resultsNavRef} onKeyDown={resultsNavKeyDown} data-po-results className="max-h-40 overflow-y-auto rounded-xl border border-border divide-y divide-border">
-            {products.slice(0, 20).map((p) => (
+            {products.map((p) => (
               <li key={p.id}>
                 <button type="button" disabled={lines.some((l) => l.productId === p.id)} onClick={() => { setLines((ls) => [...ls, { productId: p.id, name: p.name, quantity: "1", unitCost: String(p.purchasePrice) }]); setSearch(""); }} className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-brand/5 disabled:opacity-40">
                   <span>{p.name}</span><span className="text-xs text-foreground-muted">{t("purchasing.stockCount", { count: p.stock })}</span>
@@ -237,6 +242,16 @@ function NewPoDialog({ suppliers, onCreated, onClose }: { suppliers: Supplier[];
               </li>
             ))}
             {products.length === 0 && <li className="px-3 py-2 text-sm text-foreground-muted">{t("purchasing.noMatchingProducts")}</li>}
+            {products.length > 0 && (
+              <li className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-foreground-muted">
+                <span role="status">{t("pagination.showing", { shown: products.length, total: productsTotal })}</span>
+                {productsQ.hasNextPage && (
+                  <button type="button" disabled={productsQ.isFetchingNextPage} onClick={() => void productsQ.fetchNextPage()} className="font-medium text-brand hover:underline disabled:opacity-50">
+                    {t("pagination.loadMore")}
+                  </button>
+                )}
+              </li>
+            )}
           </ul>
         )}
         {lines.length === 0 ? (

@@ -28,8 +28,8 @@ export function EntityAvatar({
   size?: number;
 }) {
   if (src) {
-    // eslint-disable-next-line @next/next/no-img-element -- signed-in API image, not a static asset
     return (
+      // eslint-disable-next-line @next/next/no-img-element -- signed-in API image, not a static asset
       <img
         src={src}
         alt={name}

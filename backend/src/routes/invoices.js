@@ -29,7 +29,7 @@ router.post('/', async (req, res) => {
   // checkouts are plain sales and must not be interrupted by this.
   if (body.returns.length > 0) {
     if (!hasPerm(req.user, 'returns')) return res.status(403).json({ error: "You don't have permission to process returns", code: 'PERMISSION_DENIED' });
-    const ok = await verifyPassword(req.user.id, req.body?.confirmPassword);
+    const ok = await verifyPassword(req.user.id, req.body?.confirmPassword, req);
     if (!ok) {
       return res.status(401).json({ error: 'Confirm your password to process this refund', code: 'PASSWORD_CONFIRM_REQUIRED' });
     }
@@ -128,19 +128,23 @@ router.get('/', async (req, res) => {
   res.json(invoices);
 });
 
-// GET /api/invoices/summary — dashboard totals for today
+// GET /api/invoices/summary — dashboard totals for today. DB aggregates
+// only (audit 66 #7): the old version loaded every invoice from today into
+// JS just to sum them.
 router.get('/summary', requirePerm('reports'), async (req, res) => {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   // Cancelled bills keep their number in the list but never count as sales.
   const [todays, all] = await Promise.all([
-    prisma.invoice.findMany({ where: { createdAt: { gte: start }, status: { not: 'CANCELLED' } } }),
+    prisma.invoice.aggregate({
+      where: { createdAt: { gte: start }, status: { not: 'CANCELLED' } },
+      _sum: { totalAmount: true }, _count: true,
+    }),
     prisma.invoice.aggregate({ where: { status: { not: 'CANCELLED' } }, _sum: { totalAmount: true }, _count: true }),
   ]);
-  const todaysRevenue = round2(todays.reduce((s, i) => s + i.totalAmount, 0));
   res.json({
-    todaysCount: todays.length,
-    todaysRevenue,
+    todaysCount: todays._count,
+    todaysRevenue: round2(todays._sum.totalAmount || 0),
     totalSales: all._count,
     totalRevenue: round2(all._sum.totalAmount || 0),
   });
@@ -160,49 +164,54 @@ function localDateKey(d) {
 
 // GET /api/invoices/analytics — feeds the dashboard charts: revenue trend
 // over the last 14 days, top-selling products, and payment method mix.
+// Aggregates run in the DB (audit 66 #7): one bounded aggregate per trend
+// day instead of loading 14 days of invoice rows into JS, and the
+// top-items / payment-mix groupBys are bounded to the last 90 days
+// instead of scanning all history on every dashboard load.
+const ANALYTICS_RANGE_DAYS = 90;
 router.get('/analytics', requirePerm('reports'), async (req, res) => {
   const since = new Date();
   since.setDate(since.getDate() - 13);
   since.setHours(0, 0, 0, 0);
+  const rangeStart = new Date();
+  rangeStart.setDate(rangeStart.getDate() - (ANALYTICS_RANGE_DAYS - 1));
+  rangeStart.setHours(0, 0, 0, 0);
 
-  const [recent, topItems, byMethod] = await Promise.all([
-    prisma.invoice.findMany({
-      where: { createdAt: { gte: since }, status: { not: 'CANCELLED' } },
-      select: { createdAt: true, totalAmount: true, paymentMethod: true },
-    }),
+  const dayAggs = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date(since);
+    d.setDate(d.getDate() + i);
+    const next = new Date(d);
+    next.setDate(next.getDate() + 1);
+    return prisma.invoice.aggregate({
+      where: { createdAt: { gte: d, lt: next }, status: { not: 'CANCELLED' } },
+      _sum: { totalAmount: true }, _count: true,
+    });
+  });
+  const [trendAggs, topItems, byMethod] = await Promise.all([
+    Promise.all(dayAggs),
     prisma.invoiceItem.groupBy({
       by: ['productId', 'name'],
-      where: { invoice: { status: { not: 'CANCELLED' } } },
+      where: { invoice: { status: { not: 'CANCELLED' }, createdAt: { gte: rangeStart } } },
       _sum: { quantity: true, total: true },
       orderBy: { _sum: { quantity: 'desc' } },
       take: 10,
     }),
     prisma.invoice.groupBy({
       by: ['paymentMethod'],
-      where: { status: { not: 'CANCELLED' } },
+      where: { status: { not: 'CANCELLED' }, createdAt: { gte: rangeStart } },
       _sum: { totalAmount: true },
       _count: true,
     }),
   ]);
 
-  const trendMap = new Map();
-  for (let i = 0; i < 14; i++) {
+  const trend = trendAggs.map((agg, i) => {
     const d = new Date(since);
     d.setDate(d.getDate() + i);
-    const key = localDateKey(d);
-    trendMap.set(key, { date: key, revenue: 0, count: 0 });
-  }
-  for (const inv of recent) {
-    const key = localDateKey(inv.createdAt);
-    const bucket = trendMap.get(key);
-    if (bucket) {
-      bucket.revenue = round2(bucket.revenue + inv.totalAmount);
-      bucket.count += 1;
-    }
-  }
+    return { date: localDateKey(d), revenue: round2(agg._sum.totalAmount || 0), count: agg._count };
+  });
 
   res.json({
-    trend: Array.from(trendMap.values()),
+    trend,
     topProducts: topItems.map((t) => ({
       name: t.name,
       quantity: t._sum.quantity || 0,
@@ -213,58 +222,92 @@ router.get('/analytics', requirePerm('reports'), async (req, res) => {
       count: m._count,
       revenue: round2(m._sum.totalAmount || 0),
     })),
+    // Top products / payment mix cover this many days (trend is 14).
+    rangeDays: ANALYTICS_RANGE_DAYS,
   });
 });
 
 // GET /api/invoices/export.csv?from=&to= — one row per invoice. Defaults to
 // all invoices; from/to (ISO dates) narrow the range for a period report.
+// Streamed in bounded id-cursor batches (audit 66 #6): the old version
+// loaded every invoice and built the whole CSV string in memory, which
+// grows without bound as the shop's history does. Newest first (id desc
+// tracks creation order).
+const EXPORT_BATCH = 500;
 router.get('/export.csv', requirePerm('reports'), async (req, res) => {
   const where = {};
   if (req.query.from || req.query.to) {
     where.createdAt = {};
-    if (req.query.from) where.createdAt.gte = new Date(req.query.from);
-    if (req.query.to) where.createdAt.lte = new Date(req.query.to);
+    if (req.query.from) {
+      const from = new Date(String(req.query.from));
+      if (Number.isNaN(from.getTime())) return res.status(400).json({ error: 'from must be a valid date' });
+      where.createdAt.gte = from;
+    }
+    if (req.query.to) {
+      const to = new Date(String(req.query.to));
+      if (Number.isNaN(to.getTime())) return res.status(400).json({ error: 'to must be a valid date' });
+      where.createdAt.lte = to;
+    }
   }
-  const invoices = await prisma.invoice.findMany({ where, orderBy: { createdAt: 'desc' } });
-
   const header = [
-    'Invoice Number',
-    'Date',
-    'Customer',
-    'Phone',
-    'Payment Method',
-    'Subtotal',
-    'Discount',
-    'Tax',
-    'Loyalty Discount',
-    'Total',
-    'Amount Paid',
-    'Change Due',
-    'Status',
-    'Fiscal Year',
+    'Invoice Number', 'Date', 'Customer', 'Phone', 'Payment Method',
+    'Subtotal', 'Discount', 'Tax', 'Loyalty Discount', 'Total',
+    'Amount Paid', 'Change Due', 'Status', 'Fiscal Year',
   ];
-  const rows = invoices.map((inv) => [
-    inv.invoiceNumber,
-    new Date(inv.createdAt).toISOString(),
-    inv.customerName,
-    inv.customerPhone || '',
-    inv.paymentMethod,
-    inv.subtotal,
-    inv.discountAmount,
-    inv.taxAmount,
-    inv.loyaltyDiscount,
-    inv.totalAmount,
-    inv.amountPaid,
-    inv.changeDue,
-    inv.status || 'COMPLETED',
-    inv.fiscalYear || '',
-  ]);
-  const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
-
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-  audit(req, 'export.invoices', 'Invoice', null, { rows: invoices.length, from: req.query.from || null, to: req.query.to || null });
   res.setHeader('Content-Disposition', `attachment; filename="sales-export-${new Date().toISOString().slice(0, 10)}.csv"`);
-  res.send(csv);
+  let rows = 0;
+  let cursorId = null;
+  let aborted = false;
+  req.on('close', () => { aborted = true; });
+  const write = async (chunk) => {
+    if (aborted) return;
+    if (!res.write(chunk)) await new Promise((resolve) => res.once('drain', resolve));
+  };
+  try {
+    await write(`${header.map(csvCell).join(',')}\r\n`);
+    for (;;) {
+      if (aborted) break;
+      const batch = await prisma.invoice.findMany({
+        where: cursorId == null ? where : { AND: [where, { id: { lt: cursorId } }] },
+        orderBy: { id: 'desc' },
+        take: EXPORT_BATCH,
+        select: {
+          id: true, invoiceNumber: true, createdAt: true, customerName: true,
+          customerPhone: true, paymentMethod: true, subtotal: true,
+          discountAmount: true, taxAmount: true, loyaltyDiscount: true,
+          totalAmount: true, amountPaid: true, changeDue: true, status: true,
+          fiscalYear: true,
+        },
+      });
+      if (batch.length === 0) break;
+      cursorId = batch[batch.length - 1].id;
+      rows += batch.length;
+      const chunk = batch.map((inv) => [
+        inv.invoiceNumber,
+        new Date(inv.createdAt).toISOString(),
+        inv.customerName,
+        inv.customerPhone || '',
+        inv.paymentMethod,
+        inv.subtotal,
+        inv.discountAmount,
+        inv.taxAmount,
+        inv.loyaltyDiscount,
+        inv.totalAmount,
+        inv.amountPaid,
+        inv.changeDue,
+        inv.status || 'COMPLETED',
+        inv.fiscalYear || '',
+      ].map(csvCell).join(',')).join('\r\n');
+      await write(`${chunk}\r\n`);
+      if (batch.length < EXPORT_BATCH) break;
+    }
+  } catch (err) {
+    console.error(err);
+    if (!res.headersSent) return res.status(500).json({ error: 'Export failed' });
+  }
+  audit(req, 'export.invoices', 'Invoice', null, { rows, from: req.query.from || null, to: req.query.to || null });
+  if (!aborted) res.end();
 });
 
 // POST /api/invoices/:id/cancel — cancel a bill (admin + password + reason).

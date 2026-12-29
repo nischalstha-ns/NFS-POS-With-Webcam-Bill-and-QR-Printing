@@ -47,8 +47,8 @@ import {
 // Standalone phone page (outside the (app) staff shell): a paired phone
 // becomes a wireless barcode scanner for the till. Pairing arrives as
 // /mobile-scanner?pair=<token> from the POS pairing QR; the claimed session
-// is kept in localStorage so the phone stays paired for the session length
-// the shop configured. NOTE: this path must be added to lib/publicPaths.ts
+// is kept in sessionStorage so the phone stays paired while the scanner
+// tab stays open (reload-safe), and the token is gone when the tab closes. NOTE: this path must be added to lib/publicPaths.ts
 // (parent integration) so AuthGate lets it render without a staff login.
 
 // Shop formats only (see SCAN_FORMATS) + TRY_HARDER. Unlike the till's
@@ -118,7 +118,8 @@ export default function MobileScannerPage() {
 
   const expireSession = useCallback(() => {
     try {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem(SESSION_STORAGE_KEY); // legacy pre-sessionStorage copy
     } catch {
       // ignore
     }
@@ -289,7 +290,14 @@ export default function MobileScannerPage() {
     }
     let stored: StoredSession | null = null;
     try {
-      stored = parseStoredSession(localStorage.getItem(SESSION_STORAGE_KEY));
+      stored = parseStoredSession(sessionStorage.getItem(SESSION_STORAGE_KEY));
+      if (!stored) {
+        // Migrate a legacy localStorage session once, then remove it there.
+        const legacy = localStorage.getItem(SESSION_STORAGE_KEY);
+        stored = parseStoredSession(legacy);
+        if (stored && legacy) sessionStorage.setItem(SESSION_STORAGE_KEY, legacy);
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+      }
     } catch {
       // ignore
     }
@@ -333,7 +341,8 @@ export default function MobileScannerPage() {
         config: r.config,
       };
       try {
-        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
+        sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
+        localStorage.removeItem(SESSION_STORAGE_KEY);
         localStorage.setItem(DEVICE_NAME_STORAGE_KEY, name);
       } catch {
         // Session still works until the page is closed.
@@ -357,7 +366,8 @@ export default function MobileScannerPage() {
 
   function disconnect() {
     try {
-      localStorage.removeItem(SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      localStorage.removeItem(SESSION_STORAGE_KEY); // legacy pre-sessionStorage copy
     } catch {
       // ignore
     }

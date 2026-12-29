@@ -578,7 +578,7 @@ router.put('/settings', h(async (req, res) => {
     const current = await codesSvc.getPrintSettings();
     const originOf = (raw) => { try { return new URL(String(raw || '')).origin; } catch { return String(raw || '').trim().replace(/\/+$/, ''); } };
     if (current.tokenSet && originOf(body.bridgeUrl) !== originOf(current.bridgeUrl)) {
-      const ok = await verifyPassword(req.user.id, body.confirmPassword);
+      const ok = await verifyPassword(req.user.id, body.confirmPassword, req);
       if (!ok) {
         return res.status(401).json({
           error: 'The saved bridge token would be sent to a different address. Re-enter the token, or confirm your password to continue.',

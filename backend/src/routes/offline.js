@@ -42,7 +42,7 @@ router.post('/backup', requireAdmin, requirePasswordConfirm, async (req, res) =>
 const rawBackup = express.raw({ type: () => true, limit: '512mb' });
 
 async function requireHeaderPassword(req, res, next) {
-  const ok = await verifyPassword(req.user.id, req.get('x-confirm-password'));
+  const ok = await verifyPassword(req.user.id, req.get('x-confirm-password'), req);
   if (!ok) return res.status(401).json({ error: 'Confirm your password to continue', code: 'PASSWORD_CONFIRM_REQUIRED' });
   next();
 }

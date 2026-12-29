@@ -1,9 +1,10 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Product } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
+import { pageParams, type Paginated } from "@/lib/pagination";
 
 export interface ProductInput {
   barcode: string;
@@ -40,15 +41,39 @@ export interface ProductInput {
   imageUrl?: string;
 }
 
-export function useProducts(search = "", opts: { lowStock?: boolean; sort?: string } = {}) {
-  const params = new URLSearchParams();
-  if (search) params.set("q", search);
-  if (opts.lowStock) params.set("lowStock", "1");
-  if (opts.sort) params.set("sort", opts.sort);
-  const qs = params.toString();
+/**
+ * Server-paginated product list (audit 66: no silent 2000-row cap).
+ * Infinite query: data.pages[i] is a { items, total, hasMore } envelope;
+ * flatten with flattenPages() and show "Showing X of Y" + Load more.
+ */
+export function useProducts(
+  search = "",
+  opts: { lowStock?: boolean; sort?: string; category?: string; inStock?: boolean; pageSize?: number } = {}
+) {
+  const pageSize = opts.pageSize ?? 50;
+  return useInfiniteQuery({
+    queryKey: ["products", "list", search, opts.lowStock ?? false, opts.sort ?? "", opts.category ?? "", opts.inStock ?? false, pageSize],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (search) params.set("q", search);
+      if (opts.lowStock) params.set("lowStock", "1");
+      if (opts.sort) params.set("sort", opts.sort);
+      if (opts.category) params.set("category", opts.category);
+      if (opts.inStock) params.set("inStock", "1");
+      pageParams(params, pageParam, pageSize);
+      return api.get<Paginated<Product>>(`/products?${params.toString()}`);
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
+  });
+}
+
+/** Every distinct catalog category (chips/suggestions, page-independent). */
+export function useProductCategories() {
   return useQuery({
-    queryKey: ["products", search, opts.lowStock ?? false, opts.sort ?? ""],
-    queryFn: () => api.get<Product[]>(`/products${qs ? `?${qs}` : ""}`),
+    queryKey: ["products", "categories"],
+    queryFn: () => api.get<{ categories: string[] }>("/products/categories"),
+    staleTime: 30_000,
   });
 }
 

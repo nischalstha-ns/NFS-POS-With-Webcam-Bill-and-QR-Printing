@@ -12,7 +12,9 @@ import { EntityAvatar, customerPhotoSrc } from "@/components/EntityAvatar";
 import { useTranslation } from "@/components/I18nProvider";
 import { tx } from "@/lib/advanced";
 import { api, describeApiError } from "@/lib/api";
-import { detectFaces, loadFaceEngine, FaceModelMissingError } from "@/lib/faceRecognition";
+// faceRecognition (and the face-api script it loads) is dynamically
+// imported in the effect below, only when recognition is opened —
+// audit 66 problem 8. Nothing face-related ships in the POS bundle.
 import { matchFaces, type FaceCandidate, type FaceMatch } from "@/lib/faceMatch";
 import type { Customer } from "@/lib/types";
 
@@ -47,9 +49,19 @@ export function FaceRecognizeModal({
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      let face: typeof import("@/lib/faceRecognition");
+      try {
+        face = await import("@/lib/faceRecognition");
+      } catch {
+        if (!cancelled) {
+          setError(tx(t, "face.cameraError", "Camera could not be opened. Allow camera permission and try again."));
+          setPhase("error");
+        }
+        return;
+      }
       try {
         const [, enrolled] = await Promise.all([
-          loadFaceEngine(),
+          face.loadFaceEngine(),
           api.get<{ customers: FaceCandidate[] }>("/customers/face-descriptors"),
         ]);
         if (cancelled) return;
@@ -75,7 +87,7 @@ export function FaceRecognizeModal({
           if (busyRef.current || !videoRef.current || videoRef.current.readyState < 2) return;
           busyRef.current = true;
           try {
-            const faces = await detectFaces(videoRef.current);
+            const faces = await face.detectFaces(videoRef.current);
             if (cancelled) return;
             setFaceCount(faces.length);
             if (faces.length === 0) return;
@@ -96,7 +108,7 @@ export function FaceRecognizeModal({
         }, 500);
       } catch (err) {
         if (cancelled) return;
-        if (err instanceof FaceModelMissingError) setPhase("missing");
+        if (err instanceof face.FaceModelMissingError) setPhase("missing");
         else {
           setError(describeApiError(err, tx(t, "face.cameraError", "Camera could not be opened. Allow camera permission and try again.")));
           setPhase("error");

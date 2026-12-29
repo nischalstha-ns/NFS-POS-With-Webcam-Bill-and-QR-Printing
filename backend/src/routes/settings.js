@@ -408,7 +408,7 @@ router.post('/backend-connection/test', requireAuth, requireAdmin, async (req, r
   // Never send the stored key to a changed destination on session alone:
   // re-entering the key, or confirming the admin password, is required.
   if (storedSecretToNewDestination(provider, req.body?.config, stored)) {
-    const ok = await verifyPassword(req.user.id, req.body?.confirmPassword);
+    const ok = await verifyPassword(req.user.id, req.body?.confirmPassword, req);
     if (!ok) {
       return res.status(401).json({
         error: 'The saved key would be sent to a different address. Re-enter the key, or confirm your password to continue.',

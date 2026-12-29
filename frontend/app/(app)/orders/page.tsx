@@ -82,7 +82,7 @@ export default function OrdersPage() {
       if (!ALLOWED[o.status]?.includes(col)) return show(t("orders.invalidMove", { from: orderStatusLabel(t, o.status), to: orderStatusLabel(t, col) }), "error");
       move.mutate({ id: o.id, status: col });
     },
-    [drag, orders, move, show, t]
+    [drag, orders, move, show, t, setCollecting]
   );
 
   async function findByCode() {
@@ -199,7 +199,18 @@ function CollectDialog({ order, sym, onClose, onDone }: { order: Order; sym: str
   const [method, setMethod] = useState<"CASH" | "CARD">(order.paid ? "CARD" : "CASH");
   const [received, setReceived] = useState(String(order.total));
   const [serials, setSerials] = useState<Record<number, string>>({});
-  const { data: products } = useQuery({ queryKey: ["products", ""], queryFn: () => api.get<{ id: number; trackSerial: boolean }[]>("/products") });
+  // Exactly this order's products by id (audit 66: a whole-catalog load
+  // capped at 2000 could miss a serial-tracked line past row 2000).
+  const orderProductIds = [...new Set(order.items.map((i) => i.productId))];
+  const { data: productsPage } = useQuery({
+    queryKey: ["products", "by-ids", orderProductIds.join(",")],
+    queryFn: () =>
+      api.get<{ items: { id: number; trackSerial: boolean }[] }>(
+        `/products?ids=${orderProductIds.join(",")}&page=1&limit=${Math.min(Math.max(orderProductIds.length, 1), 200)}`
+      ),
+    enabled: orderProductIds.length > 0,
+  });
+  const products = productsPage?.items;
   const { data: shop } = useShopSettings();
   const tracked = new Set(shop?.serialTracking ? (products ?? []).filter((p) => p.trackSerial).map((p) => p.id) : []);
 

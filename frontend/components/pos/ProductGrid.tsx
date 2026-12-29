@@ -1,7 +1,10 @@
 "use client";
 
 // POS product grid (area 2): browse-and-tap alternative to scan/search in the
-// center workspace. Catalog comes from the existing GET /products list;
+// center workspace. Catalog is server-searched/paginated (audit 66: the
+// old limit=2000 load silently hid product 2001+): debounced q, category,
+// quick-tab ids, in-stock and sort all go to GET /products?page=, with
+// "Showing X of Y" + Load more. Scanner exact lookup stays on /scan.
 // Recently/Frequently sold reuse the existing empty-query pos-search
 // suggestions (matchKind frequent|recent); Favorites are per-user
 // localStorage. Adding always goes through the page's onAdd (= addToCart),
@@ -10,11 +13,14 @@
 // integrator adds them to the locale files (see audit report key list).
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List, PackageSearch, Plus, Star, X } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { useTranslation } from "@/components/I18nProvider";
 import { api } from "@/lib/api";
+import { flattenPages, pageParams, type Paginated } from "@/lib/pagination";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
+import { useProductCategories } from "@/hooks/useProducts";
 import { effectivePrice } from "@/lib/quote";
 import { productImageSrc } from "@/lib/productImage";
 import type { Product } from "@/lib/types";
@@ -23,10 +29,8 @@ import {
   DEFAULT_GRID_PREFS,
   GRID_COLS_CLASS,
   GRID_PAGE_SIZE,
-  categoriesOf,
   displayStock,
   favoritesStorageKey,
-  filterProducts,
   gridColumns,
   gridEmptyState,
   gridStorageKey,
@@ -106,23 +110,18 @@ export function ProductGrid({
   }, [prefs, userId]);
   const patchPrefs = (patch: Partial<GridPrefs>) => setPrefs((p) => ({ ...p, ...patch }));
 
-  const catalog = useQuery({
-    // Under the shared ["products"] prefix so checkout/inventory writes that
-    // invalidate products also refresh grid stock.
-    queryKey: ["products", "pos-grid"],
-    queryFn: () => api.get<Product[]>("/products?limit=2000"),
-    staleTime: 30_000,
-  });
   const quick = useQuery({
     queryKey: ["products", "pos-grid-quick"],
     queryFn: () => api.get<{ results: Suggestion[] }>("/products/pos-search?q=&limit=50"),
     staleTime: 30_000,
   });
-
-  const products = useMemo(() => catalog.data ?? [], [catalog.data]);
-  const categories = useMemo(() => categoriesOf(products), [products]);
+  const categoriesQ = useProductCategories();
+  const categories = categoriesQ.data?.categories ?? [];
   const quickIds = useMemo(() => quickAccessIds(quick.data?.results), [quick.data]);
   const searching = query.trim().length > 0;
+  // Debounced server search: typing stays instant in the field, the API
+  // is asked once per pause (scanner exact lookup is separate, /scan).
+  const debouncedQuery = useDebouncedValue(query.trim(), 200);
   const orderedIds = searching
     ? null
     : prefs.tab === "recent"
@@ -132,32 +131,46 @@ export function ProductGrid({
         : prefs.tab === "favorites"
           ? favorites
           : null;
+  // Quick-tab ids must be known before fetching, or an empty ids list
+  // would read as "whole catalog". Empty favorites = empty grid, no fetch.
+  const tabReady = searching || prefs.tab === "all" || prefs.tab === "favorites" || quick.isSuccess;
+  const sortParam =
+    prefs.sort === "price-asc" ? "priceAsc"
+    : prefs.sort === "price-desc" ? "priceDesc"
+    : prefs.sort === "name" ? "name"
+    : prefs.sort === "stock-desc" ? "stockDesc"
+    : undefined; // relevance: server name order, or ids order on quick tabs
 
-  const results = useMemo(
-    () =>
-      filterProducts(products, {
-        query,
-        // Searching overrides category/quick-tab so a typed product is
-        // never hidden by a stale chip (report 62); clear chip restores.
-        category: searching ? null : category,
-        inStockOnly: prefs.inStockOnly,
-        allowNegativeStock,
-        sort: prefs.sort,
-        orderedIds,
-      }),
-    [products, query, searching, category, prefs.inStockOnly, prefs.sort, allowNegativeStock, orderedIds]
-  );
+  const catalog = useInfiniteQuery({
+    // Under the shared ["products"] prefix so checkout/inventory writes
+    // that invalidate products also refresh grid stock.
+    queryKey: ["products", "pos-grid", debouncedQuery, searching ? "" : category ?? "", searching ? "search" : prefs.tab, orderedIds?.join(",") ?? "", prefs.inStockOnly, sortParam ?? ""],
+    initialPageParam: 1,
+    enabled: tabReady && !(orderedIds !== null && orderedIds.length === 0),
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (searching) params.set("q", debouncedQuery);
+      else if (category) params.set("category", category);
+      if (orderedIds?.length) params.set("ids", orderedIds.slice(0, 1000).join(","));
+      if (prefs.inStockOnly && !allowNegativeStock) params.set("inStock", "1");
+      if (sortParam) params.set("sort", sortParam);
+      pageParams(params, pageParam, GRID_PAGE_SIZE);
+      return api.get<Paginated<Product>>(`/products?${params.toString()}`);
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
 
-  // Render cap for large catalogs; resets whenever the result set changes.
-  const resultKey = `${query}|${category ?? ""}|${prefs.tab}|${prefs.sort}|${prefs.inStockOnly}|${results.length}`;
-  const [shown, setShown] = useState<{ key: string; count: number }>({ key: "", count: GRID_PAGE_SIZE });
-  const visibleCount = shown.key === resultKey ? shown.count : GRID_PAGE_SIZE;
-  const visible = results.slice(0, visibleCount);
+  const visible = useMemo(() => flattenPages(catalog.data?.pages), [catalog.data]);
+  const total = catalog.data?.pages[catalog.data.pages.length - 1]?.total ?? 0;
+  const results = visible;
   const visibleKey = visible.map((prod) => prod.id).join(",");
   useEffect(() => {
     onResultsChange?.(visible);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visibleKey]);
+
   const cardRefs = useRef<(HTMLElement | null)[]>([]);
   useEffect(() => {
     if (highlightedIndex >= 0)
@@ -165,11 +178,12 @@ export function ProductGrid({
   }, [highlightedIndex, visibleKey]);
 
   const quickTabError = !searching && (prefs.tab === "recent" || prefs.tab === "frequent") && quick.isError;
-  const empty = catalog.isPending
+  const empty = catalog.isPending && tabReady && !(orderedIds !== null && orderedIds.length === 0)
     ? null
     : gridEmptyState({
         isError: catalog.isError || quickTabError,
-        catalogCount: products.length,
+        // Filtered/searching empties are "no match", not "no products".
+        catalogCount: searching || category || prefs.inStockOnly || prefs.tab !== "all" ? Math.max(total, 1) : total,
         resultCount: results.length,
         query,
         hasActiveFilter: Boolean(category) || prefs.inStockOnly || prefs.tab !== "all",
@@ -349,7 +363,7 @@ export function ProductGrid({
       )}
 
       <div ref={containerRef} className="@container">
-        {catalog.isPending ? (
+        {catalog.isPending && visible.length === 0 && tabReady ? (
           <div aria-busy="true" aria-label={t("pos.searching")} className={`grid gap-3 ${GRID_COLS_CLASS}`}>
             {Array.from({ length: 8 }).map((_, i) => (
               <div key={i} className="aspect-[4/5] animate-pulse rounded-xl bg-surface-muted motion-reduce:animate-none" />
@@ -379,8 +393,8 @@ export function ProductGrid({
           </div>
         ) : (
           <>
-            <p role="status" aria-live="polite" className="sr-only">
-              {tr("posGrid.resultCount", "{count} products shown", { count: results.length })}
+            <p role="status" aria-live="polite" className="mb-2 text-xs text-foreground/50">
+              {t("pagination.showing", { shown: visible.length, total })}
             </p>
             <div
               role="list"
@@ -508,16 +522,17 @@ export function ProductGrid({
                 );
               })}
             </div>
-            {results.length > visibleCount && (
+            {catalog.hasNextPage && (
               <div className="mt-4 text-center">
                 <button
                   type="button"
-                  onClick={() => setShown({ key: resultKey, count: visibleCount + GRID_PAGE_SIZE })}
-                  className="min-h-10 rounded-lg border border-border px-4 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  disabled={catalog.isFetchingNextPage}
+                  onClick={() => void catalog.fetchNextPage()}
+                  className="min-h-10 rounded-lg border border-border px-4 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:opacity-50"
                 >
                   {tr("posGrid.showMore", "Show more ({shown} of {total})", {
-                    shown: visibleCount,
-                    total: results.length,
+                    shown: visible.length,
+                    total,
                   })}
                 </button>
               </div>

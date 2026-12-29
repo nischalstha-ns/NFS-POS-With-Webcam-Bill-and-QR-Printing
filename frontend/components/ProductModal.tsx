@@ -17,7 +17,7 @@ import { VariantEditor, variantDraftsFrom, type VariantDraft } from "@/component
 import { OnlineMatchPanel } from "@/components/OnlineMatchPanel";
 import { productImageSrc } from "@/lib/productImage";
 import { clearProductDraft, loadProductDraft, saveProductDraft } from "@/lib/drafts";
-import { useCreateProduct, useProducts, useUpdateProduct, type ProductInput } from "@/hooks/useProducts";
+import { useCreateProduct, useProductCategories, useUpdateProduct, type ProductInput } from "@/hooks/useProducts";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useMe } from "@/hooks/useAuth";
 import { useTranslation } from "@/components/I18nProvider";
@@ -102,7 +102,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
   const prefs = prefsState.prefs;
   const setPrefs = (next: ProductEntryPrefs) => setPrefsState({ userId: me?.id ?? null, prefs: next });
   const gst = shop?.gstEnabled;
-  const { data: products } = useProducts();
+  const { data: categoryData } = useProductCategories();
   const createProduct = useCreateProduct();
   const updateProduct = useUpdateProduct();
 
@@ -289,12 +289,10 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
   const sym = currencySymbolOf(shop);
   const trackSerial = useWatch({ control, name: "trackSerial" });
   // Auto-save draft (add mode): typed product survives refresh/power cut.
-  const [productDraft, setProductDraft] = useState<ReturnType<typeof loadProductDraft>>(null);
+  const [productDraft, setProductDraft] = useState<ReturnType<typeof loadProductDraft>>(() =>
+    mode === "add" && !prefill ? loadProductDraft() : null
+  );
   const [autosaved, setAutosaved] = useState(false);
-  useEffect(() => {
-    if (mode === "add" && !prefill) setProductDraft(loadProductDraft());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   useEffect(() => {
     if (mode !== "add" || productDraft) return;
     const id = setTimeout(() => {
@@ -317,13 +315,25 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
     return Math.round((sellingPrice - amt) * 100) / 100;
   })();
 
-  function generateBarcode() {
-    const code = generateEan13(products?.map((p) => p.barcode) ?? []);
+  async function generateBarcode() {
+    // Check the candidate against the server (exact barcode lookup), not
+    // a loaded product list — past the old row cap a collision could
+    // slip through (audit 66). A few retries make collision ~impossible.
+    let code = generateEan13([]);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        await api.get(`/products/barcode/${encodeURIComponent(code)}`);
+        code = generateEan13([code]); // taken — roll another
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 404) break; // free
+        break; // offline etc.: keep candidate, server still enforces unique
+      }
+    }
     setValue("barcode", code, { shouldValidate: true, shouldDirty: true });
   }
 
   const categoryOptions = useMemo<ComboboxOption[]>(() => {
-    const existing = new Set((products ?? []).map((p) => p.category).filter((c): c is string => !!c));
+    const existing = new Set(categoryData?.categories ?? []);
     const generic = GENERIC_PRODUCT_CATEGORIES.map((c) => {
       const key = productCategoryKey(c);
       return key ? t(key) : c;
@@ -335,7 +345,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
       label: c,
       recent: isRecent(c, prefs.mru.category),
     }));
-  }, [products, t, prefs.mru.category]);
+  }, [categoryData, t, prefs.mru.category]);
 
   const unitOptions = useMemo<ComboboxOption[]>(() => {
     const units = UQC_UNITS.map((u) => {
@@ -474,7 +484,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
         <section aria-label={t("productModal.barcodeSectionAria")} className="flex flex-col gap-2.5">
           <Field label={t("productModal.barcode")} entryField autoFocus={mode === "add"} error={errors.barcode?.message} {...register("barcode")} />
           <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="secondary" onClick={generateBarcode} title={t("productModal.generateBarcodeTitle")}>
+            <Button type="button" variant="secondary" onClick={() => void generateBarcode()} title={t("productModal.generateBarcodeTitle")}>
               <BarcodeIcon className="h-4 w-4" aria-hidden="true" />
               {t("productModal.generateBarcode")}
             </Button>

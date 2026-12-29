@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { Barcode as BarcodeIcon, FileUp, Globe, ImageIcon, Layers, PackagePlus, Pencil, Plus, ScanBarcode, Search, Tag, Trash2 } from "lucide-react";
 import { BulkImportPanel } from "@/components/BulkImportPanel";
 import { BulkAddPanel } from "@/components/BulkAddPanel";
@@ -19,6 +19,8 @@ import { InventoryOpsPanel } from "@/components/InventoryOpsPanel";
 import { BarcodeLabelModal } from "@/components/BarcodeLabelModal";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useDeleteProduct, useProducts } from "@/hooks/useProducts";
+import { flattenPages } from "@/lib/pagination";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useToast } from "@/components/Toast";
 import { useTranslation } from "@/components/I18nProvider";
@@ -47,13 +49,19 @@ export default function InventoryPage() {
   const { easy } = useEasyMode();
   const canEdit = can(me, "inventory");
   const { data: shop } = useShopSettings();
-  const { data: products, isLoading, isError, refetch } = useProducts(search, { lowStock: lowStockOnly, sort });
+  // Server search + pagination (audit 66): debounced q, Load more pages,
+  // "Showing X of Y" — product 2001+ is reachable, never silently hidden.
+  const debouncedSearch = useDebouncedValue(search.trim(), 250);
+  const productsQ = useProducts(debouncedSearch, { lowStock: lowStockOnly, sort, pageSize: 100 });
+  const { isLoading, isError, refetch } = productsQ;
+  const products = flattenPages(productsQ.data?.pages);
+  const productsTotal = productsQ.data?.pages[productsQ.data.pages.length - 1]?.total ?? 0;
   const deleteProduct = useDeleteProduct();
   const { show } = useToast();
   const { t } = useTranslation();
   const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
 
-  const sortedProducts = useMemo(() => products ?? [], [products]);
+  const sortedProducts = products;
   const sym = currencySymbolOf(shop);
   const money = (n: number) => formatMoney(n, sym);
   const lowStockThreshold = shop?.lowStockAlert ?? 5;
@@ -150,7 +158,7 @@ export default function InventoryPage() {
           </div>
         )}
       </div>
-      {bulkAddOpen && canEdit && <BulkAddPanel products={products ?? []} onClose={() => setBulkAddOpen(false)} />}
+      {bulkAddOpen && canEdit && <BulkAddPanel products={products} onClose={() => setBulkAddOpen(false)} />}
       {importOpen && canEdit && <BulkImportPanel onClose={() => setImportOpen(false)} />}
 
       <Card className="p-5">
@@ -222,7 +230,7 @@ export default function InventoryPage() {
             <p role="alert" className="text-sm text-danger">{t("common.loadFailed")}</p>
             <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
           </div>
-        ) : !products || products.length === 0 ? (
+        ) : products.length === 0 ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("inventory.empty")}</p>
         ) : easy ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -451,6 +459,18 @@ export default function InventoryPage() {
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {products.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+            <p role="status" aria-live="polite" className="text-xs text-foreground/50">
+              {t("pagination.showing", { shown: products.length, total: productsTotal })}
+            </p>
+            {productsQ.hasNextPage && (
+              <Button variant="secondary" disabled={productsQ.isFetchingNextPage} onClick={() => void productsQ.fetchNextPage()}>
+                {t("pagination.loadMore")}
+              </Button>
+            )}
           </div>
         )}
       </Card>

@@ -92,7 +92,10 @@ export const shouldConfirmRemove = (quantity: number): boolean => quantity > 1;
 /** Keyboard quantity step: whole units normally, 0.1 for weighed/measured goods. */
 // Quantity arrows/+/- always move by whole units (1, 2, 3…) per owner
 // request; fractional amounts can still be typed directly.
-export const qtyStep = (_fractional: boolean): number => 1;
+export const qtyStep = (fractional: boolean): number => {
+  void fractional; // kept for call-site clarity; step is always 1
+  return 1;
+};
 
 export type SearchKeyAction =
   | "highlight-next"

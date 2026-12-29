@@ -142,7 +142,11 @@ router.post('/', wrap(async (req, res) => {
         amount: data.amount,
         note: data.note ?? null,
         date,
-        paidFromDrawer: Boolean(data.paidFromDrawer && openShift),
+        // Keep the drawer's intent even with no open shift (audit 66 #2):
+        // day-summary counts a paidFromDrawer expense with no shift as
+        // unshifted cash out instead of silently dropping it. The OUT
+        // movement below is only for the open-shift case.
+        paidFromDrawer: Boolean(data.paidFromDrawer),
         shiftId: openShift?.id ?? null,
         createdById: req.user.id,
         createdByName: req.user.name,

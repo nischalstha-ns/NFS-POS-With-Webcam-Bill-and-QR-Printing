@@ -41,6 +41,9 @@ export default function BranchesPage() {
   const [xfer, setXfer] = useState<InvRow | null>(null);
   const [secret, setSecret] = useState<{ code: string; secret: string } | null>(null);
   const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
+  // Staleness is judged against mount time (overview refetches every 60s,
+  // remount/refresh re-judges) — Date.now() in render is impure.
+  const [now] = useState(() => Date.now());
 
   const enabled = shop?.syncRole === "hub";
   const { data: ov } = useQuery({ queryKey: ["hub", "overview"], queryFn: () => api.get<Overview>("/hub/overview"), enabled, refetchInterval: 60_000 });
@@ -66,7 +69,7 @@ export default function BranchesPage() {
 
       <ul className="mb-6 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {(ov?.branches ?? []).map((b, i) => {
-          const stale = !b.lastSyncAt || Date.now() - new Date(b.lastSyncAt).getTime() > 30 * 60_000;
+          const stale = !b.lastSyncAt || now - new Date(b.lastSyncAt).getTime() > 30 * 60_000;
           return (
             <li key={b.id} className="rise card-surface p-5" style={{ "--i": i } as React.CSSProperties}>
               <div className="flex items-start justify-between gap-2">

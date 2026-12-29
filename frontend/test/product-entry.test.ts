@@ -224,7 +224,7 @@ test("ProductModal wires MRU comboboxes, Enter order and fast entry; inventory s
   assert.match(modal, /fastEntry/);
   assert.match(modal, /reservedNfsCode/); // reserved-code logic preserved
   const inventory = read("app/(app)/inventory/page.tsx");
-  assert.match(inventory, /useProducts\(search, \{ lowStock: lowStockOnly, sort \}\)/); // server sort, default newest
+  assert.match(inventory, /useProducts\(debouncedSearch, \{ lowStock: lowStockOnly, sort, pageSize: 100 \}\)/); // server sort, default newest
   const combobox = read("components/ui/Combobox.tsx");
   assert.match(combobox, /role="combobox"/);
   assert.match(combobox, /role="listbox"/);

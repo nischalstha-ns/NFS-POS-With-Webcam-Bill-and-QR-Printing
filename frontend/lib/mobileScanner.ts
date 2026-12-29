@@ -120,7 +120,13 @@ export const DEFAULT_DUPLICATE_COOLDOWN_MS = 1500;
 
 export const HISTORY_MAX = 20;
 
-/** localStorage keys (phone side + POS panel). */
+/**
+ * Storage keys (phone side + POS panel). The session token itself lives in
+ * sessionStorage (audit 66 #5): it survives a reload of the scanner tab but
+ * is gone when the tab closes, instead of sitting in localStorage where any
+ * later visitor to the phone browser could reuse it. The device name and
+ * LAN origin are not secrets and stay in localStorage.
+ */
 export const SESSION_STORAGE_KEY = "nfs-pos-mobile-scanner-session";
 export const DEVICE_NAME_STORAGE_KEY = "nfs-pos-mobile-scanner-device-name";
 export const LAN_ORIGIN_STORAGE_KEY = "nfs-pos-mobile-scanner-lan-origin";

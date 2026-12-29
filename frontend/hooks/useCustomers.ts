@@ -1,14 +1,29 @@
 "use client";
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { Customer } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
+import { pageParams, type Paginated } from "@/lib/pagination";
 
-export function useCustomers(search = "") {
-  return useQuery({
-    queryKey: ["customers", search],
-    queryFn: () => api.get<Customer[]>(`/customers${search ? `?q=${encodeURIComponent(search)}` : ""}`),
+/**
+ * Server-paginated customer list (audit 66: no silent 500-row cap).
+ * Infinite query of { items, total, hasMore } envelopes; flatten with
+ * flattenPages() and show "Showing X of Y" + Load more.
+ */
+export function useCustomers(search = "", opts: { pageSize?: number; sort?: string } = {}) {
+  const pageSize = opts.pageSize ?? 50;
+  return useInfiniteQuery({
+    queryKey: ["customers", "list", search, opts.sort ?? "", pageSize],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams();
+      if (search) params.set("q", search);
+      if (opts.sort) params.set("sort", opts.sort);
+      pageParams(params, pageParam, pageSize);
+      return api.get<Paginated<Customer>>(`/customers?${params.toString()}`);
+    },
+    getNextPageParam: (last) => (last.hasMore ? last.page + 1 : undefined),
   });
 }
 

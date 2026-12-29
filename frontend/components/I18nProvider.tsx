@@ -6,7 +6,10 @@ import {
   LANGUAGE_COOKIE,
   LANGUAGE_OPTIONS,
   LANGUAGE_STORAGE_KEY,
-  translate,
+  cachedDictionary,
+  loadDictionary,
+  translateWith,
+  type Dictionary,
   type Language,
   type TranslateParams,
   type TranslationKey,
@@ -29,6 +32,28 @@ export function I18nProvider({
   children: ReactNode;
 }) {
   const [language, setLanguageState] = useState<Language>(initialLanguage);
+  // Nepali/Spanish dictionaries are lazy chunks (audit 66 problem 8):
+  // English renders until the chosen dictionary arrives, then the whole
+  // UI swaps. Switching back is instant (cached in lib/i18n).
+  const [dictionary, setDictionary] = useState<Dictionary | null>(() =>
+    cachedDictionary(initialLanguage)
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    loadDictionary(language)
+      .then((dict) => {
+        if (!cancelled) setDictionary(dict);
+      })
+      .catch(() => {
+        // Chunk failed to load (offline first visit): stay on English
+        // fallback rather than blank strings; next switch retries.
+        if (!cancelled) setDictionary(cachedDictionary(DEFAULT_LANGUAGE));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [language]);
 
   useEffect(() => {
     document.documentElement.setAttribute("lang", language);
@@ -51,8 +76,8 @@ export function I18nProvider({
   }, [language, setLanguage]);
 
   const t = useCallback(
-    (key: TranslationKey, params?: TranslateParams) => translate(language, key, params),
-    [language]
+    (key: TranslationKey, params?: TranslateParams) => translateWith(dictionary, key, params),
+    [dictionary]
   );
 
   const value = useMemo(

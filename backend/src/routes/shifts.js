@@ -28,6 +28,135 @@ function presentShift(shift, totals) {
   };
 }
 
+
+// ---- drawer cash ledger (audit 66 #2) -------------------------------------
+// Cash taken/paid with NO open shift used to vanish from day-end
+// reconciliation: it showed in cashSales but not in expectedCash. The
+// ledger below counts every physical drawer movement in a window from its
+// source row, shifted or not, exactly once:
+//   IN   invoice cash (payment rows / legacy), cash udharo collected
+//        (CustomerDuePayment method=CASH; checkout's previous-due row has
+//        method=null and its cash already rides the invoice, so excluded)
+//   OUT  invoice cash refunds, standalone cash returns, dena baki cash
+//        payouts, drawer expenses (paidFromDrawer), supplier cash payments
+//   +/-  manual shift movements only — the auto movements written for
+//        dena/expense/supplier/udharo (note prefixes below) duplicate the
+//        source rows above and are excluded here; shiftTotals still uses
+//        them for the shifted side, so nothing counts twice.
+// Exchange returns are excluded from standalone returns: their cash refund
+// already rides the new invoice's refundValue. They are recognised by the
+// "Bill <new invoice number>" note checkout writes, with that invoice
+// created in the same transaction (seconds apart) — a standalone return
+// noting an old bill number does not match.
+const AUTO_MOVEMENT_PREFIXES = ['Dena baki paid to ', 'Expense: ', 'Supplier payment to ', 'Udharo collected from '];
+const isAutoMovement = (m) => AUTO_MOVEMENT_PREFIXES.some((pre) => String(m.note || '').startsWith(pre));
+
+async function cashLedger(from, to) {
+  const range = { gte: from, lt: to };
+  const [invoices, returns, duePayments, denaPayouts, drawerExpenses, supplierPayments, movements, shifts] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { createdAt: range, status: { not: 'CANCELLED' } },
+      select: {
+        shiftId: true, paymentMethod: true, amountPaid: true, previousDuePaid: true,
+        refundValue: true, refundMode: true,
+        payments: { select: { method: true, amount: true } },
+      },
+    }),
+    prisma.return.findMany({
+      where: { createdAt: range, refundMethod: 'CASH' },
+      select: { totalRefund: true, shiftId: true, note: true, createdAt: true },
+    }),
+    prisma.customerDuePayment.findMany({
+      where: { createdAt: range, method: 'CASH' },
+      select: { amount: true, createdById: true, createdAt: true },
+    }),
+    prisma.customerCreditAdjustment.findMany({
+      where: { createdAt: range, amount: { lt: 0 }, reason: { startsWith: 'Dena baki paid (CASH)' } },
+      select: { amount: true, createdById: true, createdAt: true },
+    }),
+    prisma.expense.findMany({
+      where: { paidFromDrawer: true, OR: [{ date: range }, { createdAt: range }] },
+      select: { amount: true, shiftId: true, date: true, createdAt: true },
+    }),
+    prisma.supplierPayment.findMany({
+      where: { createdAt: range, method: 'CASH' },
+      select: { amount: true, createdById: true, createdAt: true },
+    }),
+    prisma.shiftMovement.findMany({
+      where: { createdAt: range },
+      select: { type: true, amount: true, note: true },
+    }),
+    prisma.shift.findMany({
+      where: { openedAt: { lt: to }, OR: [{ closedAt: null }, { closedAt: { gt: from } }] },
+      select: { userId: true, openedAt: true, closedAt: true },
+    }),
+  ]);
+  // Exchange-return detection (see header comment).
+  const billNotes = [...new Set(returns.map((r) => /^Bill (.+)$/.exec(r.note || '')?.[1]).filter(Boolean))];
+  const billInvoices = billNotes.length
+    ? await prisma.invoice.findMany({ where: { invoiceNumber: { in: billNotes } }, select: { invoiceNumber: true, createdAt: true } })
+    : [];
+  const billAt = new Map(billInvoices.map((i) => [i.invoiceNumber, new Date(i.createdAt).getTime()]));
+  const isExchangeReturn = (r) => {
+    const num = /^Bill (.+)$/.exec(r.note || '')?.[1];
+    return Boolean(num && billAt.has(num) && Math.abs(billAt.get(num) - new Date(r.createdAt).getTime()) <= 5 * 60 * 1000);
+  };
+  const creatorShifted = (userId, at) => userId != null && shifts.some(
+    (sh) => sh.userId === userId && sh.openedAt <= at && (!sh.closedAt || at <= sh.closedAt),
+  );
+
+  const parts = { invoiceCash: 0, dueCash: 0, cashRefunds: 0, denaCash: 0, drawerExpenses: 0, supplierCash: 0, manualIn: 0, manualOut: 0 };
+  let unshiftedNet = 0;
+  let unshiftedCount = 0;
+  const unshifted = (net) => { if (net !== 0) { unshiftedNet += net; unshiftedCount += 1; } };
+
+  for (const i of invoices) {
+    let cash = 0;
+    if (i.payments.length > 0) cash = i.payments.filter((pay) => pay.method === 'CASH').reduce((sum, pay) => sum + pay.amount, 0);
+    else if (i.paymentMethod === 'CASH') cash = i.amountPaid + i.previousDuePaid;
+    const refund = i.refundMode === 'CASH' ? i.refundValue : 0;
+    parts.invoiceCash += cash;
+    parts.cashRefunds += refund;
+    if (i.shiftId == null) unshifted(cash - refund);
+  }
+  for (const r of returns) {
+    if (isExchangeReturn(r)) continue;
+    parts.cashRefunds += r.totalRefund;
+    if (r.shiftId == null) unshifted(-r.totalRefund);
+  }
+  for (const d of duePayments) {
+    parts.dueCash += d.amount;
+    if (!creatorShifted(d.createdById, d.createdAt)) unshifted(d.amount);
+  }
+  for (const d of denaPayouts) {
+    parts.denaCash += -d.amount;
+    if (!creatorShifted(d.createdById, d.createdAt)) unshifted(d.amount); // amount is negative
+  }
+  for (const e of drawerExpenses) {
+    // Cash left on the expense date; a same-day entry's createdAt is the
+    // real moment (date may be midnight), a backdated entry belongs to
+    // its date. Count it in exactly one window.
+    const sameDay = dayKey(e.date) === dayKey(e.createdAt);
+    const at = sameDay ? e.createdAt : e.date;
+    if (at < from || at >= to) continue;
+    parts.drawerExpenses += e.amount;
+    if (e.shiftId == null) unshifted(-e.amount);
+  }
+  for (const sp of supplierPayments) {
+    parts.supplierCash += sp.amount;
+    if (!creatorShifted(sp.createdById, sp.createdAt)) unshifted(-sp.amount);
+  }
+  for (const m of movements) {
+    if (isAutoMovement(m)) continue;
+    if (m.type === 'IN') parts.manualIn += m.amount;
+    else parts.manualOut += m.amount;
+  }
+  for (const k of Object.keys(parts)) parts[k] = round2(parts[k]);
+  const net = round2(parts.invoiceCash + parts.dueCash + parts.manualIn
+    - parts.cashRefunds - parts.denaCash - parts.drawerExpenses - parts.supplierCash - parts.manualOut);
+  return { net, parts, unshiftedNet: round2(unshiftedNet), unshiftedCount };
+}
+
 const router = express.Router();
 router.use(requireAuth);
 
@@ -76,7 +205,14 @@ async function shiftTotals(shift) {
   const movements = await prisma.shiftMovement.findMany({ where: { shiftId: shift.id }, orderBy: { id: 'asc' } });
   const cashIn = movements.filter((m) => m.type === 'IN').reduce((s, m) => s + m.amount, 0);
   const cashOut = movements.filter((m) => m.type === 'OUT').reduce((s, m) => s + m.amount, 0);
-  const expectedCash = round2(shift.openingFloat + cashSales - cashRefunds + cashIn - cashOut);
+  // Unshifted drawer cash during this shift's window (another cashier
+  // selling with no shift open, a dena payout, ...) is physically in the
+  // same drawer, so closing must expect it too (audit 66 #2). Movements
+  // before opening are already inside the opening float and excluded by
+  // the window. Single-till assumption, as elsewhere in day-end.
+  const ledgerEnd = shift.closedAt ? new Date(new Date(shift.closedAt).getTime() + 1) : new Date(Date.now() + 1000);
+  const ledger = await cashLedger(shift.openedAt, ledgerEnd);
+  const expectedCash = round2(shift.openingFloat + cashSales - cashRefunds + cashIn - cashOut + ledger.unshiftedNet);
   // Kharcha entered during this shift (linked at entry time; unlinked
   // same-user entries inside the shift window count too). Informational
   // here: an expense only moves expectedCash when it was paid from the
@@ -109,6 +245,8 @@ async function shiftTotals(shift) {
     cashRefunds: round2(cashRefunds),
     cashIn: round2(cashIn),
     cashOut: round2(cashOut),
+    unshiftedCashNet: ledger.unshiftedNet,
+    unshiftedIncluded: ledger.unshiftedCount > 0,
     expectedCash,
     expenses,
     expenseTotal: round2(expenses.reduce((sum, e) => sum + e.amount, 0)),
@@ -153,6 +291,11 @@ router.get('/day-summary', requirePerm('reports'), async (req, res) => {
     }),
     reports.totalsFor(start, end),
   ]);
+  // Shifts overlapping the day (incl. one opened yesterday, still open).
+  const overlappingShifts = await prisma.shift.findMany({
+    where: { openedAt: { lt: end }, OR: [{ closedAt: null }, { closedAt: { gte: start } }] },
+    orderBy: { openedAt: 'asc' },
+  });
   const byMethod = {};
   let cashSales = 0;
   let splitCash = 0;
@@ -177,14 +320,31 @@ router.get('/day-summary', requirePerm('reports'), async (req, res) => {
     }
     if (i.refundMode === 'CASH') cashRefunds += i.refundValue;
   }
-  // Standalone cash refunds (exchange refunds already counted above).
-  cashRefunds += returns.filter((r) => r.shiftId != null && r.refundMethod === 'CASH').reduce((s, r) => s + r.totalRefund, 0);
+  // Standalone cash refunds, shifted or not (exchange refunds already
+  // counted above via invoice refundValue; cashLedger tells them apart).
+  const dayLedger = await cashLedger(start, end);
+  cashRefunds = dayLedger.parts.cashRefunds;
   const refundsByMethod = {};
   for (const r of returns) refundsByMethod[r.refundMethod] = round2((refundsByMethod[r.refundMethod] || 0) + r.totalRefund);
   const expenseByCategory = {};
   for (const e of expenseRows) expenseByCategory[e.category] = round2((expenseByCategory[e.category] || 0) + e.amount);
   const closedShifts = shifts.filter((sh) => sh.closedAt);
-  const expectedCash = closedShifts.length ? round2(closedShifts.reduce((s, sh) => s + (sh.expectedCash || 0), 0)) : null;
+  // Expected drawer cash (audit 66 #2): baseline opening float(s) + every
+  // drawer movement after the baseline, shifted or unshifted, once.
+  // A shift that closed before a later shift opened is superseded — the
+  // later opening float was counted from a drawer already containing the
+  // earlier shift's net and any unshifted cash in between, so counting
+  // both would double-count. Concurrent shifts keep both baselines.
+  // With no shift at all the baseline is 0 and the whole day's unshifted
+  // cash is expected in the drawer. Unshifted cash before the baseline
+  // opening is already inside that float and excluded by the cutoff.
+  const activeShifts = overlappingShifts.filter(
+    (sh) => !(sh.closedAt && overlappingShifts.some((other) => other.id !== sh.id && other.openedAt > sh.closedAt)),
+  );
+  const openingCash = round2(activeShifts.reduce((sum, sh) => sum + sh.openingFloat, 0));
+  const cutoff = activeShifts.length ? new Date(Math.min(...activeShifts.map((sh) => new Date(sh.openedAt).getTime()))) : start;
+  const ledger = cutoff.getTime() === start.getTime() ? dayLedger : await cashLedger(cutoff, end);
+  const expectedCash = round2(openingCash + ledger.net);
   const countedCash = closedShifts.length ? round2(closedShifts.reduce((s, sh) => s + (sh.closingCounted || 0), 0)) : null;
   res.json({
     date,
@@ -204,10 +364,15 @@ router.get('/day-summary', requirePerm('reports'), async (req, res) => {
     dueCollectedCount: duePayments._count,
     newDue,
     shifts: shifts.map((sh) => presentShift(sh)),
-    openingCash: round2(shifts.reduce((s, sh) => s + sh.openingFloat, 0)),
+    openingCash,
     expectedCash,
+    // Plain flag for the day-end UI note: expectedCash includes cash
+    // taken/paid with no shift open (net amount in unshiftedCashNet).
+    unshiftedCashNet: ledger.unshiftedNet,
+    unshiftedIncluded: ledger.unshiftedCount > 0,
+    expectedCashBreakdown: { openingCash, ...ledger.parts, unshiftedCashNet: ledger.unshiftedNet },
     countedCash,
-    difference: expectedCash != null && countedCash != null ? round2(countedCash - expectedCash) : null,
+    difference: countedCash != null ? round2(countedCash - expectedCash) : null,
     totals, // revenue/cost/grossProfit/expenses/netProfit for the day
   });
 });

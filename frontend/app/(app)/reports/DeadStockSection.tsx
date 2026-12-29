@@ -14,7 +14,6 @@ import {
   deadStockTotal,
   tx,
   type DeadStockCsvLabels,
-  type DeadStockReport,
 } from "@/lib/advanced";
 
 const escapeHtml = (s: string) =>

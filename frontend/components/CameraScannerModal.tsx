@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { BrowserMultiFormatReader } from "@zxing/browser";
+// zxing (~470KB) is dynamically imported inside the effect below, only
+// when this modal is mounted (camera scan opened) — audit 66 problem 8.
+// Type-only import is erased at compile time and costs nothing.
 import type { IScannerControls } from "@zxing/browser";
-import { DecodeHintType } from "@zxing/library";
 import { Camera, RotateCw, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { useTranslation } from "@/components/I18nProvider";
@@ -29,7 +30,7 @@ type Status = "starting" | "scanning" | "error";
 // on pharmacy items, CODABAR on some coupons, etc.) would silently stop
 // decoding. TRY_HARDER alone is a pure win — more thorough per-frame
 // decoding, no narrowing of what's recognized.
-const SCAN_HINTS = new Map<DecodeHintType, unknown>([[DecodeHintType.TRY_HARDER, true]]);
+// (Hints map is built inside the effect, after the lazy zxing import.)
 
 // Best-effort: ask the browser to keep refocusing on whatever's in frame,
 // rather than locking focus once at startup (the actual cause of "camera
@@ -88,9 +89,9 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
   });
 
   useEffect(() => {
-    if (!videoRef.current) return;
+    const video = videoRef.current;
+    if (!video) return;
 
-    const reader = new BrowserMultiFormatReader(SCAN_HINTS);
     let controls: IScannerControls | null = null;
     let cancelled = false;
 
@@ -123,29 +124,39 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
           height: { ideal: 1080 },
         };
 
-    reader
-      .decodeFromConstraints(
-        { video: idealVideoConstraints },
-        videoRef.current,
-        (result) => {
-          if (cancelled || !result) return;
-          onScanRef.current(result.getText());
-        }
-      )
-      .then((c) => {
-        if (cancelled) {
-          c.stop();
-          return;
-        }
-        controls = c;
-        applyContinuousFocus(c);
-        setStatus("scanning");
-        navigator.mediaDevices
-          ?.enumerateDevices()
-          .then((all) => { if (!cancelled) setDevices(all.filter((d) => d.kind === "videoinput")); })
-          .catch(() => {});
-      })
-      .catch((err: unknown) => {
+    const onResult = (result: { getText: () => string } | undefined) => {
+      if (cancelled || !result) return;
+      onScanRef.current(result.getText());
+    };
+    const onStarted = (c: IScannerControls) => {
+      if (cancelled) {
+        c.stop();
+        return;
+      }
+      controls = c;
+      applyContinuousFocus(c);
+      setStatus("scanning");
+      navigator.mediaDevices
+        ?.enumerateDevices()
+        .then((all) => { if (!cancelled) setDevices(all.filter((d) => d.kind === "videoinput")); })
+        .catch(() => {});
+    };
+
+    (async () => {
+      // Lazy chunk: zxing downloads only when the camera scan opens.
+      const [{ BrowserMultiFormatReader }, { DecodeHintType }] = await Promise.all([
+        import("@zxing/browser"),
+        import("@zxing/library"),
+      ]);
+      if (cancelled) return;
+      const reader = new BrowserMultiFormatReader(
+        new Map([[DecodeHintType.TRY_HARDER, true]])
+      );
+      try {
+        onStarted(
+          await reader.decodeFromConstraints({ video: idealVideoConstraints }, video, onResult)
+        );
+      } catch (err: unknown) {
         if (cancelled) return;
         const name = err instanceof Error ? err.name : "";
         if (name === "NotAllowedError" || name === "PermissionDeniedError") {
@@ -156,21 +167,17 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
           // preference at all instead of just giving up.
           if (name === "OverconstrainedError") {
             setCanFlip(false);
-            reader
-              .decodeFromConstraints(
-                { video: { width: { ideal: 1920 }, height: { ideal: 1080 } } },
-                videoRef.current!,
-                (result) => {
-                  if (!cancelled && result) onScanRef.current(result.getText());
-                }
-              )
-              .then((c) => {
-                if (cancelled) return c.stop();
-                controls = c;
-                applyContinuousFocus(c);
-                setStatus("scanning");
-              })
-              .catch(() => setErrorMessage("camera.errNoCameraAny"));
+            try {
+              onStarted(
+                await reader.decodeFromConstraints(
+                  { video: { width: { ideal: 1920 }, height: { ideal: 1080 } } },
+                  video,
+                  onResult
+                )
+              );
+            } catch {
+              if (!cancelled) setErrorMessage("camera.errNoCameraAny");
+            }
             return;
           }
           setErrorMessage("camera.errNoCamera");
@@ -178,7 +185,13 @@ export function CameraScannerModal({ onClose, onScan }: CameraScannerModalProps)
           setErrorMessage("camera.errStart");
         }
         setStatus("error");
-      });
+      }
+    })().catch(() => {
+      // Lazy chunk itself failed to load (e.g. offline before first scan).
+      if (cancelled) return;
+      setErrorMessage("camera.errStart");
+      setStatus("error");
+    });
 
     return () => {
       cancelled = true;
