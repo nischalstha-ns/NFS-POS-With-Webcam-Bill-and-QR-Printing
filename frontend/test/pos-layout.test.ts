@@ -72,3 +72,21 @@ test("storage key is per user", () => {
   assert.equal(layoutStorageKey(null), "nfs-pos-layout:anon");
   assert.notEqual(layoutStorageKey(7), layoutStorageKey(8));
 });
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+test("POS layout: search in product section, cart in right sidebar", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const page = readFileSync(join(here, "../app/(app)/pos/page.tsx"), "utf8");
+  const search = page.indexOf('id="pos-search-results"');
+  const grid = page.indexOf("<ProductGrid");
+  const sidebar = page.indexOf("<CheckoutSidebar");
+  const cart = page.indexOf('aria-label={t("pos.cart")}');
+  const customer = page.indexOf('id="customer"');
+  assert.ok(search > 0 && search < grid, "search field sits above product grid");
+  assert.ok(grid < sidebar, "product section is center, sidebar right");
+  assert.ok(sidebar < cart && cart < customer, "cart is first inside right sidebar, before customer");
+  assert.equal(page.split('id="pos-search-results"').length - 1, 1, "single product search field");
+});

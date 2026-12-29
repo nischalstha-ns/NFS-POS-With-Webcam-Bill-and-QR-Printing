@@ -1097,7 +1097,7 @@ export default function PosPage() {
 
   return (
     <div className="flex flex-col lg:h-[calc(100dvh-7.6rem)] lg:flex-row lg:overflow-hidden">
-      {/* Center workspace: search + cart, scrolls independently on desktop */}
+      {/* Center workspace: product search + grid; cart lives in right sidebar */}
       <div className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-1 lg:pr-5">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-[220px] flex-1">
@@ -1328,14 +1328,6 @@ export default function PosPage() {
       )}
 
         <Card className="p-5">
-          <div className="mb-4 flex items-center justify-between gap-2">
-            <h2 className="text-base font-semibold text-foreground">{t("pos.cart")}</h2>
-            {(draftRestored || cart.length > 0) && (
-              <Button type="button" variant="ghost" onClick={() => { resetSale(); dispatch({ type: "RESET" }); focusSearch(); }}>
-                {t("pos.clearDraft")}
-              </Button>
-            )}
-          </div>
           {(lastScan || scanError) && (
             <div
               aria-live="polite"
@@ -1476,6 +1468,180 @@ export default function PosPage() {
           </div>
           <p className="mb-4 text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
 
+        </Card>
+
+        {/* Product grid (area 2): browse/tap to add via the same addToCart
+            as scan/search; the search field text filters the grid too. */}
+        <ProductGrid
+          userId={me?.id}
+          query={manualQuery}
+          money={money}
+          lowStockThreshold={shop?.lowStockAlert}
+          allowNegativeStock={shop?.allowNegativeStock}
+          onAdd={(product) => addToCart(product)}
+        />
+
+        {/* Held carts (SALES-001): park current cart, resume named holds. */}
+        <div className="flex flex-col gap-2">
+          {cart.length > 0 && (
+            <button
+              type="button"
+              className="self-start rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={async () => {
+                try {
+                  await holdCart({
+                    name: defaultHoldName(customerName),
+                    customerName: customerName || undefined,
+                    customerPhone: customerPhone || undefined,
+                    items: cart.map((i) => ({
+                      productId: i.product.id,
+                      variantId: i.variant?.id ?? null,
+                      quantity: i.quantity,
+                      name: i.product.name,
+                      variantLabel: i.variant ? variantLabel(i.variant) : null,
+                      price: i.variant?.sellingPrice ?? i.product.sellingPrice ?? null,
+                    })),
+                  });
+                  queryClient.invalidateQueries({ queryKey: ["held-carts"] });
+                  resetSale();
+                  show(tx(t, "heldCarts.held", "Cart held — resume it any time below."), "success");
+                  focusSearch();
+                } catch {
+                  show(tx(t, "heldCarts.holdFailed", "Could not hold this cart."), "error");
+                }
+              }}
+            >
+              {tx(t, "heldCarts.hold", "Hold cart")}
+            </button>
+          )}
+          <HeldCartsPanel
+            sym={sym}
+            onResume={async (hold: HeldCart, items: ResumedLine[]) => {
+              try {
+                const res = await api.get<{ products: Product[] } | Product[]>("/products?limit=2000");
+                const list = Array.isArray(res) ? res : res.products;
+                const byId = new Map(list.map((p) => [p.id, p]));
+                const lines: CartItem[] = [];
+                for (const line of items) {
+                  const product = byId.get(line.productId);
+                  if (!product) continue;
+                  const variant = line.variantId ? product.variants?.find((v) => v.id === line.variantId) : undefined;
+                  if (line.variantId && !variant) continue;
+                  lines.push({ product, variant, quantity: line.quantity });
+                }
+                setCart(lines);
+                if (hold.customerName) setCustomerName(hold.customerName);
+                if (hold.customerPhone) setCustomerPhone(hold.customerPhone);
+                dispatch({ type: "PRODUCT_ADDED" });
+                focusSearch();
+              } catch {
+                show(tx(t, "heldCarts.resumeFailed", "Could not resume that cart."), "error");
+              }
+            }}
+          />
+        </div>
+
+      </div>
+
+      <CheckoutSidebar
+        width={layout.width}
+        onWidthChange={(width) => setLayout((prev) => ({ ...prev, width }))}
+        collapsed={layout.collapsed}
+        onCollapsedChange={(collapsed) => setLayout((prev) => ({ ...prev, collapsed }))}
+        drawerOpen={drawerOpen}
+        onDrawerClose={() => setDrawerOpen(false)}
+        railTotal={money(collectTotal)}
+        footer={
+          <div className="flex flex-col gap-2 px-4 py-4">
+            <p className="text-xs text-foreground/50">
+              {t("pos.itemsCount", { count: cart.reduce((n, i) => n + i.quantity, 0) })}
+            </p>
+            {(() => {
+              const adjusted = returnTotal > 0 || creditUse > 0 || dueToClear > 0;
+              return (
+                <>
+                  <Row label={adjusted ? t("pos.thisSale") : t("pos.subtotal")} value={money(adjusted ? quote.total : quote.subtotal)} />
+                  {!adjusted && quote.discountAmount > 0 && <Row label={t("pos.discount")} value={`- ${money(quote.discountAmount)}`} />}
+                  {!adjusted && shop?.gstEnabled && quote.taxAmount > 0 && <Row label={t("pos.gstIncluded")} value={money(quote.taxAmount)} />}
+                  {!adjusted && quote.loyaltyDiscount > 0 && <Row label={t("pos.loyalty")} value={`- ${money(quote.loyaltyDiscount)}`} />}
+                  {returnTotal > 0 && <Row label={t("pos.returns")} value={`- ${money(returnTotal)}`} />}
+                  {creditUse > 0 && <Row label={t("pos.storeCreditUsed")} value={`- ${money(creditUse)}`} />}
+                  {/* Show what will ACTUALLY clear given the tender so far
+                      (duePaidFinal), not the intended amount (dueToClear) —
+                      on a cash bill that's still short, the due hasn't been
+                      funded yet, and claiming it's cleared here is exactly
+                      what made cashiers think a due had been paid when the
+                      backend correctly left it standing. */}
+                  {dueToClear > 0 && (
+                    <Row
+                      label={duePaidFinal < dueToClear ? t("pos.dueNeedsFull") : t("pos.previousDueCleared")}
+                      value={money(duePaidFinal)}
+                    />
+                  )}
+                </>
+              );
+            })()}
+            <div className="my-1 border-t border-border" />
+            {refundValue > 0 ? (
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-warning">{t("pos.refundLabel", { mode: refundMode === "CREDIT" ? t("pos.storeCredit") : t("pos.cash") })}</span>
+                <span className="tabular text-2xl font-bold text-warning">{money(refundValue)}</span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold text-foreground/70">
+                  {returnTotal > 0 || creditUse > 0 || dueToClear > 0 ? t("pos.toCollect") : t("pos.grandTotal")}
+                </span>
+                <span className="tabular text-2xl font-bold text-foreground">{money(collectTotal)}</span>
+              </div>
+            )}
+            {paymentMethod === "CASH" && Number(amountPaid) > 0 && changeDue > 0 && (
+              <Row label={t("pos.change")} value={money(changeDue)} />
+            )}
+            {shortNow > 0 && (
+              <p className={`rounded-lg px-3 py-2 text-xs font-medium ${customer ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger"}`}>
+                {customer
+                  ? t("pos.shortWithCustomer", { amount: money(shortNow), name: customer.name })
+                  : t("pos.shortNoCustomer", { amount: money(shortNow) })}
+              </p>
+            )}
+            {paymentMethod === "UDHARO" && dueNow > 0 && (
+              <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs font-medium text-warning">
+                {t("pos.udharoDue")}: {money(dueNow)}
+                {customer ? ` · ${customer.name}` : ""}
+              </p>
+            )}
+            {shop?.loyaltyEnabled && customer && quote.pointsEarned > 0 && (
+              <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
+            )}
+            {!canFinalize && (
+              <p className="text-center text-xs font-medium text-foreground/50">{t("pos.cartEmpty")}</p>
+            )}
+            <Button
+              onClick={advanceCheckout}
+              disabled={isCheckingOut || !canFinalize}
+              className="mt-2 w-full py-3 text-base"
+            >
+              {isCheckingOut
+                ? t("pos.processing")
+                : refundValue > 0 && cart.length === 0
+                  ? t("pos.processReturn")
+                  : cart.length === 0 && returnLines.length === 0 && dueToClear > 0
+                    ? t("pos.collectDue")
+                    : t("pos.finalizeSale")}
+            </Button>
+          </div>
+        }
+      >
+        <section aria-label={t("pos.cart")} className="border-b border-border px-4 py-3">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <h2 className="text-base font-semibold text-foreground">{t("pos.cart")}</h2>
+            {(draftRestored || cart.length > 0) && (
+              <Button type="button" variant="ghost" onClick={() => { resetSale(); dispatch({ type: "RESET" }); focusSearch(); }}>
+                {t("pos.clearDraft")}
+              </Button>
+            )}
+          </div>
           {cart.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-6 text-center">
               <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-soft text-brand">
@@ -1485,7 +1651,7 @@ export default function PosPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[540px] text-left text-sm">
+              <table className="w-full min-w-0 text-left text-sm">
                 <thead>
                   <tr className="text-xs uppercase text-foreground/50">
                     <th className="py-2 pr-4">{t("pos.colItem")}</th>
@@ -1637,170 +1803,8 @@ export default function PosPage() {
               </table>
             </div>
           )}
-        </Card>
+        </section>
 
-        {/* Held carts (SALES-001): park current cart, resume named holds. */}
-        <div className="flex flex-col gap-2">
-          {cart.length > 0 && (
-            <button
-              type="button"
-              className="self-start rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              onClick={async () => {
-                try {
-                  await holdCart({
-                    name: defaultHoldName(customerName),
-                    customerName: customerName || undefined,
-                    customerPhone: customerPhone || undefined,
-                    items: cart.map((i) => ({
-                      productId: i.product.id,
-                      variantId: i.variant?.id ?? null,
-                      quantity: i.quantity,
-                      name: i.product.name,
-                      variantLabel: i.variant ? variantLabel(i.variant) : null,
-                      price: i.variant?.sellingPrice ?? i.product.sellingPrice ?? null,
-                    })),
-                  });
-                  queryClient.invalidateQueries({ queryKey: ["held-carts"] });
-                  resetSale();
-                  show(tx(t, "heldCarts.held", "Cart held — resume it any time below."), "success");
-                  focusSearch();
-                } catch {
-                  show(tx(t, "heldCarts.holdFailed", "Could not hold this cart."), "error");
-                }
-              }}
-            >
-              {tx(t, "heldCarts.hold", "Hold cart")}
-            </button>
-          )}
-          <HeldCartsPanel
-            sym={sym}
-            onResume={async (hold: HeldCart, items: ResumedLine[]) => {
-              try {
-                const res = await api.get<{ products: Product[] } | Product[]>("/products?limit=2000");
-                const list = Array.isArray(res) ? res : res.products;
-                const byId = new Map(list.map((p) => [p.id, p]));
-                const lines: CartItem[] = [];
-                for (const line of items) {
-                  const product = byId.get(line.productId);
-                  if (!product) continue;
-                  const variant = line.variantId ? product.variants?.find((v) => v.id === line.variantId) : undefined;
-                  if (line.variantId && !variant) continue;
-                  lines.push({ product, variant, quantity: line.quantity });
-                }
-                setCart(lines);
-                if (hold.customerName) setCustomerName(hold.customerName);
-                if (hold.customerPhone) setCustomerPhone(hold.customerPhone);
-                dispatch({ type: "PRODUCT_ADDED" });
-                focusSearch();
-              } catch {
-                show(tx(t, "heldCarts.resumeFailed", "Could not resume that cart."), "error");
-              }
-            }}
-          />
-        </div>
-
-        {/* Product grid (area 2): browse/tap to add via the same addToCart
-            as scan/search; the search field text filters the grid too. */}
-        <ProductGrid
-          userId={me?.id}
-          query={manualQuery}
-          money={money}
-          lowStockThreshold={shop?.lowStockAlert}
-          allowNegativeStock={shop?.allowNegativeStock}
-          onAdd={(product) => addToCart(product)}
-        />
-      </div>
-
-      <CheckoutSidebar
-        width={layout.width}
-        onWidthChange={(width) => setLayout((prev) => ({ ...prev, width }))}
-        collapsed={layout.collapsed}
-        onCollapsedChange={(collapsed) => setLayout((prev) => ({ ...prev, collapsed }))}
-        drawerOpen={drawerOpen}
-        onDrawerClose={() => setDrawerOpen(false)}
-        railTotal={money(collectTotal)}
-        footer={
-          <div className="flex flex-col gap-2 px-4 py-4">
-            <p className="text-xs text-foreground/50">
-              {t("pos.itemsCount", { count: cart.reduce((n, i) => n + i.quantity, 0) })}
-            </p>
-            {(() => {
-              const adjusted = returnTotal > 0 || creditUse > 0 || dueToClear > 0;
-              return (
-                <>
-                  <Row label={adjusted ? t("pos.thisSale") : t("pos.subtotal")} value={money(adjusted ? quote.total : quote.subtotal)} />
-                  {!adjusted && quote.discountAmount > 0 && <Row label={t("pos.discount")} value={`- ${money(quote.discountAmount)}`} />}
-                  {!adjusted && shop?.gstEnabled && quote.taxAmount > 0 && <Row label={t("pos.gstIncluded")} value={money(quote.taxAmount)} />}
-                  {!adjusted && quote.loyaltyDiscount > 0 && <Row label={t("pos.loyalty")} value={`- ${money(quote.loyaltyDiscount)}`} />}
-                  {returnTotal > 0 && <Row label={t("pos.returns")} value={`- ${money(returnTotal)}`} />}
-                  {creditUse > 0 && <Row label={t("pos.storeCreditUsed")} value={`- ${money(creditUse)}`} />}
-                  {/* Show what will ACTUALLY clear given the tender so far
-                      (duePaidFinal), not the intended amount (dueToClear) —
-                      on a cash bill that's still short, the due hasn't been
-                      funded yet, and claiming it's cleared here is exactly
-                      what made cashiers think a due had been paid when the
-                      backend correctly left it standing. */}
-                  {dueToClear > 0 && (
-                    <Row
-                      label={duePaidFinal < dueToClear ? t("pos.dueNeedsFull") : t("pos.previousDueCleared")}
-                      value={money(duePaidFinal)}
-                    />
-                  )}
-                </>
-              );
-            })()}
-            <div className="my-1 border-t border-border" />
-            {refundValue > 0 ? (
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-warning">{t("pos.refundLabel", { mode: refundMode === "CREDIT" ? t("pos.storeCredit") : t("pos.cash") })}</span>
-                <span className="tabular text-2xl font-bold text-warning">{money(refundValue)}</span>
-              </div>
-            ) : (
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-foreground/70">
-                  {returnTotal > 0 || creditUse > 0 || dueToClear > 0 ? t("pos.toCollect") : t("pos.grandTotal")}
-                </span>
-                <span className="tabular text-2xl font-bold text-foreground">{money(collectTotal)}</span>
-              </div>
-            )}
-            {paymentMethod === "CASH" && Number(amountPaid) > 0 && changeDue > 0 && (
-              <Row label={t("pos.change")} value={money(changeDue)} />
-            )}
-            {shortNow > 0 && (
-              <p className={`rounded-lg px-3 py-2 text-xs font-medium ${customer ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger"}`}>
-                {customer
-                  ? t("pos.shortWithCustomer", { amount: money(shortNow), name: customer.name })
-                  : t("pos.shortNoCustomer", { amount: money(shortNow) })}
-              </p>
-            )}
-            {paymentMethod === "UDHARO" && dueNow > 0 && (
-              <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs font-medium text-warning">
-                {t("pos.udharoDue")}: {money(dueNow)}
-                {customer ? ` · ${customer.name}` : ""}
-              </p>
-            )}
-            {shop?.loyaltyEnabled && customer && quote.pointsEarned > 0 && (
-              <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
-            )}
-            {!canFinalize && (
-              <p className="text-center text-xs font-medium text-foreground/50">{t("pos.cartEmpty")}</p>
-            )}
-            <Button
-              onClick={advanceCheckout}
-              disabled={isCheckingOut || !canFinalize}
-              className="mt-2 w-full py-3 text-base"
-            >
-              {isCheckingOut
-                ? t("pos.processing")
-                : refundValue > 0 && cart.length === 0
-                  ? t("pos.processReturn")
-                  : cart.length === 0 && returnLines.length === 0 && dueToClear > 0
-                    ? t("pos.collectDue")
-                    : t("pos.finalizeSale")}
-            </Button>
-          </div>
-        }
-      >
         <CheckoutSection
           id="customer"
           title={<><User className="h-4 w-4 text-brand" aria-hidden="true" />{t("pos.customer")}</>}
