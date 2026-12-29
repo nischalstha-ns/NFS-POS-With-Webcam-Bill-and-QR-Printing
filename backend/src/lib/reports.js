@@ -455,8 +455,14 @@ async function paymentReconciliation(from, to) {
     returnValue = round2(returnValue + i.returnValue);
     previousDuePaid = round2(previousDuePaid + i.previousDuePaid);
     if (i.payments.length > 0) {
-      for (const p of i.payments) add(collected, p.method, p.amount);
-    } else if (i.amountPaid + i.previousDuePaid > 0) {
+      // UDHARO is never a collected tender (checkout records the paid-now
+      // portion under its real method); skip defensively so a stray row
+      // can never inflate collected totals.
+      for (const p of i.payments) if (p.method !== 'UDHARO') add(collected, p.method, p.amount);
+    } else if (i.paymentMethod !== 'UDHARO' && i.amountPaid + i.previousDuePaid > 0) {
+      // Legacy fallback. An udharo bill without payment rows collected
+      // nothing identifiable now (full udharo, or paid-now tender unknown)
+      // — its due portion is explained via newDue below, not collected.
       add(collected, i.paymentMethod, i.amountPaid + i.previousDuePaid);
     }
   }

@@ -347,3 +347,5 @@ html.easy-mode input, html.easy-mode select, html.easy-mode textarea {
   min-height: 48px; font-size: 1.05rem; padding-top: 0.6rem; padding-bottom: 0.6rem;
 }
 html.easy-mode table td, html.easy-mode table th { padding-top: 0.8rem; padding-bottom: 0.8rem; }
+/* Extra-big primary action in Easy Mode (e.g. the Udharo button). */
+html.easy-mode .easy-big { min-height: 64px; font-size: 1.15rem; padding-top: 1rem; padding-bottom: 1rem; }

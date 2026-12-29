@@ -41,7 +41,7 @@ const GROUPS: { titleKey: TranslationKey; rows: [string, TranslationKey][] }[] =
     rows: [
       ["↑ ↓ · Enter", "shortcuts.posSearch"],
       ["↑ ↓ · + − · Delete", "shortcuts.posCart"],
-      ["F2 · F3 · F4 · F5 · F6", "shortcuts.posPay"],
+      ["F2 · F3 · F4 · F5 · F6 · F7", "shortcuts.posPay"],
       ["Enter · Backspace", "shortcuts.posReview"],
     ],
   },

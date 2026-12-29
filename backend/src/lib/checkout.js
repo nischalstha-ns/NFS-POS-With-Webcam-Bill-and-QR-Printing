@@ -13,7 +13,7 @@ const { getSettings } = require('./settings');
 const { lacksStock, quantityByProduct } = require('./stock');
 const { netOfSale, allocateTender, normalizePayments } = require('./settlement');
 const { variantLabel } = require('./variants');
-const { TENDER_METHODS, assertNepalMethodsEnabled } = require('./nepalPayments');
+const { TENDER_METHODS, CHECKOUT_PAYMENT_METHODS, isUdharoMethod, assertNepalMethodsEnabled } = require('./nepalPayments');
 const { httpError } = require('./http');
 const { assertExchangeValidity } = require('./exchangeValidity');
 const { billingMode, allocateBillNumber, isValidNepalPan } = require('./nepalBilling');
@@ -44,8 +44,17 @@ const checkoutSchema = z
     discountType: z.enum(['percent', 'amount']).nullish(),
     discountValue: z.number().min(0).default(0),
     pointsRedeemed: z.number().int().min(0).default(0),
-    paymentMethod: z.enum(TENDER_METHODS).default('CASH'),
+    // UDHARO is checkout-only (see nepalPayments.js): the invoice records
+    // paymentMethod='UDHARO' and the unpaid remainder becomes customer due.
+    // Split allocations below stay TENDER_METHODS-only — udharo is not money
+    // received, so it can never be one leg of a split.
+    paymentMethod: z.enum(CHECKOUT_PAYMENT_METHODS).default('CASH'),
     amountPaid: z.number().min(0).default(0),
+    // Udharo only: the real tender for any portion paid now (partial
+    // payment). Recorded as the InvoicePayment row so day-end/reports count
+    // the paid-now money under that method and exclude the due portion.
+    // Ignored for other payment methods. Defaults to CASH.
+    udharoPaidMethod: z.enum(TENDER_METHODS).default('CASH'),
     // POS idempotency key: retrying with the same key returns the original
     // invoice (no second stock deduction / terminal re-verification).
     checkoutKey: z.string().trim().min(8).max(120).optional(),
@@ -687,10 +696,62 @@ async function performCheckoutOnce(body, ctx = {}) {
       // enforces the non-cash cap and rejects split-on-refund (400).
       const allocations = normalizePayments(body.payments);
       const splitMode = allocations.length > 0;
+      // Explicit udharo (credit) sale. Semantics:
+      // - a customer is mandatory (existing by phone, or name+phone to
+      //   create one) — there is nobody to owe the due otherwise;
+      // - amountPaid is what is collected NOW, 0..payable for the goods
+      //   (partial allowed; 0 = full udharo). When the customer also clears
+      //   old due on this bill (duePaid), amountPaid may additionally cover
+      //   that capped duePaidIntent, allocated goods-first then old due by
+      //   allocateTender exactly like a cash tender. Anything above
+      //   payable+duePaidIntent is REJECTED (400), never clamped and never
+      //   handed back as change — udharo paid-now is an exact collection,
+      //   like a non-cash tender, not cash tendered for change;
+      // - dueAmount = payable - amountPaid applied to goods, the credit
+      //   limit and dueDate rules below apply unchanged;
+      // - no split allocations and no card-terminal payment: both already
+      //   describe money received, which contradicts a credit sale.
+      const udharoMode = !splitMode && isUdharoMethod(body.paymentMethod);
+      if (isUdharoMethod(body.paymentMethod) && splitMode) {
+        throw httpError('Udharo cannot be combined with split payment allocations — choose one', 400, 'UDHARO_SPLIT_CONFLICT');
+      }
+      if (udharoMode && verifiedTerminal) {
+        throw httpError('Udharo cannot be combined with a card terminal payment', 400, 'UDHARO_TERMINAL_CONFLICT');
+      }
+      if (udharoMode && !customer) {
+        throw httpError(
+          'A customer (with phone number) is required for an udharo (credit) sale',
+          400,
+          'UDHARO_CUSTOMER_REQUIRED'
+        );
+      }
+      if (udharoMode && grossRefund > 0) {
+        throw httpError('Udharo is not available on a refund bill — settle the refund in cash or store credit', 400, 'UDHARO_REFUND_BILL');
+      }
+      if (udharoMode && round2(body.amountPaid) > round2(payable + duePaidIntent) + 0.004) {
+        throw httpError(
+          `Udharo amount paid now (${round2(body.amountPaid)}) cannot exceed the amount to collect (${round2(payable + duePaidIntent)})`,
+          400,
+          'UDHARO_OVERPAYMENT'
+        );
+      }
       // Nepal methods (eSewa/FonePay/QR) may only be recorded when the admin
       // enabled them in Settings > Payments — a stale client must not book
-      // sales through a method the shop never configured.
-      assertNepalMethodsEnabled(settings, splitMode ? allocations.map((a) => a.method) : verifiedTerminal ? [] : [body.paymentMethod]);
+      // sales through a method the shop never configured. For udharo the
+      // method that must be enabled is the paid-now tender (only when money
+      // is actually collected now); UDHARO itself needs no enablement.
+      assertNepalMethodsEnabled(
+        settings,
+        splitMode
+          ? allocations.map((a) => a.method)
+          : verifiedTerminal
+            ? []
+            : udharoMode
+              ? body.amountPaid > 0
+                ? [body.udharoPaidMethod || 'CASH']
+                : []
+              : [body.paymentMethod]
+      );
       if (verifiedTerminal) {
         // With split tender the terminal only has to cover the CARD
         // allocation; otherwise it must cover the whole payable as before.
@@ -707,17 +768,26 @@ async function performCheckoutOnce(body, ctx = {}) {
         : verifiedTerminal
           ? 'CARD'
           : body.paymentMethod;
-      const tenderedCash = paymentMethod === 'CASH' ? body.amountPaid : payable + duePaidIntent;
+      // Non-cash tenders are paid in full by definition (amountPaid is not
+      // consulted); cash and udharo collect exactly amountPaid now, with any
+      // shortfall becoming due (cash excess is change; udharo excess was
+      // rejected above, so its changeDue is always 0).
+      const tenderedCash =
+        paymentMethod === 'CASH' || udharoMode ? body.amountPaid : payable + duePaidIntent;
       const settled = allocateTender({ payable, grossRefund, duePaidIntent, tenderedCash, payments: splitMode ? allocations : undefined });
       const { amountPaid, previousDuePaid, changeDue, refundValue, dueAmount } = settled;
       // InvoicePayment rows: split records per-method applied amounts (cash
       // net of change); a single-method sale records one row for the applied
       // total (goods + old due cleared), skipped when nothing was applied.
+      // Udharo's row carries the paid-now tender (udharoPaidMethod), never
+      // 'UDHARO' — collected-money reports sum these rows, so the due
+      // portion stays out of cash/card/etc. and only money actually
+      // received now is counted, under its real method.
       const appliedTotal = round2(amountPaid + previousDuePaid);
       const paymentRows = splitMode
         ? settled.appliedPayments
         : appliedTotal > 0
-          ? [{ method: paymentMethod, amount: appliedTotal }]
+          ? [{ method: udharoMode ? body.udharoPaidMethod || 'CASH' : paymentMethod, amount: appliedTotal }]
           : [];
 
       // Foreign-currency tender: record what the customer handed over in
@@ -730,9 +800,10 @@ async function performCheckoutOnce(body, ctx = {}) {
       }
       // Paying short of the net payable becomes a new due — needs a customer.
       if (dueAmount > 0 && !customer) {
-        throw Object.assign(
-          new Error('A customer (with phone number) is required to record a due/partial-payment amount'),
-          { status: 400 }
+        throw httpError(
+          'A customer (with phone number) is required to record a due/partial-payment amount',
+          400,
+          'DUE_CUSTOMER_REQUIRED'
         );
       }
       // Credit limit (CREDIT-001): enforced server-side on every udharo

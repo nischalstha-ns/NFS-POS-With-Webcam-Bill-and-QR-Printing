@@ -25,6 +25,8 @@ export function paymentMethodKey(method: string): TranslationKey | null {
       return "payment.dueAdjust";
     case "SPLIT":
       return "payment.split";
+    case "UDHARO":
+      return "payment.udharo";
     default:
       return null;
   }

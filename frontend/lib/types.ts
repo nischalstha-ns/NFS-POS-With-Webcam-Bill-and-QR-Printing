@@ -258,7 +258,12 @@ export interface CartItem {
 export type NepalMethod = "ESEWA" | "FONEPAY" | "QR";
 /** Tender methods selectable for a NEW sale or refund. */
 export type TenderMethod = "CASH" | "CARD" | NepalMethod;
-export type PaymentMethod = TenderMethod | "SPLIT";
+/**
+ * UDHARO (उधारो): explicit credit sale — customer required, amountPaid is
+ * the optional part paid now (its tender is sent as udharoPaidMethod), the
+ * rest stays as the customer's due. SPLIT allocates across tenders.
+ */
+export type PaymentMethod = TenderMethod | "SPLIT" | "UDHARO";
 /**
  * Historical invoices/returns may still carry "UPI". It is display-only
  * (label + chart colour) and must never be offered for a new sale/refund.

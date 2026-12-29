@@ -4,13 +4,14 @@
 // received, as its own full-screen step between cart review (Step 2) and
 // the confirm review (Step 4). Enter advances to confirm, Backspace/Esc
 // goes back to the cart — the page + checkoutMachine own those keys.
-// F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card; arrow keys cycle methods.
+// F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card, F7 Udharo; arrows cycle.
 
 import { useEffect, useRef, type ReactNode } from "react";
-import { Banknote, CreditCard, QrCode, Split, Undo2, ArrowRight } from "lucide-react";
+import { Banknote, CreditCard, NotebookPen, QrCode, Split, Undo2, ArrowRight } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodKey } from "@/lib/enumLabels";
-import { isNepalMethod, TENDER_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
+import { isNepalMethod, METHOD_FKEY, paymentMethodsFor, type NepalPaymentConfig } from "@/lib/nepalPayments";
+import { UdharoPanel } from "./UdharoPanel";
 import { NepalQrPanel } from "./NepalQrPanel";
 import type { PaymentMethod, TenderMethod } from "@/lib/types";
 import { useFocusTrap } from "@/hooks/useKeyboard";
@@ -37,6 +38,17 @@ export interface PaymentStepProps {
   onSplitPaidInFull: (m: TenderMethod) => void;
   splitRemaining: number;
   splitValid: boolean;
+  /** Udharo (F7): customer + optional paid-now part. */
+  hasCustomer: boolean;
+  existingDue: number;
+  creditLimit?: number | null;
+  creditDueDays?: number | null;
+  udharoAmountPaid: string;
+  onUdharoAmountPaid: (v: string) => void;
+  udharoPaidMethod: TenderMethod;
+  onUdharoPaidMethod: (m: TenderMethod) => void;
+  /** Back to the cart step with the customer picker focused. */
+  onAddCustomer: () => void;
   error: string | null;
   /** Card-terminal widget (page-owned), shown for CARD when configured. */
   terminalNode?: ReactNode;
@@ -52,6 +64,7 @@ export function PaymentStep(p: PaymentStepProps) {
     restoreFocus: false,
   });
   const amountRef = useRef<HTMLInputElement>(null);
+  const udharoAmountRef = useRef<HTMLInputElement>(null);
   const methodRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const refunding = p.refundValue > 0;
   const headline = refunding ? p.refundValue : p.collectTotal;
@@ -63,7 +76,7 @@ export function PaymentStep(p: PaymentStepProps) {
     const key = paymentMethodKey(m);
     return key ? t(key) : m;
   };
-  const methods: PaymentMethod[] = [...p.tenderMethods, "SPLIT"];
+  const methods: PaymentMethod[] = paymentMethodsFor(p.nepalMethods.map((c) => c.method));
   const selectedNepal =
     !refunding && isNepalMethod(p.paymentMethod) ? nepalByMethod.get(p.paymentMethod) : undefined;
 
@@ -72,12 +85,14 @@ export function PaymentStep(p: PaymentStepProps) {
   useEffect(() => {
     const id = requestAnimationFrame(() => {
       if (p.paymentMethod === "CASH" && !refunding) amountRef.current?.focus();
+      else if (p.paymentMethod === "UDHARO" && p.hasCustomer && !refunding)
+        udharoAmountRef.current?.focus();
       else methodRefs.current[Math.max(0, methods.indexOf(p.paymentMethod))]?.focus();
     });
     return () => cancelAnimationFrame(id);
     // Only on mount / method change, not on every amount keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [p.paymentMethod, refunding]);
+  }, [p.paymentMethod, p.hasCustomer, refunding]);
 
   const onMethodKeyDown = (e: React.KeyboardEvent, idx: number) => {
     if (!["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"].includes(e.key)) return;
@@ -89,7 +104,15 @@ export function PaymentStep(p: PaymentStepProps) {
   };
 
   const iconFor = (m: PaymentMethod) =>
-    m === "CASH" ? Banknote : m === "CARD" ? CreditCard : m === "SPLIT" ? Split : QrCode;
+    m === "CASH"
+      ? Banknote
+      : m === "CARD"
+        ? CreditCard
+        : m === "SPLIT"
+          ? Split
+          : m === "UDHARO"
+            ? NotebookPen
+            : QrCode;
 
   return (
     <div
@@ -126,7 +149,7 @@ export function PaymentStep(p: PaymentStepProps) {
           >
             {methods.map((m, idx) => {
               const Icon = iconFor(m);
-              const fkey = m === "SPLIT" ? "" : TENDER_FKEY[m as TenderMethod];
+              const fkey = METHOD_FKEY[m] ?? "";
               return (
                 <button
                   key={m}
@@ -137,7 +160,7 @@ export function PaymentStep(p: PaymentStepProps) {
                   onClick={() => p.onPaymentMethod(m)}
                   onKeyDown={(e) => onMethodKeyDown(e, idx)}
                   aria-pressed={p.paymentMethod === m}
-                  className={`flex min-w-28 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
+                  className={`${m === "UDHARO" ? "easy-big min-w-36 px-4 py-4 text-base " : "min-w-28 px-3 py-3 text-sm "}flex flex-1 items-center justify-center gap-2 rounded-xl border font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                     p.paymentMethod === m
                       ? "border-brand bg-brand text-brand-foreground"
                       : "border-border text-foreground/70 hover:bg-surface-muted"
@@ -189,6 +212,29 @@ export function PaymentStep(p: PaymentStepProps) {
                 {t("pos.insufficientCash", { amount: p.money(p.shortNow) })}
               </p>
             )}
+          </div>
+        )}
+
+        {!refunding && p.paymentMethod === "UDHARO" && (
+          <div className="mx-auto w-full max-w-md">
+            <UdharoPanel
+              large
+              money={p.money}
+              collectTotal={p.collectTotal}
+              hasCustomer={p.hasCustomer}
+              customerName={p.customerName}
+              existingDue={p.existingDue}
+              creditLimit={p.creditLimit}
+              creditDueDays={p.creditDueDays}
+              amountPaid={p.udharoAmountPaid}
+              onAmountPaid={p.onUdharoAmountPaid}
+              paidMethod={p.udharoPaidMethod}
+              onPaidMethod={p.onUdharoPaidMethod}
+              tenderMethods={p.tenderMethods}
+              methodLabel={methodLabel}
+              onAddCustomer={p.onAddCustomer}
+              amountRef={udharoAmountRef}
+            />
           </div>
         )}
 

@@ -12,7 +12,9 @@ const TENDER_KEYS = ['CASH', 'CARD', 'ESEWA', 'FONEPAY', 'QR'];
 // along as extra keys when present in the data.
 function paymentBreakdown(byMethod) {
   const out = Object.fromEntries(TENDER_KEYS.map((k) => [k, round2(byMethod[k] || 0)]));
-  for (const [k, v] of Object.entries(byMethod)) if (!(k in out)) out[k] = round2(v);
+  // UDHARO is credit given, not money collected — never a breakdown bucket
+  // (the due shows as newDue; paid-now money rides its real tender).
+  for (const [k, v] of Object.entries(byMethod)) if (!(k in out) && k !== 'UDHARO') out[k] = round2(v);
   return out;
 }
 // Friendly aliases alongside the stored column names (openingCash etc.).
@@ -47,12 +49,17 @@ async function shiftTotals(shift) {
   for (const i of invoices) {
     if (i.payments.length > 0) {
       // Per-tender rows cover split bills: cash portion counts toward drawer.
+      // Udharo paid-now money is a row under its real tender; the due
+      // portion has no row and is never counted here.
       for (const pay of i.payments) {
+        if (pay.method === 'UDHARO') continue;
         byMethod[pay.method] = round2((byMethod[pay.method] || 0) + pay.amount);
         if (pay.method === 'CASH') cashSales += pay.amount;
       }
-    } else {
-      // Legacy invoices without payment rows.
+    } else if (i.paymentMethod !== 'UDHARO') {
+      // Legacy invoices without payment rows. (Full-udharo bills have no
+      // rows by design — nothing was collected, so nothing is added; the
+      // legacy totalAmount fallback would invent collected money.)
       byMethod[i.paymentMethod] = round2((byMethod[i.paymentMethod] || 0) + i.totalAmount);
       if (i.paymentMethod === 'CASH') cashSales += i.amountPaid + i.previousDuePaid;
     }
@@ -155,13 +162,16 @@ router.get('/day-summary', async (req, res) => {
     newDue = round2(newDue + i.dueAmount);
     if (i.payments.length > 0) {
       for (const pay of i.payments) {
+        if (pay.method === 'UDHARO') continue; // credit given, not collected
         byMethod[pay.method] = round2((byMethod[pay.method] || 0) + pay.amount);
         if (pay.method === 'CASH') {
           cashSales += pay.amount;
           if (i.paymentMethod === 'SPLIT') splitCash += pay.amount;
         }
       }
-    } else {
+    } else if (i.paymentMethod !== 'UDHARO') {
+      // Legacy fallback; full-udharo bills (no payment rows) collected
+      // nothing and must not add their totalAmount as collected money.
       byMethod[i.paymentMethod] = round2((byMethod[i.paymentMethod] || 0) + i.totalAmount);
       if (i.paymentMethod === 'CASH') cashSales += i.amountPaid + i.previousDuePaid;
     }

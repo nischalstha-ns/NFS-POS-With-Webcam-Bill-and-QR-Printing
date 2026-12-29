@@ -31,7 +31,7 @@ import { productImageSrc } from "@/lib/productImage";
 import { PaymentReview } from "@/components/pos/PaymentReview";
 import { PaymentStep } from "@/components/pos/PaymentStep";
 import { CheckoutSidebar, CheckoutSection } from "@/components/pos/CheckoutSidebar";
-import { DEFAULT_LAYOUT_PREFS, layoutStorageKey, parseLayoutPrefs, serializeLayoutPrefs, toggleSection, type CheckoutSectionId, type PosLayoutPrefs } from "@/lib/posLayout";
+import { DEFAULT_LAYOUT_PREFS, isDrawerViewport, layoutStorageKey, parseLayoutPrefs, serializeLayoutPrefs, toggleSection, type CheckoutSectionId, type PosLayoutPrefs } from "@/lib/posLayout";
 import { useMe } from "@/hooks/useAuth";
 import { resolveScan } from "@/lib/scanResolve";
 import { readScaleKg, scaleSupported } from "@/lib/scale";
@@ -46,7 +46,9 @@ import { TerminalCharge } from "@/components/pos/TerminalCharge";
 import { advancedEnabled, showTerminalWidget, tx } from "@/lib/advanced";
 import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
-import { enabledNepalPayments, isNepalMethod, tenderMethodForFKey, tenderMethodsFor } from "@/lib/nepalPayments";
+import { enabledNepalPayments, isNepalMethod, METHOD_FKEY, PAYMENT_FKEYS, paymentMethodForFKey, paymentMethodsFor, tenderMethodsFor } from "@/lib/nepalPayments";
+import { UdharoPanel } from "@/components/pos/UdharoPanel";
+import { udharoState } from "@/lib/udharo";
 import { NepalQrPanel } from "@/components/pos/NepalQrPanel";
 import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant, TenderMethod } from "@/lib/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -92,6 +94,10 @@ export default function PosPage() {
   const [discountValue, setDiscountValue] = useState(0);
   const [pointsRedeemed, setPointsRedeemed] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("CASH");
+  // Udharo (F7): optional part paid now (empty = full due) + its tender.
+  const [udharoAmountPaid, setUdharoAmountPaid] = useState("");
+  const [udharoPaidMethod, setUdharoPaidMethod] = useState<TenderMethod>("CASH");
+  const customerPhoneRef = useRef<HTMLInputElement>(null);
   const [displayLinkOpen, setDisplayLinkOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   useEffect(() => setSoundOn(paymentSoundEnabled()), []);
@@ -256,16 +262,48 @@ export default function PosPage() {
           .map((m) => ({ method: m, amount: Number(splitAmounts[m]) || 0 }))
           .filter((x) => x.amount > 0)
       : undefined;
-  const { creditUse, duePaidFinal, changeDue, refundValue, collectTotal, shortNow, splitValid, splitRemaining } = settleBill({
+  const { creditUse, duePaidFinal, changeDue, refundValue, collectTotal, shortNow, splitValid, splitRemaining, dueNow } = settleBill({
     saleTotal: quote.total,
     returnTotal,
     creditAvail,
     useCredit,
     dueToClear,
     paymentMethod,
-    amountPaid,
+    amountPaid: paymentMethod === "UDHARO" ? udharoAmountPaid : amountPaid,
     payments: splitPayments,
   });
+  // Existing due excluding the part folded into this bill (already inside
+  // collectTotal) — the base for udharo projected-balance / limit warnings.
+  const existingDue = customer ? Math.max(0, customer.totalDue - dueToClear) : 0;
+  const udharo =
+    paymentMethod === "UDHARO"
+      ? udharoState({
+          collectTotal,
+          amountPaid: udharoAmountPaid,
+          hasCustomer: Boolean(customer),
+          existingDue,
+          creditLimit: customer?.creditLimit,
+        })
+      : null;
+
+  // Open + focus the sidebar customer picker (drawer on small screens).
+  const focusCustomerPicker = useCallback(() => {
+    setLayout((prev) =>
+      prev.sections.customer ? prev : { ...prev, sections: { ...prev.sections, customer: true } }
+    );
+    if (isDrawerViewport(window.innerWidth)) setDrawerOpen(true);
+    requestAnimationFrame(() => customerPhoneRef.current?.focus());
+  }, []);
+  const selectPaymentMethod = useCallback(
+    (m: PaymentMethod, opts?: { focusCustomer?: boolean }) => {
+      setPaymentMethod(m);
+      if (m !== "CARD") setTerminalPaymentId(null);
+      // Udharo without a customer: plain message shows in place; on the
+      // main screen also take the cashier straight to the customer picker.
+      if (m === "UDHARO" && !customer && opts?.focusCustomer) focusCustomerPicker();
+    },
+    [customer, focusCustomerPicker]
+  );
 
   const addToCart = useCallback(
     (product: Product, serial?: string, variant?: ProductVariant) => {
@@ -404,6 +442,8 @@ export default function PosPage() {
     setDiscountValue(0);
     setPointsRedeemed(0);
     setPaymentMethod("CASH");
+    setUdharoAmountPaid("");
+    setUdharoPaidMethod("CASH");
     setAmountPaid("");
     setGstin("");
     setBuyerPan("");
@@ -433,6 +473,21 @@ export default function PosPage() {
 
   const finalizeSale = useCallback(async () => {
     if (!canFinalize || isCheckingOut || checkoutInFlightRef.current) return;
+    // Udharo needs a customer and paid-now may not exceed the bill; the
+    // credit limit itself is the server's call (409 surfaces as reviewError).
+    if (paymentMethod === "UDHARO") {
+      const u = udharoState({
+        collectTotal,
+        amountPaid: udharoAmountPaid,
+        hasCustomer: Boolean(customer),
+        existingDue: customer ? Math.max(0, customer.totalDue - dueToClear) : 0,
+        creditLimit: customer?.creditLimit,
+      });
+      if (!u.valid) {
+        setReviewError(t(u.errors.includes("customerRequired") ? "pos.udharoNeedsCustomer" : "pos.udharoOverpaid"));
+        return;
+      }
+    }
     checkoutInFlightRef.current = true;
     // Nepal VAT buyer rule (server enforces the same): >= Rs 10,000 needs
     // buyer name + address + PAN; a PAN once entered needs name + address.
@@ -468,7 +523,7 @@ export default function PosPage() {
       // Idempotency: one key per bill content. A retry after a lost
       // response reuses it (server returns the original invoice, stock
       // deducted once); editing the bill mints a fresh key.
-      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, payCurrency, terminalPaymentId });
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, payCurrency, terminalPaymentId });
       if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
         checkoutKeyRef.current = {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
@@ -492,11 +547,16 @@ export default function PosPage() {
           amountPaid:
             paymentMethod === "SPLIT"
               ? Number(splitAmounts.CASH) || 0
-              : paymentMethod === "CASH"
-                ? payCurrency && fxRate
-                  ? round2((Number(amountPaid) || 0) * fxRate)
-                  : Number(amountPaid) || 0
-                : 0,
+              : paymentMethod === "UDHARO"
+                ? Number(udharoAmountPaid) || 0
+                : paymentMethod === "CASH"
+                  ? payCurrency && fxRate
+                    ? round2((Number(amountPaid) || 0) * fxRate)
+                    : Number(amountPaid) || 0
+                  : 0,
+          ...(paymentMethod === "UDHARO" && (Number(udharoAmountPaid) || 0) > 0
+            ? { udharoPaidMethod }
+            : {}),
           ...(gstin.trim() ? { customerGstin: gstin.trim().toUpperCase() } : {}),
           ...(buyerPan.trim() ? { customerPan: buyerPan.trim() } : {}),
           ...(buyerAddress.trim() ? { customerAddress: buyerAddress.trim() } : {}),
@@ -536,6 +596,8 @@ export default function PosPage() {
 
       const parts = [`${invoice.invoiceNumber} · ${money(invoice.totalAmount)}`];
       if (invoice.previousDuePaid > 0) parts.push(t("pos.dueClearedPart", { amount: money(invoice.previousDuePaid) }));
+      if (invoice.paymentMethod === "UDHARO" && invoice.dueAmount > 0)
+        parts.push(t("pos.udharoDuePart", { amount: money(invoice.dueAmount) }));
       if (invoice.refundValue > 0)
         parts.push(t("pos.refundedPart", { amount: money(invoice.refundValue), mode: invoice.refundMode === "CREDIT" ? t("pos.storeCredit") : t("pos.cash") }));
       show(`${t("pos.done")} — ${parts.join(" · ")}`, "success");
@@ -543,7 +605,10 @@ export default function PosPage() {
       queryClient.invalidateQueries({ queryKey: ["invoices"] });
       queryClient.invalidateQueries({ queryKey: queryKeys.customers });
       setCompletedSale({ id: invoice.id, invoiceNumber: invoice.invoiceNumber, totalAmount: invoice.totalAmount });
-      const paidCash = invoice.paymentMethod === "CASH" || (invoice.payments ?? []).some((x) => x.method === "CASH" && x.amount > 0);
+      const paidCash =
+        invoice.paymentMethod === "CASH" ||
+        (invoice.payments ?? []).some((x) => x.method === "CASH" && x.amount > 0) ||
+        (paymentMethod === "UDHARO" && udharoPaidMethod === "CASH" && (Number(udharoAmountPaid) || 0) > 0);
       dispatch({ type: "SUBMIT_SUCCEEDED" });
       // Soundbox-style confirmation: chime for every sale, spoken for non-cash.
       playPaymentConfirmation(`${money(invoice.totalAmount)}`, !paidCash);
@@ -583,7 +648,7 @@ export default function PosPage() {
       setIsCheckingOut(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quote.total, shop?.vatRegistered, gstin, buyerPan, buyerAddress, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
+  }, [quote.total, shop?.vatRegistered, gstin, buyerPan, buyerAddress, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, customer, collectTotal, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
 
   // Enter / Continue: advance exactly one step. Empty bill only shows the
   // scan-to-begin hint; invalid split blocks Step 3 -> 4 in place.
@@ -591,6 +656,10 @@ export default function PosPage() {
     const state = checkoutStateRef.current;
     if (state === "PAYMENT_METHOD" && paymentMethod === "SPLIT" && !splitValid) {
       show(t("pos.splitInvalid"), "error");
+      return;
+    }
+    if (state === "PAYMENT_METHOD" && paymentMethod === "UDHARO" && udharo && !udharo.valid) {
+      setReviewError(t(udharo.errors.includes("customerRequired") ? "pos.udharoNeedsCustomer" : "pos.udharoOverpaid"));
       return;
     }
     if (state === "PAYMENT_METHOD") {
@@ -605,7 +674,7 @@ export default function PosPage() {
       setEmptyHint(false);
       if (cart.length > 0) focusCartRow(activeCartIdx >= 0 ? activeCartIdx : 0);
     }
-  }, [canFinalize, paymentMethod, splitValid, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow]);
+  }, [canFinalize, paymentMethod, splitValid, udharo, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow]);
 
   // Backspace/Esc/Back button: back exactly one step, nothing cleared.
   const stepBack = useCallback(() => {
@@ -645,7 +714,7 @@ export default function PosPage() {
   });
 
   // Review keyboard: ENTER confirm once, BACKSPACE cancel (or edit review
-  // cash-entry digits first), ESC cancel, F2-F6 method, digits set cash
+  // cash-entry digits first), ESC cancel, F2-F7 method, digits set cash
   // received. Capture phase + preventDefault so Backspace/Enter can never
   // navigate the browser or activate a focused button behind the overlay.
   useEffect(() => {
@@ -668,7 +737,8 @@ export default function PosPage() {
         event.stopPropagation();
         const next = dispatch({ type: "BACKSPACE", editable, reviewEntryActive });
         if (next.action === "edit-entry") {
-          setAmountPaid((v) => {
+          const setEntry = paymentMethod === "UDHARO" ? setUdharoAmountPaid : setAmountPaid;
+          setEntry((v) => {
             const trimmed = v.slice(0, -1);
             if (!trimmed) setReviewEntryActive(false);
             return trimmed;
@@ -678,21 +748,18 @@ export default function PosPage() {
       } else if (event.key === "Escape") {
         event.preventDefault();
         dispatch({ type: "ESCAPE", hasCart: cart.length > 0 });
-      } else if (["F2", "F3", "F4", "F5", "F6"].includes(event.key)) {
+      } else if (PAYMENT_FKEYS.includes(event.key)) {
         event.preventDefault();
         if (paymentMethod !== "SPLIT") {
-          // F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card. Nepal methods
-          // only switch when the admin enabled them — otherwise no-op.
-          const next = tenderMethodForFKey(event.key, nepalMethods.map((c) => c.method));
-          if (next) {
-            setPaymentMethod(next);
-            if (next !== "CARD") setTerminalPaymentId(null);
-          }
+          // F2 Cash, F3 eSewa, F4 FonePay, F5 QR, F6 Card, F7 Udharo.
+          // Nepal methods only switch when enabled — otherwise no-op.
+          const next = paymentMethodForFKey(event.key, nepalMethods.map((c) => c.method));
+          if (next) selectPaymentMethod(next);
         }
-      } else if (/^[0-9.]$/.test(event.key) && paymentMethod === "CASH" && !editable) {
+      } else if (/^[0-9.]$/.test(event.key) && (paymentMethod === "CASH" || paymentMethod === "UDHARO") && !editable) {
         event.preventDefault();
         setReviewEntryActive(true);
-        setAmountPaid((v) => {
+        (paymentMethod === "UDHARO" ? setUdharoAmountPaid : setAmountPaid)((v) => {
           const base = reviewEntryActive ? v : "";
           if (event.key === "." && base.includes(".")) return base;
           return (base + event.key).slice(0, 12);
@@ -701,11 +768,11 @@ export default function PosPage() {
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [reviewVisible, reviewEntryActive, paymentMethod, nepalMethods, cart.length, canFinalize, confirmPayment, dispatch, focusSearch]);
+  }, [reviewVisible, reviewEntryActive, paymentMethod, nepalMethods, cart.length, canFinalize, confirmPayment, dispatch, focusSearch, selectPaymentMethod]);
 
   // Step 3 payment keyboard: ENTER advances to confirm review, ESC back to
   // cart, BACKSPACE back to cart when not editing digits (empty amount field
-  // or focus outside inputs), F2-F6 method. Capture phase so Enter can
+  // or focus outside inputs), F2-F7 method. Capture phase so Enter can
   // never activate a focused button behind the overlay instead.
   useEffect(() => {
     if (!paymentVisible) return;
@@ -728,39 +795,33 @@ export default function PosPage() {
           event.stopPropagation();
           stepBack();
         }
-      } else if (["F2", "F3", "F4", "F5", "F6"].includes(event.key)) {
+      } else if (PAYMENT_FKEYS.includes(event.key)) {
         event.preventDefault();
         if (paymentMethod !== "SPLIT") {
-          const next = tenderMethodForFKey(event.key, nepalMethods.map((c) => c.method));
-          if (next) {
-            setPaymentMethod(next);
-            if (next !== "CARD") setTerminalPaymentId(null);
-          }
+          const next = paymentMethodForFKey(event.key, nepalMethods.map((c) => c.method));
+          if (next) selectPaymentMethod(next);
         }
       }
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [paymentVisible, advanceCheckout, stepBack, paymentMethod, nepalMethods]);
+  }, [paymentVisible, advanceCheckout, stepBack, paymentMethod, nepalMethods, selectPaymentMethod]);
 
-  // F2-F6 tender shortcuts on the main POS screen too (the review overlay
+  // F2-F7 payment shortcuts on the main POS screen too (the review overlay
   // has its own handler above): F2 Cash, F3 eSewa, F4 FonePay, F5 QR,
-  // F6 Card; disabled Nepal methods no-op. Modals own the keyboard.
+  // F6 Card, F7 Udharo; disabled Nepal methods no-op. Modals own the keyboard.
   useEffect(() => {
     if (reviewVisible || paymentVisible || cameraScannerOpen || variantFor || serialFor || displayLinkOpen) return;
     function onKey(event: KeyboardEvent) {
-      if (!["F2", "F3", "F4", "F5", "F6"].includes(event.key)) return;
+      if (!PAYMENT_FKEYS.includes(event.key)) return;
       event.preventDefault();
       if (paymentMethod === "SPLIT") return;
-      const next = tenderMethodForFKey(event.key, nepalMethods.map((c) => c.method));
-      if (next) {
-        setPaymentMethod(next);
-        if (next !== "CARD") setTerminalPaymentId(null);
-      }
+      const next = paymentMethodForFKey(event.key, nepalMethods.map((c) => c.method));
+      if (next) selectPaymentMethod(next, { focusCustomer: true });
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [reviewVisible, paymentVisible, cameraScannerOpen, variantFor, serialFor, displayLinkOpen, paymentMethod, nepalMethods]);
+  }, [reviewVisible, paymentVisible, cameraScannerOpen, variantFor, serialFor, displayLinkOpen, paymentMethod, nepalMethods, selectPaymentMethod]);
 
   // Cart draft: restore once on load, then persist every change (24h TTL in
   // lib/cartDraft). Cleared on successful sale via resetSale.
@@ -778,6 +839,8 @@ export default function PosPage() {
       setDiscountValue(draft.discountValue);
       setPaymentMethod(draft.paymentMethod);
       setAmountPaid(draft.amountPaid);
+      setUdharoAmountPaid(draft.udharoAmountPaid ?? "");
+      setUdharoPaidMethod(draft.udharoPaidMethod ?? "CASH");
       if (draft.payments.length)
         setSplitAmounts({
           CASH: String(draft.payments.find((x) => x.method === "CASH")?.amount ?? ""),
@@ -847,14 +910,14 @@ export default function PosPage() {
     if (!draftReadyRef.current) return;
     const input = {
       cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin, buyerPan, buyerAddress,
-      discountType, discountValue, paymentMethod, amountPaid,
+      discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod,
       payments: splitPayments ?? [], returnLines, pointsRedeemed, useCredit, refundMode,
       checkoutKey: checkoutKeyState?.key ?? null,
       checkoutFingerprint: checkoutKeyState?.fingerprint ?? null,
     };
     if (hasDraftContent({ ...input, version: 1, savedAt: Date.now() } as never)) saveCartDraft(input);
     else clearCartDraft();
-  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, discountType, discountValue, paymentMethod, amountPaid, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode, checkoutKeyState]);
+  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode, checkoutKeyState]);
 
   // Customer search by name or phone (autofill; walk-in stays the default).
   const customerQuery = useDebouncedValue((customerPhone || customerName).trim(), 250);
@@ -1098,8 +1161,17 @@ export default function PosPage() {
           itemCount={cart.reduce((n, i) => n + i.quantity, 0)}
           customerName={customerName}
           paymentMethod={paymentMethod}
-          onPaymentMethod={(m) => { setPaymentMethod(m); if (m !== "CARD") setTerminalPaymentId(null); }}
+          onPaymentMethod={(m) => selectPaymentMethod(m)}
           tenderMethods={tenderMethods}
+          hasCustomer={Boolean(customer)}
+          existingDue={existingDue}
+          creditLimit={customer?.creditLimit}
+          creditDueDays={customer?.creditDueDays}
+          udharoAmountPaid={udharoAmountPaid}
+          onUdharoAmountPaid={setUdharoAmountPaid}
+          udharoPaidMethod={udharoPaidMethod}
+          onUdharoPaidMethod={setUdharoPaidMethod}
+          onAddCustomer={() => { stepBack(); focusCustomerPicker(); }}
           nepalMethods={nepalMethods}
           amountPaid={amountPaid}
           onAmountPaid={setAmountPaid}
@@ -1147,8 +1219,14 @@ export default function PosPage() {
           itemCount={cart.reduce((n, i) => n + i.quantity, 0)}
           customerName={customerName}
           paymentMethod={paymentMethod}
-          onPaymentMethod={(m) => { setPaymentMethod(m); if (m !== "CARD") setTerminalPaymentId(null); }}
+          onPaymentMethod={(m) => selectPaymentMethod(m)}
           amountPaid={amountPaid}
+          hasCustomer={Boolean(customer)}
+          existingDue={existingDue}
+          creditLimit={customer?.creditLimit}
+          creditDueDays={customer?.creditDueDays}
+          udharoAmountPaid={udharoAmountPaid}
+          udharoPaidMethod={udharoPaidMethod}
           changeDue={changeDue}
           shortNow={shortNow}
           split={splitPayments && splitPayments.length > 0 ? splitPayments : null}
@@ -1692,6 +1770,12 @@ export default function PosPage() {
                   : t("pos.shortNoCustomer", { amount: money(shortNow) })}
               </p>
             )}
+            {paymentMethod === "UDHARO" && dueNow > 0 && (
+              <p className="rounded-lg bg-warning/10 px-3 py-2 text-xs font-medium text-warning">
+                {t("pos.udharoDue")}: {money(dueNow)}
+                {customer ? ` · ${customer.name}` : ""}
+              </p>
+            )}
             {shop?.loyaltyEnabled && customer && quote.pointsEarned > 0 && (
               <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
             )}
@@ -1724,6 +1808,7 @@ export default function PosPage() {
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <Field
+                  ref={customerPhoneRef}
                   label={t("pos.phone")}
                   value={customerPhone}
                   onChange={(e) => {
@@ -1937,27 +2022,43 @@ export default function PosPage() {
           onToggle={() => toggleCheckoutSection("payment")}
         >
             <div ref={paymentGroupNavRef} onKeyDown={paymentGroupNavKeyDown} role="group" aria-label={t("pos.payment")} className="flex flex-wrap gap-2">
-              {([...tenderMethods, "SPLIT"] as PaymentMethod[]).map((m) => (
+              {paymentMethodsFor(nepalMethods.map((c) => c.method)).map((m) => (
                 <button
                   key={m}
                   type="button"
                   aria-pressed={paymentMethod === m}
-                  onClick={() => {
-                    setPaymentMethod(m);
-                    if (m !== "CARD") setTerminalPaymentId(null);
-                  }}
-                  className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
+                  onClick={() => selectPaymentMethod(m, { focusCustomer: true })}
+                  className={`${m === "UDHARO" ? "easy-big px-4 py-3 text-base font-bold " : "px-3 py-2 text-sm font-medium "}flex items-center gap-1.5 rounded-lg border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                     paymentMethod === m
                       ? "border-brand bg-brand text-brand-foreground"
                       : "border-border text-foreground/70 hover:bg-surface-muted"
                   }`}
                 >
                   {m === "SPLIT" ? t("pos.splitPayment") : methodLabel(m)}
+                  {METHOD_FKEY[m] && <kbd className="text-[10px] opacity-60">{METHOD_FKEY[m]}</kbd>}
                 </button>
               ))}
             </div>
             {selectedNepal && collectTotal > 0 && (
               <NepalQrPanel config={selectedNepal} amountLabel={money(collectTotal)} />
+            )}
+            {paymentMethod === "UDHARO" && (
+              <UdharoPanel
+                money={money}
+                collectTotal={collectTotal}
+                hasCustomer={Boolean(customer)}
+                customerName={customerName}
+                existingDue={existingDue}
+                creditLimit={customer?.creditLimit}
+                creditDueDays={customer?.creditDueDays}
+                amountPaid={udharoAmountPaid}
+                onAmountPaid={setUdharoAmountPaid}
+                paidMethod={udharoPaidMethod}
+                onPaidMethod={setUdharoPaidMethod}
+                tenderMethods={tenderMethods}
+                methodLabel={methodLabel}
+                onAddCustomer={focusCustomerPicker}
+              />
             )}
             {paymentMethod === "CARD" &&
               showTerminalWidget({

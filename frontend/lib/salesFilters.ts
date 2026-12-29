@@ -7,7 +7,7 @@ export interface SalesFilterState {
   customer: string;
   cashier: string;
   product: string;
-  payment: string; // "" | CASH | CARD | ESEWA | FONEPAY | QR | SPLIT
+  payment: string; // "" | CASH | CARD | ESEWA | FONEPAY | QR | SPLIT | UDHARO
   status: string; // "" | COMPLETED | CANCELLED
   from: string; // yyyy-mm-dd
   to: string;

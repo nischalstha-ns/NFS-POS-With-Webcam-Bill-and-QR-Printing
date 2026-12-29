@@ -5,16 +5,17 @@
 // (owned by the POS page + checkoutMachine): ENTER confirms once, BACKSPACE
 // steps back to payment (Step 3) with everything preserved, digits type the cash received amount
 // (Backspace then edits those digits first), F2 Cash, F3 eSewa, F4 FonePay,
-// F5 QR (Nepal methods only when the admin enabled them), F6 Card.
+// F5 QR (Nepal methods only when the admin enabled them), F6 Card, F7 Udharo.
 // Buttons mirror every key for touch/mouse cashiers.
 
 
-import { Banknote, CreditCard, QrCode, Undo2, CheckCircle2 } from "lucide-react";
+import { Banknote, CreditCard, NotebookPen, QrCode, Undo2, CheckCircle2 } from "lucide-react";
 import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodKey } from "@/lib/enumLabels";
 import { isNepalMethod, TENDER_FKEY, type NepalPaymentConfig } from "@/lib/nepalPayments";
 import { NepalQrPanel } from "./NepalQrPanel";
-import type { PaymentMethod } from "@/lib/types";
+import type { PaymentMethod, TenderMethod } from "@/lib/types";
+import { udharoDueDate, udharoState } from "@/lib/udharo";
 import { useFocusTrap } from "@/hooks/useKeyboard";
 
 export interface PaymentReviewProps {
@@ -42,6 +43,13 @@ export interface PaymentReviewProps {
   changeDue: number;
   shortNow: number;
   split: { method: PaymentMethod; amount: number }[] | null;
+  /** Udharo (F7): paid-now part + its tender; due is derived. */
+  hasCustomer: boolean;
+  existingDue: number;
+  creditLimit?: number | null;
+  creditDueDays?: number | null;
+  udharoAmountPaid: string;
+  udharoPaidMethod: TenderMethod;
   /** Enabled Nepal methods (eSewa/FonePay/QR) with merchant QR config. */
   nepalMethods: NepalPaymentConfig[];
   processing: boolean;
@@ -51,7 +59,7 @@ export interface PaymentReviewProps {
 }
 
 export function PaymentReview(p: PaymentReviewProps) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   // Move focus into the dialog so screen readers announce it and Enter /
   // Backspace land here; Tab is trapped inside. Escape/Enter/Backspace stay
   // owned by the POS state machine (escape: false) and the page restores
@@ -73,6 +81,17 @@ export function PaymentReview(p: PaymentReviewProps) {
   const selectedNepal = !refunding && !p.split && isNepalMethod(p.paymentMethod)
     ? nepalByMethod.get(p.paymentMethod)
     : undefined;
+  const udharo =
+    !refunding && !p.split && p.paymentMethod === "UDHARO"
+      ? udharoState({
+          collectTotal: p.collectTotal,
+          amountPaid: p.udharoAmountPaid,
+          hasCustomer: p.hasCustomer,
+          existingDue: p.existingDue,
+          creditLimit: p.creditLimit,
+        })
+      : null;
+  const udharoDue = udharo ? udharoDueDate(p.creditDueDays) : null;
   const splitNepal = !refunding && p.split
     ? p.split.flatMap((s) => {
         const c = isNepalMethod(s.method) ? nepalByMethod.get(s.method) : undefined;
@@ -137,11 +156,53 @@ export function PaymentReview(p: PaymentReviewProps) {
               {p.changeDue > 0 && <Row label={t("pos.change")} value={p.money(p.changeDue)} strong />}
             </>
           )}
+          {udharo && (
+            <>
+              <Row label={t("pos.customerLabel")} value={p.customerName || "—"} strong />
+              <Row
+                label={t("pos.udharoPaidNow")}
+                value={
+                  udharo.paidNow > 0
+                    ? `${p.money(udharo.paidNow)} · ${methodLabel(p.udharoPaidMethod)}`
+                    : p.money(0)
+                }
+              />
+              <Row label={t("pos.udharoDue")} value={p.money(udharo.due)} strong />
+              {udharoDue && (
+                <Row
+                  label={t("credit.colDueDate")}
+                  value={udharoDue.date.toLocaleDateString(language, {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                />
+              )}
+            </>
+          )}
         </dl>
 
         {!refunding && p.shortNow > 0 && (
           <p className="mx-auto w-full max-w-md rounded-lg bg-warning/10 px-4 py-2.5 text-center text-sm font-medium text-warning">
             {t("pos.insufficientCash", { amount: p.money(p.shortNow) })}
+          </p>
+        )}
+        {udharo && !p.hasCustomer && (
+          <p role="alert" className="mx-auto w-full max-w-md rounded-lg bg-warning/10 px-4 py-2.5 text-center text-sm font-medium text-warning">
+            {t("pos.udharoNeedsCustomer")}
+          </p>
+        )}
+        {udharo && udharo.errors.includes("overpaid") && (
+          <p role="alert" className="mx-auto w-full max-w-md rounded-lg bg-danger/10 px-4 py-2.5 text-center text-sm font-medium text-danger">
+            {t("pos.udharoOverpaid")}
+          </p>
+        )}
+        {udharo && udharo.overLimitBy > 0 && (
+          <p role="alert" className="mx-auto w-full max-w-md rounded-lg bg-warning/10 px-4 py-2.5 text-center text-sm font-medium text-warning">
+            {t("pos.udharoOverLimit", {
+              projected: p.money(udharo.projectedDue),
+              limit: p.money(p.creditLimit ?? 0),
+            })}
           </p>
         )}
         {!refunding && p.paymentMethod === "CARD" && !p.split && (
@@ -172,6 +233,7 @@ export function PaymentReview(p: PaymentReviewProps) {
                   (c) => [c.method, QrCode, TENDER_FKEY[c.method]] as [PaymentMethod, typeof Banknote, string]
                 ),
                 ["CARD", CreditCard, TENDER_FKEY.CARD],
+                ["UDHARO", NotebookPen, "F7"],
               ] as [PaymentMethod, typeof Banknote, string][]
             ).map(([m, Icon, fkey]) => (
               <button
@@ -179,7 +241,7 @@ export function PaymentReview(p: PaymentReviewProps) {
                 type="button"
                 onClick={() => p.onPaymentMethod(m)}
                 aria-pressed={p.paymentMethod === m}
-                className={`flex min-w-28 flex-1 items-center justify-center gap-2 rounded-xl border px-3 py-3 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
+                className={`${m === "UDHARO" ? "easy-big min-w-36 px-4 py-4 text-base " : "min-w-28 px-3 py-3 text-sm "}flex flex-1 items-center justify-center gap-2 rounded-xl border font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 ${
                   p.paymentMethod === m
                     ? "border-brand bg-brand text-brand-foreground"
                     : "border-border text-foreground/70 hover:bg-surface-muted"

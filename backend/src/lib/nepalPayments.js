@@ -27,6 +27,17 @@ const isNepalMethod = (method) => NEPAL_METHOD_SET.has(method);
 // label below, which keeps those records readable.
 const TENDER_METHODS = ['CASH', 'CARD', 'ESEWA', 'FONEPAY', 'QR'];
 
+// UDHARO (credit / buy-now-pay-later) is an explicit POS checkout choice,
+// but it is NOT a tender: no money is received for the due portion, so it
+// must never appear in split allocations, refunds, external/MCP bills or
+// order hand-over (all of which take TENDER_METHODS), and day-end/report
+// collected totals must never count it as cash/card/etc. An udharo invoice
+// stores paymentMethod='UDHARO'; any portion paid now is recorded as an
+// InvoicePayment row under its real tender (checkout's udharoPaidMethod).
+const UDHARO_METHOD = 'UDHARO';
+const CHECKOUT_PAYMENT_METHODS = [...TENDER_METHODS, UDHARO_METHOD];
+const isUdharoMethod = (method) => method === UDHARO_METHOD;
+
 // Human label for receipts/PDFs (stored values stay uppercase codes).
 const METHOD_LABELS = {
   CASH: 'Cash',
@@ -36,6 +47,7 @@ const METHOD_LABELS = {
   FONEPAY: 'FonePay',
   QR: 'QR Payment',
   SPLIT: 'Split',
+  UDHARO: 'Udharo',
   CREDIT: 'Store Credit',
   DUE_ADJUST: 'Due Adjust',
 };
@@ -79,6 +91,9 @@ function assertNepalMethodsEnabled(settings, methods) {
 module.exports = {
   NEPAL_METHODS,
   TENDER_METHODS,
+  UDHARO_METHOD,
+  CHECKOUT_PAYMENT_METHODS,
+  isUdharoMethod,
   isNepalMethod,
   paymentMethodLabel,
   nepalPaymentConfig,

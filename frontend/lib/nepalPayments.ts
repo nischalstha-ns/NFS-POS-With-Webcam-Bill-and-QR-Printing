@@ -4,7 +4,7 @@
 // never auto-confirmed). Mirrors backend/src/lib/nepalPayments.js: config
 // lives as prefixed columns on ShopSettings.
 
-import type { NepalMethod, ShopSettings, TenderMethod } from "./types";
+import type { NepalMethod, PaymentMethod, ShopSettings, TenderMethod } from "./types";
 
 export interface NepalPaymentConfig {
   method: NepalMethod;
@@ -51,6 +51,35 @@ export const NEPAL_FKEY: Record<NepalMethod, string> = {
 /** Tender methods POS may offer for a new sale (SPLIT is added by the UI). */
 export function tenderMethodsFor(enabledNepal: readonly NepalMethod[]): TenderMethod[] {
   return ["CASH", "CARD", ...enabledNepal];
+}
+
+/** Udharo (उधारो) credit sale shortcut. F7 was free (F2-F6 are tenders). */
+export const UDHARO_FKEY = "F7";
+
+/** Shortcut per selectable payment method (SPLIT has none — arrows/click). */
+export const METHOD_FKEY: Partial<Record<PaymentMethod, string>> = {
+  ...TENDER_FKEY,
+  UDHARO: UDHARO_FKEY,
+};
+
+/** Every F-key the POS payment handlers listen for. */
+export const PAYMENT_FKEYS: readonly string[] = ["F2", "F3", "F4", "F5", "F6", UDHARO_FKEY];
+
+/** All payment methods POS offers for a new sale, in button order. */
+export function paymentMethodsFor(enabledNepal: readonly NepalMethod[]): PaymentMethod[] {
+  return [...tenderMethodsFor(enabledNepal), "UDHARO", "SPLIT"];
+}
+
+/**
+ * Resolve an F-key to any payment method (tenders + F7 Udharo), or
+ * undefined for a no-op (unknown key / disabled Nepal method).
+ */
+export function paymentMethodForFKey(
+  key: string,
+  enabledNepal: readonly NepalMethod[]
+): PaymentMethod | undefined {
+  if (key === UDHARO_FKEY) return "UDHARO";
+  return tenderMethodForFKey(key, enabledNepal);
 }
 
 /**

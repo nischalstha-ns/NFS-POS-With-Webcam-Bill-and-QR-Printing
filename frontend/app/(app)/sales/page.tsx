@@ -102,7 +102,7 @@ export default function SalesPage() {
               {tx(t, "sales.filterPayment", "Payment")}
               <select value={filters.payment} onChange={(e) => setFilter("payment", e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm">
                 <option value="">{tx(t, "sales.filterAny", "Any")}</option>
-                {["CASH", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT"].map((m) => (
+                {["CASH", "CARD", "ESEWA", "FONEPAY", "QR", "UDHARO", "SPLIT"].map((m) => (
                   <option key={m} value={m}>{paymentMethodLabel(t, m)}</option>
                 ))}
               </select>

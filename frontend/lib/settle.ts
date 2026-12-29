@@ -47,6 +47,8 @@ export interface SettleResult {
   /** Collect total not yet covered by applied allocations (0 when covered;
    *  outside split mode this is the whole collectTotal). */
   splitRemaining: number;
+  /** UDHARO only: unpaid part that stays as the customer's due. */
+  dueNow: number;
 }
 
 const SPLIT_METHODS = new Set(["CASH", "CARD", "ESEWA", "FONEPAY", "QR"]);
@@ -96,14 +98,22 @@ export function settleBill(i: SettleInput): SettleResult {
 
   // Tendered cash: the cash allocation in split mode (ignored on a refund
   // bill), else the typed amount for CASH, else paid-in-full for CARD/Nepal.
-  // In split mode the whole allocation sum joins the pool, not just cash.
+  // UDHARO tenders only the optional paid-now part (capped at what is owed:
+  // overpaying an udharo bill is a validation error, never change). In
+  // split mode the whole allocation sum joins the pool, not just cash.
   const tenderedCash = splitMode
     ? grossRefund > 0
       ? 0
       : cashAlloc
     : i.paymentMethod === "CASH"
       ? Number(i.amountPaid) || 0
-      : payable + i.dueToClear;
+      : i.paymentMethod === "UDHARO"
+        ? Math.min(Math.max(0, Number(i.amountPaid) || 0), collectTotal)
+        : payable + i.dueToClear;
+  const dueNow =
+    i.paymentMethod === "UDHARO" && grossRefund === 0
+      ? round2(Math.max(0, collectTotal - tenderedCash))
+      : 0;
   const pool = round2((splitMode && grossRefund === 0 ? splitTotal : tenderedCash) + grossRefund);
   const amountAppliedToGoods = round2(Math.min(pool, payable));
   const afterGoods = round2(Math.max(0, pool - amountAppliedToGoods));
@@ -115,6 +125,7 @@ export function settleBill(i: SettleInput): SettleResult {
   const changeDue = grossRefund > 0 || (splitMode && !splitValid) ? 0 : leftover;
   const refundValue = grossRefund > 0 ? leftover : 0;
 
+  // UDHARO's unpaid part is intentional due (dueNow), not "short cash".
   const shortNow = splitMode
     ? grossRefund === 0
       ? splitRemaining
@@ -138,5 +149,6 @@ export function settleBill(i: SettleInput): SettleResult {
     splitValid,
     splitTotal,
     splitRemaining,
+    dueNow,
   };
 }

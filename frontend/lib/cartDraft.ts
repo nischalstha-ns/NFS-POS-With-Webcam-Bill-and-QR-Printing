@@ -45,6 +45,10 @@ export interface CartDraft {
   discountValue: number;
   paymentMethod: PaymentMethod;
   amountPaid: string;
+  /** UDHARO part paid now, as typed; empty = full udharo. */
+  udharoAmountPaid: string;
+  /** Tender for the udharo paid-now part. */
+  udharoPaidMethod: TenderMethod;
   /** Split allocations; empty unless paymentMethod is SPLIT. */
   payments: DraftSplitPayment[];
   returnLines: DraftReturnLine[];
@@ -113,10 +117,12 @@ function normalize(input: CartDraftInput, savedAt: number): CartDraft {
     // Legacy drafts may carry paymentMethod "UPI": it is no longer a tender
     // method, so it migrates to CASH. Legacy UPI split allocations are
     // dropped below (the rest of the split survives).
-    paymentMethod: (["CASH", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT"] as const).includes(input.paymentMethod as PaymentMethod)
+    paymentMethod: (["CASH", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT", "UDHARO"] as const).includes(input.paymentMethod as PaymentMethod)
       ? (input.paymentMethod as PaymentMethod)
       : "CASH",
     amountPaid: input.amountPaid == null ? "" : String(input.amountPaid),
+    udharoAmountPaid: input.udharoAmountPaid == null ? "" : String(input.udharoAmountPaid),
+    udharoPaidMethod: isTenderMethod(input.udharoPaidMethod) ? input.udharoPaidMethod : "CASH",
     payments: Array.isArray(input.payments)
       ? input.payments.filter(
           (p) => isRecord(p) && isTenderMethod(p.method) && isFiniteNumber(p.amount) && p.amount >= 0
@@ -199,6 +205,11 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
       discountValue: isFiniteNumber(value.discountValue) ? value.discountValue : 0,
       paymentMethod: value.paymentMethod as PaymentMethod,
       amountPaid: typeof value.amountPaid === "string" || isFiniteNumber(value.amountPaid) ? value.amountPaid : "",
+      udharoAmountPaid:
+        typeof value.udharoAmountPaid === "string" || isFiniteNumber(value.udharoAmountPaid)
+          ? String(value.udharoAmountPaid)
+          : "",
+      udharoPaidMethod: isTenderMethod(value.udharoPaidMethod) ? value.udharoPaidMethod : "CASH",
       payments,
       returnLines,
       pointsRedeemed: isFiniteNumber(value.pointsRedeemed) ? value.pointsRedeemed : 0,
@@ -223,6 +234,7 @@ export function hasDraftContent(draft: CartDraft | null | undefined): boolean {
     draft.customerPhone.trim() !== "" ||
     draft.discountValue > 0 ||
     draft.amountPaid !== "" ||
+    draft.paymentMethod === "UDHARO" ||
     draft.payments.length > 0 ||
     draft.pointsRedeemed > 0
   );
