@@ -12,6 +12,10 @@ import { queryKeys } from "@/lib/queryKeys";
 import type { Customer } from "@/lib/types";
 import { useTranslation } from "@/components/I18nProvider";
 import { parseCreditLimit } from "@/lib/credit";
+import { EntityAvatar, customerPhotoSrc } from "@/components/EntityAvatar";
+import { ProductImageField } from "@/components/ProductImageField";
+import { useMe } from "@/hooks/useAuth";
+import { descriptorFromPhoto, FaceModelMissingError } from "@/lib/faceRecognition";
 import {
   normalizeCustomerHistory,
   tx,
@@ -46,6 +50,13 @@ export function CustomerEditModal({
   const [creditLimit, setCreditLimit] = useState(customer.creditLimit == null ? "" : String(customer.creditLimit));
   const [creditDueDays, setCreditDueDays] = useState(customer.creditDueDays == null ? "" : String(customer.creditDueDays));
   const [errors, setErrors] = useState<ReturnType<typeof validateCustomerEdit>>({});
+  const { data: me } = useMe();
+  const canPhoto = me?.role === "admin" || me?.role === "manager";
+  // undefined = unchanged, string = new photo, null = removed
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined);
+  const [faceConsent, setFaceConsent] = useState(false);
+  const [faceBusy, setFaceBusy] = useState(false);
+  const [faceEnrolled, setFaceEnrolled] = useState(Boolean(customer.faceEnrolled));
 
   const save = useMutation({
     mutationFn: () =>
@@ -55,6 +66,7 @@ export function CustomerEditModal({
         address: address.trim(),
         creditLimit: parseCreditLimit(creditLimit) ?? null,
         creditDueDays: creditDueDays.trim() === "" ? null : Number(creditDueDays),
+        ...(photo !== undefined ? { image: photo } : {}),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.customers });
@@ -132,6 +144,82 @@ export function CustomerEditModal({
           onChange={(e) => setCreditDueDays(e.target.value)}
           className="min-h-12 text-base"
         />
+        {canPhoto ? (
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-foreground">{tx(t, "entityPhoto.customer", "Customer photo (optional)")}</p>
+            <ProductImageField src={photo !== undefined ? photo : customerPhotoSrc(customer.imageFile)} onChange={setPhoto} />
+          </div>
+        ) : (
+          <div className="flex items-center gap-3">
+            <EntityAvatar name={customer.name} src={customerPhotoSrc(customer.imageFile)} size={48} />
+            <p className="text-sm text-foreground-muted">{tx(t, "entityPhoto.managerOnly", "Only manager or admin can change the photo.")}</p>
+          </div>
+        )}
+        {canPhoto && (
+          <div className="rounded-xl border border-border p-3">
+            <p className="text-sm font-semibold text-foreground">{tx(t, "face.enrollTitle", "Face recognition (offline)")}</p>
+            <p className="mt-1 text-sm text-foreground-muted">
+              {faceEnrolled
+                ? tx(t, "face.enrolled", "Enrolled — POS can recognize this customer. Deleting the photo also deletes face data.")
+                : tx(t, "face.enrollHint", "Enroll from the photo above so POS can recognize this customer by camera. Face data stays on this shop computer, encrypted.")}
+            </p>
+            {!faceEnrolled && (
+              <label className="mt-2 flex items-start gap-2 text-sm text-foreground">
+                <input type="checkbox" checked={faceConsent} onChange={(e) => setFaceConsent(e.target.checked)} className="mt-1 h-4 w-4" />
+                {tx(t, "face.consent", "Customer agreed to face recognition")}
+              </label>
+            )}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {!faceEnrolled ? (
+                <Button type="button" variant="secondary" disabled={!faceConsent || faceBusy || (!photo && !customer.imageFile)}
+                  onClick={async () => {
+                    setFaceBusy(true);
+                    try {
+                      let dataUrl = photo ?? null;
+                      if (!dataUrl && customer.imageFile) {
+                        const blob = await (await fetch(customerPhotoSrc(customer.imageFile) as string)).blob();
+                        dataUrl = await new Promise<string>((resolve, reject) => {
+                          const r = new FileReader();
+                          r.onload = () => resolve(String(r.result));
+                          r.onerror = () => reject(new Error("photo"));
+                          r.readAsDataURL(blob);
+                        });
+                      }
+                      if (!dataUrl) throw new Error(tx(t, "face.needPhoto", "Add a clear front photo first."));
+                      const descriptor = await descriptorFromPhoto(dataUrl);
+                      if (!descriptor) throw new Error(tx(t, "face.noFaceInPhoto", "No single clear face found in that photo — take a front-facing photo and try again."));
+                      await api.post(`/customers/${customer.id}/face-enroll`, { descriptor, consent: true });
+                      setFaceEnrolled(true);
+                      qc.invalidateQueries({ queryKey: queryKeys.customers });
+                      show(tx(t, "face.enrollDone", "Face enrolled."), "success");
+                    } catch (err) {
+                      show(err instanceof FaceModelMissingError
+                        ? tx(t, "face.missingHint", "On the shop computer run scripts/download-face-models.sh once (internet needed that one time), then restart. Recognition then works fully offline.")
+                        : describeApiError(err, err instanceof Error ? err.message : tx(t, "face.enrollFailed", "Could not enroll face.")), "error");
+                    } finally { setFaceBusy(false); }
+                  }}>
+                  {faceBusy ? tx(t, "face.enrolling", "Enrolling…") : tx(t, "face.enrollButton", "Enroll face")}
+                </Button>
+              ) : (
+                <Button type="button" variant="secondary" disabled={faceBusy}
+                  onClick={async () => {
+                    if (!window.confirm(tx(t, "face.deleteConfirm", "Delete face recognition data for this customer?"))) return;
+                    setFaceBusy(true);
+                    try {
+                      await api.delete(`/customers/${customer.id}/face-enroll`);
+                      setFaceEnrolled(false);
+                      qc.invalidateQueries({ queryKey: queryKeys.customers });
+                      show(tx(t, "face.deleted", "Face data deleted."), "success");
+                    } catch (err) {
+                      show(describeApiError(err, tx(t, "face.deleteFailed", "Could not delete face data.")), "error");
+                    } finally { setFaceBusy(false); }
+                  }}>
+                  {tx(t, "face.deleteButton", "Delete face data")}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" className="min-h-12 flex-1 text-base" disabled={save.isPending}>
             {save.isPending
@@ -174,13 +262,16 @@ export function CustomerHistoryDrawer({
       variant="drawer"
       onClose={onClose}
     >
-      <p className="mb-4 text-sm text-foreground-muted">
+      <div className="mb-4 flex items-center gap-3">
+        <EntityAvatar name={customer.name} src={customerPhotoSrc(customer.imageFile)} size={48} />
+        <p className="text-sm text-foreground-muted">
         {customer.phone}
         {customer.address ? ` · ${customer.address}` : ""}
         {customer.totalDue >= 0.01
           ? ` · ${tx(t, "customers.history.dueNow", "Due now: {amount}", { amount: money(customer.totalDue) })}`
           : ""}
-      </p>
+        </p>
+      </div>
 
       {isLoading ? (
         <p className="py-8 text-center text-sm text-foreground-muted">

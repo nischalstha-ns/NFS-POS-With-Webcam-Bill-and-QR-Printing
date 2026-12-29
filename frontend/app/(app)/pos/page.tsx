@@ -51,6 +51,9 @@ import { UdharoPanel } from "@/components/pos/UdharoPanel";
 import { decideUdharoContinue, udharoState } from "@/lib/udharo";
 import { displayStock, exactCodeMatch } from "@/lib/posGrid";
 import { NepalQrPanel } from "@/components/pos/NepalQrPanel";
+import { EntityAvatar, customerPhotoSrc } from "@/components/EntityAvatar";
+import { ProductImageField } from "@/components/ProductImageField";
+import { FaceRecognizeModal } from "@/components/pos/FaceRecognizeModal";
 import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant, TenderMethod } from "@/lib/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useRovingNavigation } from "@/hooks/useKeyboard";
@@ -86,6 +89,9 @@ export default function PosPage() {
 
   const [cart, setCart] = useState<CartItem[]>([]);
   const [customer, setCustomer] = useState<Customer | null>(null);
+  // Optional photo for a NEW customer typed at POS (saved on creation).
+  const [customerPhoto, setCustomerPhoto] = useState<string | null>(null);
+  const [faceOpen, setFaceOpen] = useState(false);
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
   const [duePaid, setDuePaid] = useState("");
@@ -413,6 +419,7 @@ export default function PosPage() {
     setCustomer(null);
     setCustomerName("");
     setCustomerPhone("");
+    setCustomerPhoto(null);
     setDuePaid("");
     setReturnLines([]);
     setRefundMode("CASH");
@@ -541,6 +548,7 @@ export default function PosPage() {
           ...(gstin.trim() ? { customerGstin: gstin.trim().toUpperCase() } : {}),
           ...(buyerPan.trim() ? { customerPan: buyerPan.trim() } : {}),
           ...(buyerAddress.trim() ? { customerAddress: buyerAddress.trim() } : {}),
+          ...(!customer && customerPhoto ? { customerImage: customerPhoto } : {}),
           ...(billNote.trim() ? { note: billNote.trim().slice(0, 500) } : {}),
           ...(payCurrency && fxRate ? { payCurrency } : {}),
           ...(terminalPaymentId ? { terminalPaymentId } : {}),
@@ -1335,6 +1343,21 @@ export default function PosPage() {
         />
       )}
       {displayLinkOpen && <CustomerDisplayLink onClose={() => { setDisplayLinkOpen(false); focusSearch(); }} />}
+      {faceOpen && (
+        <FaceRecognizeModal
+          money={money}
+          onClose={() => setFaceOpen(false)}
+          onConfirm={(c) => {
+            setCustomer(c);
+            setCustomerName(c.name);
+            setCustomerPhone(c.phone);
+            if (c.panNumber) setBuyerPan(c.panNumber);
+            if (c.address) setBuyerAddress(c.address);
+            setDuePaid("");
+            show(t("pos.pointsToast", { name: c.name, points: c.loyaltyPoints }), "success");
+          }}
+        />
+      )}
       {mobileScannerOpen && <MobileScannerPanel onClose={() => { setMobileScannerOpen(false); focusSearch(); }} />}
       {/* Paired phones scan straight into this cart (WebSocket, polling fallback). */}
       <MobileScannerListener
@@ -1798,6 +1821,9 @@ export default function PosPage() {
           open={layout.sections.customer}
           onToggle={() => toggleCheckoutSection("customer")}
         >
+            <Button type="button" variant="secondary" className="w-full" onClick={() => setFaceOpen(true)}>
+              {tx(t, "face.recognizeButton", "Recognize customer (camera)")}
+            </Button>
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <Field
@@ -1844,20 +1870,29 @@ export default function PosPage() {
                     }}
                     className="flex w-full items-center justify-between gap-2 border-b border-border px-3 py-2 text-left text-sm last:border-b-0 hover:bg-surface-muted focus-visible:bg-brand-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand"
                   >
-                    <span className="min-w-0 truncate font-medium text-foreground">{c.name}</span>
+                    <span className="flex min-w-0 items-center gap-2"><EntityAvatar name={c.name} src={customerPhotoSrc(c.imageFile)} size={28} /><span className="truncate font-medium text-foreground">{c.name}</span></span>
                     <span className="shrink-0 text-xs text-foreground/50">{c.phone}</span>
                   </button>
                 ))}
               </div>
             )}
             {customer && (
-              <p className="text-xs text-foreground/60">
+              <div className="flex items-center gap-2.5">
+                <EntityAvatar name={customer.name} src={customerPhotoSrc(customer.imageFile)} size={40} />
+                <p className="text-xs text-foreground/60">
                 {t("pos.visitsDueCredit", {
                   visits: customer.visits,
                   due: money(customer.totalDue),
                   credit: money(customer.creditBalance),
                 })}
-              </p>
+                </p>
+              </div>
+            )}
+            {!customer && customerName.trim() && customerPhone.trim() && (
+              <div>
+                <p className="mb-1.5 text-sm font-medium text-foreground">{tx(t, "entityPhoto.customer", "Customer photo (optional)")}</p>
+                <ProductImageField src={customerPhoto} onChange={setCustomerPhoto} />
+              </div>
             )}
             {shop?.gstEnabled && !shop?.vatRegistered && (
               <Field label={t("pos.customerGstin")} value={gstin} maxLength={15} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="22AAAAA0000A1Z5" />

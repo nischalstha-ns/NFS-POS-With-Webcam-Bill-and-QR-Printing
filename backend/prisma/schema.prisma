@@ -268,6 +268,8 @@ model Customer {
   gstin         String?
   // Nepal buyer PAN (9 digits) for VAT tax invoices; autofilled at POS.
   panNumber     String?
+  // Photo file name under data/entity-images/ (see lib/entityImages.js).
+  imageFile     String?
   // UID of an NFC loyalty card / tag — tapping it on a USB or phone reader
   // identifies the customer at checkout.
   cardUid       String?   @unique
@@ -280,6 +282,22 @@ model Customer {
   duePayments   CustomerDuePayment[]
   returns       Return[]
   creditAdjustments CustomerCreditAdjustment[]
+  face          CustomerFace?
+}
+
+// Offline face-recognition enrollment (consent-based, audit 63). The
+// 128-float descriptor is AES-256-GCM encrypted at rest (lib/secretBox)
+// and kept out of Customer so list/export payloads never carry it.
+model CustomerFace {
+  id            Int      @id @default(autoincrement())
+  customerId    Int      @unique
+  descriptorEnc String
+  consentAt     DateTime
+  createdById   Int?
+  createdByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  customer      Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
 }
 
 // A record of each payment a customer makes against their running due
@@ -523,6 +541,8 @@ model Supplier {
   address   String?
   gstin     String?
   notes     String?
+  // Photo file name under data/entity-images/ (see lib/entityImages.js).
+  imageFile String?
   createdAt DateTime @default(now())
   products  Product[]
   orders    PurchaseOrder[]

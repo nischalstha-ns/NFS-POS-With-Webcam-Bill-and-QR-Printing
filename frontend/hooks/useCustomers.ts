@@ -35,6 +35,10 @@ export interface CustomerInput {
   name: string;
   phone: string;
   email?: string;
+  gstin?: string;
+  panNumber?: string;
+  address?: string;
+  image?: string | null;
 }
 
 export function useCreateCustomer() {

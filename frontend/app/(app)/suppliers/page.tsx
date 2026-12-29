@@ -16,6 +16,7 @@ import { StatCard } from "@/components/ui/Bits";
 import { useToast } from "@/components/Toast";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useEasyMode } from "@/hooks/useEasyMode";
+import { EntityAvatar, supplierPhotoSrc } from "@/components/EntityAvatar";
 import { currencySymbolOf, formatMoney } from "@/lib/format";
 import {
   asArray,
@@ -151,6 +152,7 @@ export default function SuppliersPayablePage() {
               return (
                 <li key={r.supplierId} className={easy ? "py-4" : "py-3"}>
                   <div className="flex flex-wrap items-center gap-3">
+                    <EntityAvatar name={r.name} src={supplierPhotoSrc(r.imageFile)} size={easy ? 52 : 40} />
                     <div className="min-w-0 flex-1">
                       <p className={`font-semibold text-foreground ${easy ? "text-xl" : "text-base"}`}>{r.name}</p>
                       <p className="text-sm text-foreground/60">

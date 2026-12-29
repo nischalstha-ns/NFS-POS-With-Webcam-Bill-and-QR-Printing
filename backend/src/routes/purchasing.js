@@ -1,7 +1,9 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requirePerm } = require('../middleware/auth');
+const { requireAuth, requirePerm, isManagerOrAdmin } = require('../middleware/auth');
+const { saveEntityImage, serveEntityImage } = require('../lib/entityImages');
+const { audit } = require('../lib/audit');
 const { round2 } = require('../lib/pricing');
 const { qtySchema, r3 } = require('../lib/qty');
 const { buildPurchaseOrderPdf } = require('../lib/pdfPurchaseOrder');
@@ -35,18 +37,34 @@ const supplierSchema = z.object({
   address: z.string().trim().max(300).optional().or(z.literal('')),
   gstin: z.string().trim().max(20).optional().or(z.literal('')),
   notes: z.string().trim().max(500).optional().or(z.literal('')),
+  // Transient photo: data URL to set/replace, null to remove (manager/admin).
+  image: z.string().max(1_200_000).nullable().optional(),
 });
+// Supplier photo bytes (staff with purchasing access can view).
+router.get('/suppliers/image/:name', serveEntityImage);
 router.get('/suppliers', wrap(async (req, res) => res.json(await prisma.supplier.findMany({ orderBy: { name: 'asc' } }))));
+// Photo set/replace/remove is manager/admin; returns data with imageFile.
+function supplierData(req, parsed) {
+  const { image, ...data } = parsed;
+  if (image !== undefined) {
+    if (!isManagerOrAdmin(req.user)) throw httpError('Only manager or admin can change a supplier photo', 403);
+    data.imageFile = image === null ? null : saveEntityImage(image);
+  }
+  return data;
+}
 router.post('/suppliers', wrap(async (req, res) => {
   const p = supplierSchema.safeParse(req.body);
   if (!p.success) throw httpError('Invalid input');
-  res.status(201).json(await prisma.supplier.create({ data: p.data }));
+  res.status(201).json(await prisma.supplier.create({ data: supplierData(req, p.data) }));
 }));
 router.put('/suppliers/:id', wrap(async (req, res) => {
   const p = supplierSchema.partial().safeParse(req.body);
   if (!p.success) throw httpError('Invalid input');
+  const data = supplierData(req, p.data);
   try {
-    res.json(await prisma.supplier.update({ where: { id: idParam(req) }, data: p.data }));
+    const updated = await prisma.supplier.update({ where: { id: idParam(req) }, data });
+    if (p.data.image !== undefined) audit(req, 'supplier.photo', 'Supplier', updated.id, { removed: p.data.image === null });
+    res.json(updated);
   } catch (e) {
     if (e.status) throw e;
     throw httpError('Supplier not found', 404);

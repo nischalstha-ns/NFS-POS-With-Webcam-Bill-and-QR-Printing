@@ -156,11 +156,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen flex-1 flex-col lg:flex-row">
+    <div className="flex h-dvh flex-1 flex-col overflow-hidden lg:flex-row">
       <a href="#main-content" className="skip-link" onClick={() => document.getElementById("main-content")?.focus()}>
         {t("shell.skipToContent")}
       </a>
-      <header className="flex items-center justify-between border-b border-border-subtle bg-surface px-4 py-3 lg:hidden">
+      <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface/95 px-4 py-3 backdrop-blur-md lg:hidden">
         <div className="flex items-center gap-2">
           <Image src="/logo.png" alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" aria-hidden="true" />
           <span className="truncate font-semibold text-foreground">{shop?.shopName || "NFS-POS"}</span>
@@ -204,17 +204,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         id="app-sidebar"
         data-open={navOpen}
         className={clsx(
-          "app-sidebar fixed inset-y-0 left-0 z-50 flex w-[232px] flex-col border-r border-border-subtle bg-surface lg:static lg:z-auto lg:translate-x-0",
+          "app-sidebar fixed inset-y-0 left-0 z-50 flex w-[232px] shrink-0 flex-col border-r border-border-subtle bg-surface lg:sticky lg:top-0 lg:z-auto lg:h-dvh lg:translate-x-0",
           navOpen ? "translate-x-0" : "invisible -translate-x-full lg:visible"
         )}
       >
-        <div className="flex items-center gap-2.5 border-b border-border-subtle px-5 py-5">
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-border-subtle px-5 py-5">
           <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft">
             <Image src="/logo.png" alt="" width={22} height={22} className="h-[22px] w-[22px] object-contain" aria-hidden="true" />
           </span>
           <span className="truncate font-semibold tracking-tight text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>
-        <nav ref={sidebarNavRef} onKeyDown={sidebarNavKeyDown} aria-label={t("shell.primaryNav")} className="flex-1 space-y-1 px-3 py-4">
+        <nav ref={sidebarNavRef} onKeyDown={sidebarNavKeyDown} aria-label={t("shell.primaryNav")} className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-3 py-4">
           {visibleItems.map((item, itemIndex) => {
             const active = pathname.startsWith(item.href);
             const Icon = item.icon;
@@ -246,7 +246,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             );
           })}
         </nav>
-        <div className="border-t border-border-subtle p-3">
+        <div className="shrink-0 border-t border-border-subtle p-3">
           {me && (
             <div className="mb-2 px-3 py-1.5">
               <p className="truncate text-sm font-medium text-foreground">{me.name}</p>
@@ -282,9 +282,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
 
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Utility top bar (desktop) */}
-        <header className="hidden items-center gap-4 border-b border-border-subtle bg-surface/80 px-6 py-3 backdrop-blur-md lg:flex">
+        <header className="sticky top-0 z-30 hidden shrink-0 items-center gap-4 border-b border-border-subtle bg-surface/80 px-6 py-3 backdrop-blur-md lg:flex">
           <Link
             href={isAdmin(me) ? "/settings" : "#"}
             aria-label={t("nav.settings")}
@@ -389,7 +389,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <UpdateBanner isAdmin={isAdmin(me)} />
 
-        <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-[1440px] flex-1 overflow-y-auto bg-background p-4 pb-24 outline-none sm:p-6 sm:pb-24 lg:p-8">{children}</main>
+        <main id="main-content" tabIndex={-1} className="mx-auto min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto overscroll-contain bg-background p-4 pb-24 outline-none sm:p-6 sm:pb-24 lg:p-8">{children}</main>
 
         {/* Compact bottom navigation on phones/tablets — 44px+ touch targets. */}
         <nav ref={bottomNavRef} onKeyDown={bottomNavKeyDown} aria-label={t("shell.primaryNav")} className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] lg:hidden">

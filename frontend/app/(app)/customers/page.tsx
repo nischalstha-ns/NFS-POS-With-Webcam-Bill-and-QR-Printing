@@ -24,6 +24,8 @@ import type { Customer } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
 import { focusFirstKeyboardRow, useRovingNavigation } from "@/hooks/useKeyboard";
 import { tx } from "@/lib/advanced";
+import { EntityAvatar, customerPhotoSrc } from "@/components/EntityAvatar";
+import { ProductImageField } from "@/components/ProductImageField";
 import {
   CustomerEditModal,
   CustomerHistoryDrawer,
@@ -62,6 +64,7 @@ export default function CustomersPage() {
   const [cardTarget, setCardTarget] = useState<Customer | null>(null);
   const [editTarget, setEditTarget] = useState<CustomerWithAddress | null>(null);
   const [historyTarget, setHistoryTarget] = useState<CustomerWithAddress | null>(null);
+  const [photo, setPhoto] = useState<string | null>(null);
 
   async function shareLink(c: Customer) {
     try {
@@ -103,9 +106,10 @@ export default function CustomersPage() {
 
   async function onCreate(values: Form) {
     try {
-      await createCustomer.mutateAsync(values);
+      await createCustomer.mutateAsync({ ...values, ...(photo ? { image: photo } : {}) });
       show(t("customers.added"), "success");
       reset();
+      setPhoto(null);
       setShowForm(false);
     } catch (err) {
       show(err instanceof ApiError ? err.message : t("customers.addFailed"), "error");
@@ -138,6 +142,10 @@ export default function CustomersPage() {
             {shop?.gstEnabled && !shop?.vatRegistered && <Field label={t("customers.gstinOptional")} {...register("gstin")} />}
             {(shop?.vatRegistered || shop?.panNumber) && <Field label={t("customers.panOptional")} inputMode="numeric" maxLength={9} error={errors.panNumber?.message} {...register("panNumber")} />}
             {(shop?.vatRegistered || shop?.panNumber) && <Field label={t("customers.addressOptional")} {...register("address")} />}
+            <div className="sm:col-span-3">
+              <p className="mb-1.5 text-sm font-medium text-foreground">{tx(t, "entityPhoto.customer", "Customer photo (optional)")}</p>
+              <ProductImageField src={photo} onChange={setPhoto} />
+            </div>
             <div className="flex items-end gap-2 sm:col-span-3">
               <Button type="submit" disabled={isSubmitting}>{t("customers.saveCustomer")}</Button>
               <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>
@@ -189,7 +197,7 @@ export default function CustomersPage() {
               <tbody className="divide-y divide-border">
                 {customers.map((c) => (
                   <tr key={c.id} data-kb-row tabIndex={-1}>
-                    <td className="py-2.5 pr-4 font-medium text-foreground">{c.name}</td>
+                    <td className="py-2.5 pr-4 font-medium text-foreground"><span className="flex items-center gap-2.5"><EntityAvatar name={c.name} src={customerPhotoSrc(c.imageFile)} />{c.name}</span></td>
                     <td className="py-2.5 pr-4 text-foreground/70">{c.phone}</td>
                     <td className="py-2.5 pr-4 text-right text-foreground/70">{c.visits}</td>
                     <td className="py-2.5 pr-4 text-right text-foreground/70">{formatMoney(c.totalSpent, sym)}</td>

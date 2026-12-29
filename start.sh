@@ -207,6 +207,14 @@ PORT=1994
 env_port="$(grep -E '^HOST_PORT=' .env | tail -1 | cut -d= -f2 | tr -d '[:space:]' || true)"
 [ -n "$env_port" ] && PORT="$env_port"
 
+# --- 4b. Offline face-recognition models (one-time download, optional) ----
+# Tiny local models for POS customer recognition. Non-fatal: without them
+# everything else works, the Recognize button just shows setup help.
+if [ ! -f frontend/public/models/face-api.min.js ]; then
+  echo "Downloading offline face-recognition models (one time, ~7 MB)..."
+  bash scripts/download-face-models.sh || echo "[!] Face models not downloaded (offline?) - recognition disabled until scripts/download-face-models.sh succeeds."
+fi
+
 # --- 5. Start the stack (builds images on first run) ------------------------
 echo "Starting NFS-POS... (first run downloads/builds and can take a few minutes)"
 if ! "${DOCKER[@]}" compose "${COMPOSE_FILES[@]}" up -d --build; then

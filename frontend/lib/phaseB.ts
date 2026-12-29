@@ -561,6 +561,7 @@ export interface SupplierPayable {
   supplierId: number;
   name: string;
   phone: string | null;
+  imageFile: string | null;
   totalPurchased: number;
   totalPaid: number;
   due: number;
@@ -574,6 +575,7 @@ export function normalizeSupplierPayable(raw: Record<string, unknown>): Supplier
     supplierId: num(raw.supplierId ?? raw.id),
     name: String(raw.name ?? raw.supplierName ?? ""),
     phone: raw.phone != null ? String(raw.phone) : null,
+    imageFile: raw.imageFile != null ? String(raw.imageFile) : null,
     totalPurchased: purchased,
     totalPaid: paid,
     due: dueRaw != null ? round2(num(dueRaw)) : round2(Math.max(0, purchased - paid)),
@@ -589,6 +591,7 @@ export interface UdharoRow {
   customerId: number;
   name: string;
   phone: string | null;
+  imageFile: string | null;
   due: number;
   oldestDueAt: string | null;
   agingDays: number | null;
@@ -616,6 +619,7 @@ export function normalizeUdharoRow(raw: Record<string, unknown>, now = new Date(
     customerId: num(raw.customerId ?? raw.id),
     name: String(raw.name ?? raw.customerName ?? ""),
     phone: raw.phone != null ? String(raw.phone) : null,
+    imageFile: raw.imageFile != null ? String(raw.imageFile) : null,
     due: round2(num(raw.due ?? raw.totalDue ?? raw.dueAmount)),
     oldestDueAt: oldest ? String(oldest) : null,
     agingDays: aging,

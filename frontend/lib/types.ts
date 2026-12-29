@@ -170,6 +170,8 @@ export interface Customer {
   creditLimit?: number | null; // null = unlimited, 0 = no credit
   creditDueDays?: number | null;
   cardUid: string | null;
+  imageFile?: string | null;
+  faceEnrolled?: boolean;
   createdAt: string;
 }
 
@@ -355,6 +357,7 @@ export interface Supplier {
   address: string | null;
   gstin: string | null;
   notes: string | null;
+  imageFile?: string | null;
 }
 
 // A suggestion from the online product lookup (never saved until reviewed).

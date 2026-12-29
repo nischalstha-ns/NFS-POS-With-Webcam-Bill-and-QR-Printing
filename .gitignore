@@ -33,3 +33,7 @@ data/*
 .DS_Store
 .idea/
 .vscode/
+
+# Offline face-recognition model binaries (downloaded once by
+# scripts/download-face-models.sh, sha256-pinned; never committed)
+frontend/public/models/

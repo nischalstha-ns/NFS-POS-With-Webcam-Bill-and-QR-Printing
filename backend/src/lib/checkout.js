@@ -19,6 +19,7 @@ const { assertExchangeValidity } = require('./exchangeValidity');
 const { billingMode, allocateBillNumber, isValidNepalPan } = require('./nepalBilling');
 const { recordMovement } = require('./stockMovements');
 const { creditLimitBreach, creditLimitError, resolveDueDate } = require('./credit');
+const { saveEntityImage } = require('./entityImages');
 const checkoutSchema = z
   .object({
     customerName: z.string().trim().max(200).optional().or(z.literal('')),
@@ -105,6 +106,9 @@ const checkoutSchema = z
     // Nepal buyer details for the tax invoice / PAN bill snapshot.
     customerPan: z.string().trim().regex(/^[0-9]{9}$/, 'Buyer PAN must be exactly 9 digits').optional().or(z.literal('')),
     customerAddress: z.string().trim().max(300).optional().or(z.literal('')),
+    // Optional photo for a NEW customer created at POS (data URL). Ignored
+    // for existing customers — changing their photo is manager/admin.
+    customerImage: z.string().max(1_200_000).optional(),
     // Bill note from the POS sidebar Note section.
     note: z.string().trim().max(500).optional().or(z.literal('')),
     // Multi-currency: the currency the customer pays in. The RATE is always
@@ -385,6 +389,7 @@ async function resolveCustomer(tx, body, settings) {
           phone: body.customerPhone,
           address: body.customerAddress || null,
           panNumber: body.customerPan || null,
+          imageFile: body.customerImage ? saveEntityImage(body.customerImage) : null,
         },
       });
     } else if (customer && (body.customerPan || body.customerAddress)) {

@@ -1,7 +1,9 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requirePerm, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requirePerm, requireAdmin, isManagerOrAdmin } = require('../middleware/auth');
+const { saveEntityImage, serveEntityImage } = require('../lib/entityImages');
+const { encryptJson, decryptJson } = require('../lib/secretBox');
 const { allocateDueInvoices, buildLedger } = require('../lib/credit');
 const { makePortalToken } = require('../lib/publicLink');
 const { round2 } = require('../lib/pricing');
@@ -21,7 +23,14 @@ const customerSchema = z.object({
   // Credit controls: null/absent limit = unlimited; 0 = no credit allowed.
   creditLimit: z.number().min(0).max(100_000_000).nullable().optional(),
   creditDueDays: z.number().int().min(0).max(3650).nullable().optional(),
+  // Transient photo: data URL to set/replace, null to remove. Stored as a
+  // file (imageFile), never as base64 in the DB.
+  image: z.string().max(1_200_000).nullable().optional(),
 });
+
+// GET /api/customers/image/:name — customer photo (any signed-in staff can
+// view; changing one is manager/admin, or at customer creation).
+router.get('/image/:name', serveEntityImage);
 
 // GET /api/customers?q=search
 router.get('/', requirePerm('customers'), async (req, res) => {
@@ -30,8 +39,10 @@ router.get('/', requirePerm('customers'), async (req, res) => {
     where: q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { panNumber: { contains: q } }] } : undefined,
     orderBy: { createdAt: 'desc' },
     take: 500,
+    include: { face: { select: { id: true } } },
   });
-  res.json(customers.map(({ cardUid, ...c }) => c));
+  // faceEnrolled boolean only — descriptor never leaves via list payloads.
+  res.json(customers.map(({ cardUid, face, ...c }) => ({ ...c, faceEnrolled: Boolean(face) })));
 });
 
 // GET /api/customers/top-loyalty?limit=5 — dashboard widget, ranked by
@@ -134,6 +145,7 @@ router.get('/udharo', requirePerm('customers'), async (req, res) => {
       id: c.id,
       name: c.name,
       phone: c.phone,
+      imageFile: c.imageFile ?? null,
       address: c.address,
       email: c.email,
       totalDue: round2(c.totalDue),
@@ -189,7 +201,7 @@ router.get('/dena-baki', requirePerm('customers'), async (req, res) => {
     list.push(s); byCustomer.set(s.customerId, list);
   }
   const rows = customers.map((c) => ({
-    id: c.id, name: c.name, phone: c.phone, address: c.address,
+    id: c.id, name: c.name, phone: c.phone, imageFile: c.imageFile ?? null, address: c.address,
     denaBaki: round2(c.creditBalance),
     linaBaki: round2(c.totalDue),
     net: round2(c.totalDue - c.creditBalance),
@@ -302,7 +314,14 @@ router.post('/', requirePerm('customers'), async (req, res) => {
   const existing = await prisma.customer.findUnique({ where: { phone: parsed.data.phone } });
   if (existing) return res.status(409).json({ error: 'A customer with that phone already exists', customer: existing });
 
-  const data = { ...parsed.data, address: parsed.data.address || null, email: parsed.data.email || null, gstin: parsed.data.gstin || null, panNumber: parsed.data.panNumber || null };
+  const { image, ...fields } = parsed.data;
+  const data = { ...fields, address: fields.address || null, email: fields.email || null, gstin: fields.gstin || null, panNumber: fields.panNumber || null };
+  // Photo optional at creation (incl. POS add-customer by cashier).
+  try {
+    if (typeof image === 'string' && image) data.imageFile = saveEntityImage(image);
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
   const customer = await prisma.customer.create({ data });
   res.status(201).json(customer);
 });
@@ -394,14 +413,27 @@ async function updateCustomer(req, res) {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
-  const data = { ...parsed.data };
+  const { image, ...data } = parsed.data;
+  if (image !== undefined) {
+    // Cashier can view photos and add one when creating a customer, but
+    // changing/removing an existing customer's photo is manager/admin.
+    if (!isManagerOrAdmin(req.user)) return res.status(403).json({ error: 'Only manager or admin can change a customer photo' });
+    try {
+      data.imageFile = image === null ? null : saveEntityImage(image);
+    } catch (err) {
+      return res.status(err.status || 400).json({ error: err.message });
+    }
+  }
   if (data.address === '') data.address = null;
   if (data.email === '') data.email = null;
   if (data.gstin === '') data.gstin = null;
   if (data.panNumber === '') data.panNumber = null;
   if (Object.keys(data).length === 0) return res.status(400).json({ error: 'Nothing to update' });
   try {
-    res.json(await prisma.customer.update({ where: { id }, data }));
+    const updated = await prisma.customer.update({ where: { id }, data });
+    if (image === null) await prisma.customerFace.deleteMany({ where: { customerId: id } });
+    if (image !== undefined) audit(req, 'customer.photo', 'Customer', id, { removed: image === null });
+    res.json(updated);
   } catch (e) {
     if (e.code === 'P2002') return res.status(409).json({ error: 'A customer with that phone already exists' });
     if (e.code === 'P2025') return res.status(404).json({ error: 'Customer not found' });
@@ -411,6 +443,71 @@ async function updateCustomer(req, res) {
 }
 router.patch('/:id', requirePerm('customers'), updateCustomer);
 router.put('/:id', requirePerm('customers'), updateCustomer);
+
+
+// ---- offline face recognition (audit 63, consent-based) ----
+// Descriptor computed on-device by the local model; stored encrypted.
+// Enroll/delete: manager/admin. Recognize list + confirm: cashier allowed.
+// Descriptors are never in customer list/export payloads (separate table).
+const descriptorSchema = z.array(z.number().finite()).length(128);
+
+router.post('/:id/face-enroll', requirePerm('customers'), async (req, res) => {
+  if (!isManagerOrAdmin(req.user)) return res.status(403).json({ error: 'Only manager or admin can enroll face recognition' });
+  const id = Number(req.params.id);
+  const parsed = z.object({ descriptor: descriptorSchema, consent: z.literal(true) }).safeParse(req.body);
+  if (!Number.isInteger(id) || !parsed.success) {
+    return res.status(400).json({ error: 'Customer consent and a valid face descriptor are required' });
+  }
+  const customer = await prisma.customer.findUnique({ where: { id } });
+  if (!customer) return res.status(404).json({ error: 'Customer not found' });
+  const data = {
+    descriptorEnc: encryptJson(parsed.data.descriptor),
+    consentAt: new Date(),
+    createdById: req.user?.id ?? null,
+    createdByName: req.user?.name ?? null,
+  };
+  await prisma.customerFace.upsert({ where: { customerId: id }, create: { customerId: id, ...data }, update: data });
+  audit(req, 'customer.face-enroll', 'Customer', id, null);
+  res.json({ enrolled: true, consentAt: data.consentAt });
+});
+
+router.delete('/:id/face-enroll', requirePerm('customers'), async (req, res) => {
+  if (!isManagerOrAdmin(req.user)) return res.status(403).json({ error: 'Only manager or admin can delete face enrollment' });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
+  await prisma.customerFace.deleteMany({ where: { customerId: id } });
+  audit(req, 'customer.face-delete', 'Customer', id, null);
+  res.json({ enrolled: false });
+});
+
+// Enrolled faces for on-device matching at POS. Cashier allowed; returns
+// only what the candidate card needs. Audited as a bulk biometric read.
+router.get('/face-descriptors', async (req, res) => {
+  const faces = await prisma.customerFace.findMany({ include: { customer: true }, take: 2000 });
+  audit(req, 'customer.face-list', 'Customer', null, { count: faces.length });
+  res.json({
+    customers: faces.map((f) => ({
+      id: f.customer.id,
+      name: f.customer.name,
+      phone: f.customer.phone,
+      imageFile: f.customer.imageFile ?? null,
+      totalDue: round2(f.customer.totalDue),
+      creditBalance: round2(f.customer.creditBalance),
+      descriptor: decryptJson(f.descriptorEnc),
+    })).filter((c) => Array.isArray(c.descriptor)),
+  });
+});
+
+// Cashier confirmed a recognition candidate at POS (never auto-attached).
+router.post('/:id/face-recognize-confirm', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
+  const customer = await prisma.customer.findUnique({ where: { id } });
+  if (!customer) return res.status(404).json({ error: 'Customer not found' });
+  audit(req, 'customer.face-recognize-confirm', 'Customer', id, null);
+  const { panNumber, gstin, cardUid, ...tillView } = customer;
+  res.json(tillView);
+});
 
 // GET /api/customers/:id/history?limit=&offset= — bills (with items), due
 // payments and returns for one customer, newest first, each list paginated

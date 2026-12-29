@@ -18,6 +18,10 @@ import { purchaseOrderStatusLabel } from "@/lib/enumLabels";
 import type { Supplier } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
 import { useRovingNavigation } from "@/hooks/useKeyboard";
+import { EntityAvatar, supplierPhotoSrc } from "@/components/EntityAvatar";
+import { ProductImageField } from "@/components/ProductImageField";
+import { useMe } from "@/hooks/useAuth";
+import { tx } from "@/lib/advanced";
 
 interface ReorderGroup { supplierId: number | null; supplierName: string; items: { productId: number; name: string; stock: number; reorderPoint: number; unit: string | null; unitCost: number; suggestedQty: number }[] }
 interface PO { id: number; number: string; status: "DRAFT" | "SENT" | "RECEIVED" | "CANCELLED"; totalCost: number; createdAt: string; supplier: { name: string }; _count: { items: number } }
@@ -118,7 +122,10 @@ export default function PurchasingPage() {
           {suppliers.map((s, i) => (
             <li key={s.id} className="rise card-surface p-4" style={{ "--i": i } as React.CSSProperties}>
               <div className="flex items-start justify-between gap-2">
-                <p className="font-semibold">{s.name}</p>
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <EntityAvatar name={s.name} src={supplierPhotoSrc(s.imageFile)} />
+                  <p className="truncate font-semibold">{s.name}</p>
+                </span>
                 <button type="button" aria-label={t("purchasing.editSupplierAria", { name: s.name })} title={t("purchasing.editSupplier")} onClick={() => setSupplierDialog(s)} className="text-foreground/40 hover:text-brand"><Pencil className="h-4 w-4" aria-hidden="true" /></button>
               </div>
               <p className="text-sm text-foreground-muted">{[s.phone, s.email].filter(Boolean).join(" · ") || t("purchasing.noContact")}</p>
@@ -144,9 +151,12 @@ function SupplierDialog({ supplier, onClose }: { supplier?: Supplier; onClose: (
   const { show } = useToast();
   const { t } = useTranslation();
   const [f, setF] = useState({ name: supplier?.name ?? "", phone: supplier?.phone ?? "", email: supplier?.email ?? "", address: supplier?.address ?? "", gstin: supplier?.gstin ?? "", notes: supplier?.notes ?? "" });
+  const { data: me } = useMe();
+  const canPhoto = me?.role === "admin" || me?.role === "manager";
+  const [photo, setPhoto] = useState<string | null | undefined>(undefined);
   const done = () => { qc.invalidateQueries({ queryKey: queryKeys.suppliers }); qc.invalidateQueries({ queryKey: queryKeys.reorder }); qc.invalidateQueries({ queryKey: queryKeys.products }); onClose(); };
   const save = useMutation({
-    mutationFn: () => (supplier ? api.put(`/purchasing/suppliers/${supplier.id}`, f) : api.post("/purchasing/suppliers", f)),
+    mutationFn: () => { const body = { ...f, ...(photo !== undefined ? { image: photo } : {}) }; return supplier ? api.put(`/purchasing/suppliers/${supplier.id}`, body) : api.post("/purchasing/suppliers", body); },
     onSuccess: () => { show(supplier ? t("purchasing.supplierUpdated") : t("purchasing.supplierAdded"), "success"); done(); },
     onError: (e) => show(describeApiError(e, t("purchasing.saveFailed")), "error"),
   });
@@ -164,6 +174,17 @@ function SupplierDialog({ supplier, onClose }: { supplier?: Supplier; onClose: (
         <Field label={t("purchasing.address")} value={f.address} onChange={(e) => setF({ ...f, address: e.target.value })} />
         <Field label={t("purchasing.gstin")} value={f.gstin} onChange={(e) => setF({ ...f, gstin: e.target.value.toUpperCase() })} />
         <Field label={t("purchasing.notes")} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
+        {canPhoto ? (
+          <div>
+            <p className="mb-1.5 text-sm font-medium text-foreground">{tx(t, "entityPhoto.supplier", "Supplier photo (optional)")}</p>
+            <ProductImageField src={photo !== undefined ? photo : supplierPhotoSrc(supplier?.imageFile)} onChange={setPhoto} />
+          </div>
+        ) : supplier ? (
+          <div className="flex items-center gap-3">
+            <EntityAvatar name={supplier.name} src={supplierPhotoSrc(supplier.imageFile)} size={48} />
+            <p className="text-sm text-foreground-muted">{tx(t, "entityPhoto.managerOnly", "Only manager or admin can change the photo.")}</p>
+          </div>
+        ) : null}
         <Button type="submit" disabled={save.isPending || !f.name.trim()}>{supplier ? t("purchasing.saveChanges") : t("purchasing.saveSupplier")}</Button>
         {supplier && (
           <Button type="button" variant="ghost" disabled={remove.isPending} onClick={() => { if (window.confirm(t("purchasing.confirmDeleteSupplier", { name: supplier.name }))) remove.mutate(); }}>

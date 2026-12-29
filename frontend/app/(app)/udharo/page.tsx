@@ -17,6 +17,7 @@ import { Badge, StatCard } from "@/components/ui/Bits";
 import { useToast } from "@/components/Toast";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { CreditPanel } from "@/components/CreditPanel";
+import { EntityAvatar, customerPhotoSrc } from "@/components/EntityAvatar";
 import { useEasyMode } from "@/hooks/useEasyMode";
 import { currencySymbolOf, formatMoney } from "@/lib/format";
 import {
@@ -80,10 +81,10 @@ export default function UdharoPage() {
   const [sortMode, setSortMode] = useState<"oldest" | "largest">("oldest");
   const [payTarget, setPayTarget] = useState<UdharoRow | null>(null);
   const [tab, setTab] = useState<"lina" | "dena">("lina");
-  const [denaPayTarget, setDenaPayTarget] = useState<{ id: number; name: string; phone: string; denaBaki: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] } | null>(null);
+  const [denaPayTarget, setDenaPayTarget] = useState<{ id: number; name: string; phone: string; imageFile?: string | null; denaBaki: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] } | null>(null);
   const denaQ = useQuery({
     queryKey: ["phaseB", "dena-baki"],
-    queryFn: () => api.get<{ customers: { id: number; name: string; phone: string; denaBaki: number; linaBaki: number; net: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] }[]; totalDenaBaki: number; totalLinaBaki: number; net: number }>("/customers/dena-baki"),
+    queryFn: () => api.get<{ customers: { id: number; name: string; phone: string; imageFile?: string | null; denaBaki: number; linaBaki: number; net: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] }[]; totalDenaBaki: number; totalLinaBaki: number; net: number }>("/customers/dena-baki"),
   });
   const denaRows = (denaQ.data?.customers ?? []).filter((r) => matchesSearch(search, r.name, r.phone));
   const denaPayMut = useMutation({
@@ -178,6 +179,7 @@ export default function UdharoPage() {
           <ul className="divide-y divide-border">
             {denaRows.map((r) => (
               <li key={r.id} className={`flex flex-wrap items-center gap-3 ${easy ? "py-4" : "py-3"}`}>
+                <EntityAvatar name={r.name} src={customerPhotoSrc(r.imageFile)} size={easy ? 52 : 40} />
                 <div className="min-w-0 flex-1">
                   <p className={`font-semibold text-foreground ${easy ? "text-xl" : "text-base"}`}>{r.name}</p>
                   <p className="text-sm text-foreground/60">{r.phone}{r.sources[0] ? ` · ${r.sources[0].invoiceNumber} · ${new Date(r.sources[0].createdAt).toLocaleDateString()}` : ""}</p>
@@ -211,6 +213,7 @@ export default function UdharoPage() {
               const message = reminderMessage({ name: r.name, amount: r.due, shopName: shop?.shopName, symbol: sym });
               return (
                 <li key={r.customerId} className={`flex flex-wrap items-center gap-3 ${easy ? "py-4" : "py-3"}`}>
+                  <EntityAvatar name={r.name} src={customerPhotoSrc(r.imageFile)} size={easy ? 52 : 40} />
                   <div className="min-w-0 flex-1">
                     <p className={`font-semibold text-foreground ${easy ? "text-xl" : "text-base"}`}>{r.name}</p>
                     <p className="flex flex-wrap items-center gap-2 text-sm text-foreground/60">
