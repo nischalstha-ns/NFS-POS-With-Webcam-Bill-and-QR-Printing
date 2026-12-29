@@ -152,8 +152,13 @@ export function PaymentReview(p: PaymentReviewProps) {
           )}
           {!refunding && p.paymentMethod === "CASH" && !p.split && (
             <>
-              <Row label={t("pos.amountReceived")} value={p.amountPaid ? p.money(Number(p.amountPaid) || 0) : "—"} />
-              {p.changeDue > 0 && <Row label={t("pos.change")} value={p.money(p.changeDue)} strong />}
+              {/* Empty amount = full paid (audit 57): show the total as
+                  paid with change 0, never a missing-number "—". */}
+              <Row
+                label={t("pos.amountReceived")}
+                value={p.money(Number(p.amountPaid) > 0 ? Number(p.amountPaid) : p.collectTotal)}
+              />
+              <Row label={t("pos.change")} value={p.money(p.changeDue)} strong />
             </>
           )}
           {udharo && (

@@ -30,7 +30,11 @@ export interface PaymentStepProps {
   amountPaid: string;
   onAmountPaid: (v: string) => void;
   amountLabel: string;
+  /** Full grand total shown in the empty field: Enter = full paid. */
+  amountPlaceholder: string;
   onPaidInFull: () => void;
+  /** Short cash + customer: put the rest on Udharo instead. */
+  onUseUdharo: () => void;
   changeDue: number;
   shortNow: number;
   splitAmounts: Record<TenderMethod, string>;
@@ -189,6 +193,7 @@ export function PaymentStep(p: PaymentStepProps) {
                 step="0.01"
                 inputMode="decimal"
                 value={p.amountPaid}
+                placeholder={p.amountPlaceholder}
                 onChange={(e) => p.onAmountPaid(e.target.value)}
                 className="tabular w-full rounded-xl border border-border bg-surface px-4 py-3 text-2xl font-bold focus:outline-none focus:ring-2 focus:ring-brand"
               />
@@ -208,9 +213,20 @@ export function PaymentStep(p: PaymentStepProps) {
               </p>
             )}
             {p.shortNow > 0 && (
-              <p className="mt-2 rounded-lg bg-warning/10 px-4 py-2.5 text-center text-sm font-medium text-warning" aria-live="polite">
-                {t("pos.insufficientCash", { amount: p.money(p.shortNow) })}
-              </p>
+              <div className="mt-2 rounded-lg bg-warning/10 px-4 py-2.5 text-center" aria-live="polite">
+                <p className="text-sm font-medium text-warning">
+                  {t("pos.insufficientCash", { amount: p.money(p.shortNow) })}
+                </p>
+                {p.hasCustomer && (
+                  <button
+                    type="button"
+                    onClick={p.onUseUdharo}
+                    className="mt-2 rounded-lg border border-warning/50 px-3 py-1.5 text-sm font-semibold text-warning hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+                  >
+                    {t("pos.useUdharoForRest")}
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}

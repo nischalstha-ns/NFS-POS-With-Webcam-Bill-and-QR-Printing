@@ -54,6 +54,7 @@ import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVarian
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { useRovingNavigation } from "@/hooks/useKeyboard";
 import { settleBill } from "@/lib/settle";
+import { decideCashEnter, fullPaidAmount } from "@/lib/paymentEnter";
 import {
   clampHighlight,
   decideCartKey,
@@ -471,7 +472,8 @@ export default function PosPage() {
 
   const canFinalize = cart.length > 0 || returnLines.length > 0 || dueToClear > 0;
 
-  const finalizeSale = useCallback(async () => {
+  const finalizeSale = useCallback(async (amountPaidOverride?: string) => {
+    const effectiveAmountPaid = amountPaidOverride ?? amountPaid;
     if (!canFinalize || isCheckingOut || checkoutInFlightRef.current) return;
     // Udharo needs a customer and paid-now may not exceed the bill; the
     // credit limit itself is the server's call (409 surfaces as reviewError).
@@ -523,7 +525,7 @@ export default function PosPage() {
       // Idempotency: one key per bill content. A retry after a lost
       // response reuses it (server returns the original invoice, stock
       // deducted once); editing the bill mints a fresh key.
-      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, payCurrency, terminalPaymentId });
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid: effectiveAmountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, payCurrency, terminalPaymentId });
       if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
         checkoutKeyRef.current = {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
@@ -551,8 +553,8 @@ export default function PosPage() {
                 ? Number(udharoAmountPaid) || 0
                 : paymentMethod === "CASH"
                   ? payCurrency && fxRate
-                    ? round2((Number(amountPaid) || 0) * fxRate)
-                    : Number(amountPaid) || 0
+                    ? round2((Number(effectiveAmountPaid) || 0) * fxRate)
+                    : Number(effectiveAmountPaid) || 0
                   : 0,
           ...(paymentMethod === "UDHARO" && (Number(udharoAmountPaid) || 0) > 0
             ? { udharoPaidMethod }
@@ -654,6 +656,24 @@ export default function PosPage() {
   // scan-to-begin hint; invalid split blocks Step 3 -> 4 in place.
   const advanceCheckout = useCallback(() => {
     const state = checkoutStateRef.current;
+    // Cash "customer gave" (audit 57): Enter with the amount empty/0 means
+    // full paid — fill the grand total and advance in the same press, so
+    // Confirm never shows a missing-number error. A typed short amount
+    // stays put with the shortfall + options (correct it, or Udharo).
+    if (paymentMethod === "CASH" && refundValue === 0 && collectTotal > 0 && canFinalize) {
+      const decision = decideCashEnter({
+        amountPaid,
+        collectTotal,
+        fxRate: payCurrency && fxRate ? fxRate : undefined,
+      });
+      if (decision.action === "short") {
+        const shortMsg = t("pos.insufficientCash", { amount: money(decision.shortBy) });
+        if (state === "PAYMENT_METHOD") setReviewError(shortMsg);
+        else show(shortMsg, "error");
+        return;
+      }
+      if (decision.action === "full-paid") setAmountPaid(decision.amountPaid);
+    }
     if (state === "PAYMENT_METHOD" && paymentMethod === "SPLIT" && !splitValid) {
       show(t("pos.splitInvalid"), "error");
       return;
@@ -674,7 +694,7 @@ export default function PosPage() {
       setEmptyHint(false);
       if (cart.length > 0) focusCartRow(activeCartIdx >= 0 ? activeCartIdx : 0);
     }
-  }, [canFinalize, paymentMethod, splitValid, udharo, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow]);
+  }, [canFinalize, paymentMethod, splitValid, udharo, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow, amountPaid, collectTotal, refundValue, payCurrency, fxRate, money]);
 
   // Backspace/Esc/Back button: back exactly one step, nothing cleared.
   const stepBack = useCallback(() => {
@@ -689,10 +709,29 @@ export default function PosPage() {
 
   const confirmPayment = useCallback(
     (repeat = false) => {
+      // Review safety net (audit 57): empty cash amount = full paid.
+      // Fill it and submit on this same Enter — never a missing-number
+      // error. A typed short amount is not full paid: stay and explain.
+      let override: string | undefined;
+      if (paymentMethod === "CASH" && refundValue === 0 && collectTotal > 0) {
+        const decision = decideCashEnter({
+          amountPaid,
+          collectTotal,
+          fxRate: payCurrency && fxRate ? fxRate : undefined,
+        });
+        if (decision.action === "short") {
+          setReviewError(t("pos.insufficientCash", { amount: money(decision.shortBy) }));
+          return;
+        }
+        if (decision.action === "full-paid") {
+          override = decision.amountPaid;
+          setAmountPaid(decision.amountPaid);
+        }
+      }
       const next = dispatch({ type: "CONFIRM", repeat });
-      if (next.action === "submit") void finalizeSale();
+      if (next.action === "submit") void finalizeSale(override);
     },
-    [dispatch, finalizeSale]
+    [dispatch, finalizeSale, paymentMethod, refundValue, collectTotal, amountPaid, payCurrency, fxRate, money, t]
   );
 
   // Hardware scanner: disabled while review/modals own the keyboard, so a
@@ -1179,7 +1218,9 @@ export default function PosPage() {
           amountPaid={amountPaid}
           onAmountPaid={setAmountPaid}
           amountLabel={payCurrency && fxRate ? t("pos.amountReceivedCurrency", { currency: payCurrency }) : t("pos.amountReceived")}
-          onPaidInFull={() => setAmountPaid(String(payCurrency && fxRate ? round2(collectTotal / fxRate) : collectTotal))}
+          onPaidInFull={() => setAmountPaid(fullPaidAmount(collectTotal, payCurrency && fxRate ? fxRate : undefined))}
+          amountPlaceholder={payCurrency && fxRate ? fullPaidAmount(collectTotal, fxRate) : money(collectTotal)}
+          onUseUdharo={() => { setReviewError(null); selectPaymentMethod("UDHARO"); }}
           changeDue={changeDue}
           shortNow={shortNow}
           splitAmounts={splitAmounts}
@@ -1600,9 +1641,7 @@ export default function PosPage() {
             )}
             {shortNow > 0 && (
               <p className={`rounded-lg px-3 py-2 text-xs font-medium ${customer ? "bg-warning/10 text-warning" : "bg-danger/10 text-danger"}`}>
-                {customer
-                  ? t("pos.shortWithCustomer", { amount: money(shortNow), name: customer.name })
-                  : t("pos.shortNoCustomer", { amount: money(shortNow) })}
+                {t("pos.insufficientCash", { amount: money(shortNow) })}
               </p>
             )}
             {paymentMethod === "UDHARO" && dueNow > 0 && (
@@ -2146,14 +2185,20 @@ export default function PosPage() {
                     min={0}
                     step="0.01"
                     value={amountPaid}
+                    placeholder={payCurrency && fxRate ? fullPaidAmount(collectTotal, fxRate) : money(collectTotal)}
                     onChange={(e) => setAmountPaid(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key !== "Enter") return;
+                      e.preventDefault();
+                      advanceCheckout();
+                    }}
                   />
                 </div>
                 <Button
                   type="button"
                   variant="secondary"
                   className="whitespace-nowrap"
-                  onClick={() => setAmountPaid(String(payCurrency && fxRate ? round2(collectTotal / fxRate) : collectTotal))}
+                  onClick={() => setAmountPaid(fullPaidAmount(collectTotal, payCurrency && fxRate ? fxRate : undefined))}
                   disabled={collectTotal === 0}
                 >
                   {t("pos.paidInFull")}
