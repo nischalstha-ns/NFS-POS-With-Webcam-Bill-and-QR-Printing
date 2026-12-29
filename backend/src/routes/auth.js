@@ -9,7 +9,8 @@ const {
   clearSessionCookie,
   requireAuth,
   requireAdmin,
-  requirePasswordConfirm,
+  requireSettingsUnlock,
+  clearSettingsUnlock,
   verifyPassword,
   readSession,
   PERMISSIONS,
@@ -164,6 +165,7 @@ router.post('/logout', async (req, res) => {
     audit({ user: { id: session.sub, role: session.role }, ip: req.ip }, 'auth.logout', 'User', session.sub);
   }
   clearSessionCookie(res, req);
+  clearSettingsUnlock(req, res); // settings grace ends with the session
   res.status(204).end();
 });
 
@@ -209,7 +211,7 @@ const createUserSchema = z.object({
   permissions: z.array(z.enum(PERMISSIONS)).default(CASHIER_DEFAULT_PERMISSIONS),
   maxDiscountPercent: z.number().min(0).max(100).nullable().optional(),
 });
-router.post('/users', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.post('/users', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const parsed = createUserSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
@@ -235,7 +237,7 @@ const updateUserSchema = z.object({
   active: z.boolean().optional(),
   password: z.string().min(8).max(200).optional(),
 });
-router.put('/users/:id', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/users/:id', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid user id' });
 

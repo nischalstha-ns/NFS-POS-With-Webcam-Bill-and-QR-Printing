@@ -142,7 +142,7 @@ node bridge.js`}</pre>
           emptyHint={t("codes.noPrintersHint")}
           onRetry={printers.reload}
         >
-          <div className="overflow-x-auto">
+          <div className="codes-scroll-x">
             <table ref={tableNavRef} onKeyDown={tableNavKeyDown} className="w-full min-w-[980px] text-left text-sm">
               <thead>
                 <tr className="text-xs uppercase text-foreground/50">

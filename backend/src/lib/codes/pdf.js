@@ -194,7 +194,7 @@ function expandLabels(items) {
   const labels = [];
   let failedLabels = 0;
   for (const item of items) {
-    const copies = Math.max(1, Math.floor(item.copies) || 1);
+    const copies = Math.max(0, Math.floor(item.copies) || 0); // exact selected count
     if (item.status === 'FAILED' || item.status === 'CANCELLED') { failedLabels += copies; continue; }
     for (let i = 0; i < copies; i++) labels.push(item);
   }

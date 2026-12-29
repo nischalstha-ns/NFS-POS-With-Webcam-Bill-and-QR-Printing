@@ -24,6 +24,7 @@ export function NepalBillingTab({ settings }: { settings: ShopSettings }) {
     settings.billStartNumber ? String(settings.billStartNumber) : ""
   );
   const [showBsDate, setShowBsDate] = useState(settings.showBsDate !== false);
+  const [savedPan, setSavedPan] = useState<string | null>(null);
 
   const fy = fiscalYearOf(new Date());
   const todayBs = formatBs(adToBs(new Date()));
@@ -32,9 +33,9 @@ export function NepalBillingTab({ settings }: { settings: ShopSettings }) {
   const previewSeq = startNum && startNum > 0 ? startNum : 1;
   const preview = `${billPrefix.trim() ? `${billPrefix.trim().toUpperCase()}-` : ""}${fy?.label ?? ""}-${String(previewSeq).padStart(4, "0")}`;
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
-    save({
+    const saved = await save({
       panNumber: pan.trim(),
       vatRegistered,
       billPrefix: billPrefix.trim().toUpperCase(),
@@ -42,6 +43,8 @@ export function NepalBillingTab({ settings }: { settings: ShopSettings }) {
       billStartFiscalYear: fy?.label ?? "",
       showBsDate,
     });
+    // Confirm with the stored value so "did my PAN save?" is never a guess.
+    if (saved && pan.trim()) setSavedPan((saved as ShopSettings).panNumber ?? pan.trim());
   }
 
   return (
@@ -132,8 +135,14 @@ export function NepalBillingTab({ settings }: { settings: ShopSettings }) {
           </p>
 
           <div className="flex items-center gap-3">
-            <Button type="submit" disabled={vatRegistered && !panOk}>{t("settings.nepalBilling.save")}</Button>
+            <Button type="submit" disabled={(vatRegistered || pan.trim().length > 0) && !panOk}>{t("settings.nepalBilling.save")}</Button>
             <span className="text-xs text-foreground-muted">{t("settings.nepalBilling.savedNote")}</span>
+            {pan.trim() && !panOk && (
+              <span role="alert" className="text-xs font-medium text-warning">{t("settings.nepalBilling.panInvalidSave")}</span>
+            )}
+            {savedPan && (
+              <span role="status" className="text-xs font-medium text-success">{t("settings.nepalBilling.panSaved", { pan: savedPan })}</span>
+            )}
           </div>
         </form>
       </Card>

@@ -154,7 +154,7 @@ export default function CodesPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex min-w-0 touch-pan-y flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-foreground">{t("codes.title")}</h1>
@@ -169,7 +169,7 @@ export default function CodesPage() {
         </Button>
       </div>
 
-      <div className="overflow-x-auto">
+      <div className="codes-scroll-x min-w-0">
         <div role="tablist" aria-label={t("codes.title")} className="flex min-w-max gap-1 rounded-2xl border border-border bg-surface p-1">
           {TABS.map((tabDef, i) => {
             const active = tab === tabDef.id;
@@ -201,7 +201,7 @@ export default function CodesPage() {
         </div>
       </div>
 
-      <div role="tabpanel" id={`codes-panel-${tab}`} aria-labelledby={`codes-tab-${tab}`}>
+      <div role="tabpanel" id={`codes-panel-${tab}`} aria-labelledby={`codes-tab-${tab}`} className="min-w-0">
         {tab === "overview" && <OverviewTab goTab={(id) => setTab(id as TabId)} />}
         {tab === "all" && (
           <AllCodesTab

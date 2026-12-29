@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
 import { Card } from "@/components/ui/Card";
 import { useTranslation } from "@/components/I18nProvider";
-import { ApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { useFocusTrap } from "@/hooks/useKeyboard";
 
 interface PendingConfirm {
@@ -22,6 +22,11 @@ interface PasswordConfirmContextValue {
   // prompt stays open for another try. Resolves with onSubmit's return
   // value on success, or `undefined` if they cancel.
   withPasswordConfirm: <T,>(actionLabel: string, onSubmit: (password: string) => Promise<T>) => Promise<T | undefined>;
+  // Settings changes: try the save first — inside the 1-hour unlock grace
+  // it just saves, no prompt. Only when the server says the hour is over
+  // (401 SETTINGS_UNLOCK_REQUIRED) does the password dialog appear; a
+  // correct password unlocks settings for 1 hour and the save retries.
+  withSettingsUnlock: <T,>(actionLabel: string, onSubmit: (password: string) => Promise<T>) => Promise<T | undefined>;
 }
 
 const PasswordConfirmContext = createContext<PasswordConfirmContextValue | null>(null);
@@ -37,8 +42,24 @@ export function PasswordConfirmProvider({ children }: { children: ReactNode }) {
     []
   );
 
+  const withSettingsUnlock = useCallback(
+    async <T,>(actionLabel: string, onSubmit: (password: string) => Promise<T>): Promise<T | undefined> => {
+      try {
+        return await onSubmit("");
+      } catch (err) {
+        const code = err instanceof ApiError ? err.code : undefined;
+        if (code !== "SETTINGS_UNLOCK_REQUIRED" && code !== "PASSWORD_CONFIRM_REQUIRED") throw err;
+      }
+      return withPasswordConfirm(actionLabel, async (password) => {
+        await api.post("/settings/unlock", { password });
+        return onSubmit("");
+      });
+    },
+    [withPasswordConfirm]
+  );
+
   return (
-    <PasswordConfirmContext.Provider value={{ withPasswordConfirm }}>
+    <PasswordConfirmContext.Provider value={{ withPasswordConfirm, withSettingsUnlock }}>
       {children}
       {pending && <PasswordConfirmDialog pending={pending} onDone={() => setPending(null)} />}
     </PasswordConfirmContext.Provider>

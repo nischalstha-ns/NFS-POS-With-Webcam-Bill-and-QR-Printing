@@ -50,10 +50,11 @@ test('settings create-once: second POST is 403 and one row exists', async () => 
 });
 
 test('confirmPassword with non-string JSON is 401, not 500', async () => {
+  await admin.post('/api/settings/unlock/lock'); // grace off: password is the only way in
   for (const bad of [{ x: 1 }, 12345, ['x'], true]) {
     const r = await admin.post('/api/auth/users', { name: 'Z', email: 'z@x.com', password: PW, confirmPassword: bad });
     assert.equal(r.status, 401, `confirmPassword=${JSON.stringify(bad)}`);
-    assert.equal(r.data.code, 'PASSWORD_CONFIRM_REQUIRED');
+    assert.equal(r.data.code, 'SETTINGS_UNLOCK_REQUIRED'); // non-string = no password supplied
   }
 });
 

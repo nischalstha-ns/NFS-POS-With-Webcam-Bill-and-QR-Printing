@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
 const { CURRENCIES } = require('../lib/currency');
 const { parseRates, refreshLiveRates, saveRates } = require('../lib/fx');
 const { encryptJson, decryptJson } = require('../lib/secretBox');
@@ -30,7 +30,7 @@ router.get('/fx', async (req, res) => {
 });
 
 const ratesSchema = z.object({ rates: z.record(z.string().regex(/^[A-Z]{3}$/), z.number().positive().max(1e9)) });
-router.put('/fx', requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/fx', requireAdmin, requireSettingsUnlock, async (req, res) => {
   const parsed = ratesSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid rates' });
   for (const code of Object.keys(parsed.data.rates)) {
@@ -68,7 +68,7 @@ const cfgSchema = z.object({
   deviceId: z.string().trim().max(100).optional(),
   sandbox: z.boolean().optional(),
 });
-router.put('/terminal-config', requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/terminal-config', requireAdmin, requireSettingsUnlock, async (req, res) => {
   const parsed = cfgSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   const s = await getSettings();

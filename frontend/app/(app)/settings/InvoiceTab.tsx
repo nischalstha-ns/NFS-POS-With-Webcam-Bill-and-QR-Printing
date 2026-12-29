@@ -23,19 +23,19 @@ export function InvoiceTab({ settings }: { settings: ShopSettings }) {
   const { show } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const [layout, setLayout] = useState(settings.invoiceLayout);
   const [signatory, setSignatory] = useState(settings.signatoryName ?? "");
   const [terms, setTerms] = useState(settings.termsText ?? "");
   const [pad, setPad] = useState(false);
 
   const upload = useMutation({
-    mutationFn: (image: string) => withPasswordConfirm(t("settings.invoice.confirmSaveSignature"), (confirmPassword) => api.put("/settings/signature", { image, confirmPassword })),
+    mutationFn: (image: string) => withSettingsUnlock(t("settings.invoice.confirmSaveSignature"), (confirmPassword) => api.put("/settings/signature", { image, confirmPassword })),
     onSuccess: (r) => { if (r) { qc.invalidateQueries({ queryKey: queryKeys.shopSettings }); show(t("settings.invoice.signatureSaved"), "success"); } setPad(false); },
     onError: (e) => show(describeApiError(e, t("settings.invoice.signatureSaveFailed")), "error"),
   });
   const remove = useMutation({
-    mutationFn: () => withPasswordConfirm(t("settings.invoice.confirmRemoveSignature"), (confirmPassword) => api.delete("/settings/signature", { confirmPassword })),
+    mutationFn: () => withSettingsUnlock(t("settings.invoice.confirmRemoveSignature"), (confirmPassword) => api.delete("/settings/signature", { confirmPassword })),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.shopSettings }),
   });
 

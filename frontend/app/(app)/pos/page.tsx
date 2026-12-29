@@ -1181,7 +1181,9 @@ export default function PosPage() {
             {t("pos.subtitle")}
           </p>
           {shop && !shop.panNumber && !shop.vfEnabled && (
-            <p role="alert" className="mt-1 text-xs font-medium text-warning">{t("pos.panNotSet")}</p>
+            <p role="alert" className="mt-1 text-xs font-medium text-warning">
+              <a href="/settings?tab=Nepal%20Billing" className="underline">{t("pos.panNotSet")}</a>
+            </p>
           )}
         </div>
         <div

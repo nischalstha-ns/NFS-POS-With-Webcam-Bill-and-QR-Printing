@@ -27,7 +27,7 @@ import { useSaver } from "./useSaver";
 export function FeaturesTab({ settings }: { settings: ShopSettings }) {
   const save = useSaver();
   const update = useUpdateSettings();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const { show } = useToast();
   const { t } = useTranslation();
   const [serial, setSerial] = useState(settings.serialTracking);
@@ -40,7 +40,7 @@ export function FeaturesTab({ settings }: { settings: ShopSettings }) {
   // success/failure so the Advanced switch can roll back its optimistic UI.
   async function savePatch(patch: SettingsPatchPhaseA): Promise<boolean> {
     try {
-      const result = await withPasswordConfirm(
+      const result = await withSettingsUnlock(
         t("settings.saver.passwordPrompt"),
         (confirmPassword) =>
           update.mutateAsync({

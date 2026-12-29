@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
 const { generateApiKey, generateWebhookSecret, SCOPES, parseScopes } = require('../lib/apiKey');
 const { encrypt } = require('../lib/secretBox');
 
@@ -44,7 +44,7 @@ router.get('/', async (req, res) => {
 // POST /api/api-keys — create a new integration credential. The plaintext
 // key (and webhook secret, if a webhook URL was given) are returned ONLY
 // in this response — there is no way to retrieve them again afterward.
-router.post('/', requirePasswordConfirm, async (req, res) => {
+router.post('/', requireSettingsUnlock, async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
@@ -83,7 +83,7 @@ const updateSchema = z.object({
 // no-`.default()` convention as every other partial-update schema in this
 // codebase, see settings.js). Revoking is permanent from the caller's
 // side — there is no "unrevoke"; issue a new key instead, same as a GitHub PAT.
-router.put('/:id', requirePasswordConfirm, async (req, res) => {
+router.put('/:id', requireSettingsUnlock, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid id' });
 
@@ -120,7 +120,7 @@ router.put('/:id', requirePasswordConfirm, async (req, res) => {
 });
 
 // DELETE /api/api-keys/:id — hard delete.
-router.delete('/:id', requirePasswordConfirm, async (req, res) => {
+router.delete('/:id', requireSettingsUnlock, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid id' });
   try {

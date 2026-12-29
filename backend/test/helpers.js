@@ -62,7 +62,18 @@ function client(base) {
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const set = res.headers.getSetCookie?.() || [];
-    if (set.length) cookie = set.map((c) => c.split(';')[0]).join('; ');
+    if (set.length) {
+      // Merge into the jar like a browser: a response setting only the
+      // settings-unlock cookie must not drop the session cookie.
+      const jar = new Map(cookie ? cookie.split('; ').map((c) => [c.split('=')[0], c]) : []);
+      for (const c of set) {
+        const pair = c.split(';')[0];
+        const name = pair.split('=')[0];
+        if (/max-age=0/i.test(c) || pair.endsWith('=')) jar.delete(name);
+        else jar.set(name, pair);
+      }
+      cookie = [...jar.values()].join('; ');
+    }
     const ct = res.headers.get('content-type') || '';
     const data = ct.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer());
     return { status: res.status, data, headers: res.headers };

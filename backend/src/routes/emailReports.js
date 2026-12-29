@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
 const { encryptJson, decryptJson } = require('../lib/secretBox');
 const { sendReportNow } = require('../lib/scheduler');
 
@@ -34,7 +34,7 @@ const schema = z.object({
     .optional(),
 });
 
-router.put('/', requirePasswordConfirm, async (req, res) => {
+router.put('/', requireSettingsUnlock, async (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   const s = await getSettings();

@@ -35,7 +35,7 @@ test("sidebar nav scrolls independently; brand and footer pinned", () => {
 
 test("main is the content scroller under the sticky bars", () => {
   assert.match(shell, /min-h-0 min-w-0 flex-1 flex-col overflow-hidden/);
-  assert.match(shell, /id="main-content"[^>]*min-h-0 w-full[^"]*flex-1 overflow-y-auto overscroll-contain/);
+  assert.match(shell, /id="main-content"[^>]*min-h-0 w-full[^"]*flex-1 touch-pan-y overflow-y-auto/);
   // Bottom-nav clearance on phones retained.
   assert.match(shell, /pb-24[^"]*lg:p-8/);
 });

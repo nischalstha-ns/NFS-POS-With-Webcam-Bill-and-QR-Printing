@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
 const stores = require('../lib/stores');
 const { encryptJson, decryptJson, decrypt } = require('../lib/secretBox');
 
@@ -26,7 +26,7 @@ admin.get('/', async (req, res) => res.json((await prisma.integration.findMany({
 const createSchema = z.object({ platform: z.enum(['woocommerce', 'shopify', 'generic']), name: z.string().trim().min(1).max(120) });
 // The webhook secret is returned ONCE here (paste it into the store's webhook
 // settings); only its encrypted form is kept.
-admin.post('/', requirePasswordConfirm, async (req, res) => {
+admin.post('/', requireSettingsUnlock, async (req, res) => {
   const p = createSchema.safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'Invalid input' });
   const secret = stores.newWebhookSecret();
@@ -45,7 +45,7 @@ const configSchema = z.object({
   accessToken: z.string().trim().max(200).optional(),
   locationId: z.string().trim().max(200).optional(),
 });
-admin.put('/:id', requirePasswordConfirm, async (req, res) => {
+admin.put('/:id', requireSettingsUnlock, async (req, res) => {
   const id = Number(req.params.id);
   const p = configSchema.safeParse(req.body);
   if (!Number.isInteger(id) || !p.success) return res.status(400).json({ error: 'Invalid input' });
@@ -61,7 +61,7 @@ admin.put('/:id', requirePasswordConfirm, async (req, res) => {
   res.json(view(updated, req));
 });
 
-admin.delete('/:id', requirePasswordConfirm, async (req, res) => {
+admin.delete('/:id', requireSettingsUnlock, async (req, res) => {
   try {
     await prisma.integration.delete({ where: { id: Number(req.params.id) } });
     res.status(204).end();

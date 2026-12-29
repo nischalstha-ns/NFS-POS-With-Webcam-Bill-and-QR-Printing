@@ -224,7 +224,10 @@ async function recoverJobs(db = prisma) {
 // Resolve one requested job item into a snapshot row. Invalid items become
 // FAILED rows (partial failure) instead of rejecting the whole job.
 async function resolveJobItem(db, raw, { mode, qrConfig }) {
-  const copies = Math.min(1000, Math.max(1, Math.floor(Number(raw?.copies)) || 1));
+  // Exact selected count: copies 0 means print none of this item — never
+  // silently round up to 1 (owner report: Print Center must print as
+  // many as selected, no more). Missing copies defaults to 1.
+  const copies = raw?.copies == null ? 1 : Math.min(1000, Math.max(0, Math.floor(Number(raw.copies)) || 0));
   const base = {
     copies,
     barcode: raw?.barcode !== false,
@@ -325,13 +328,15 @@ async function createPrintJob(db, input, createdBy) {
   const itemsIn = Array.isArray(input.items) ? input.items : [];
   if (itemsIn.length === 0) throw Object.assign(new Error('Job needs at least one item'), { status: 400 });
   if (itemsIn.length > 2000) throw Object.assign(new Error('Too many distinct items in one job (max 2000)'), { status: 400 });
-  const totalLabels = itemsIn.reduce((sum, i) => sum + Math.min(1000, Math.max(1, Math.floor(Number(i?.copies)) || 1)), 0);
+  const copiesOf = (i) => (i?.copies == null ? 1 : Math.min(1000, Math.max(0, Math.floor(Number(i.copies)) || 0)));
+  const totalLabels = itemsIn.reduce((sum, i) => sum + copiesOf(i), 0);
+  if (totalLabels === 0) throw Object.assign(new Error('Select at least one label to print (copies are 0)'), { status: 400 });
   if (totalLabels > MAX_LABELS_PER_JOB) {
     throw Object.assign(new Error(`Job has ${totalLabels} labels; the per-job cap is ${MAX_LABELS_PER_JOB}. Split it into smaller jobs.`), { status: 400 });
   }
   const settings = await getPrintSettings(db);
   const resolved = [];
-  for (const raw of itemsIn) resolved.push(await resolveJobItem(db, raw, { mode, qrConfig: settings.qr }));
+  for (const raw of itemsIn) { if (copiesOf(raw) === 0) continue; resolved.push(await resolveJobItem(db, raw, { mode, qrConfig: settings.qr })); }
   const failedLabels = resolved.filter((i) => i.status === 'FAILED').reduce((s, i) => s + i.copies, 0);
   const batch = batchId();
   const status = input.draft ? 'DRAFT'

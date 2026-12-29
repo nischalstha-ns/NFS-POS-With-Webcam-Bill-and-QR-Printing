@@ -58,7 +58,7 @@ function StoresCard() {
   const { show } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const { data: stores = [] } = useQuery({ queryKey: queryKeys.stores, queryFn: () => api.get<Store[]>("/integrations") });
   const [adding, setAdding] = useState(false);
   const [secret, setSecret] = useState<{ url: string; secret: string } | null>(null);
@@ -67,12 +67,12 @@ function StoresCard() {
   const [name, setName] = useState("");
 
   const create = useMutation({
-    mutationFn: () => withPasswordConfirm(t("settings.online.confirmConnect"), (confirmPassword) => api.post<Store & { webhookSecret: string }>("/integrations", { platform, name, confirmPassword })),
+    mutationFn: () => withSettingsUnlock(t("settings.online.confirmConnect"), (confirmPassword) => api.post<Store & { webhookSecret: string }>("/integrations", { platform, name, confirmPassword })),
     onSuccess: (r) => { if (r) { setAdding(false); setName(""); setSecret({ url: r.webhookUrl, secret: r.webhookSecret }); qc.invalidateQueries({ queryKey: queryKeys.stores }); } },
     onError: (e) => show(describeApiError(e, t("settings.online.connectFailed")), "error"),
   });
   const remove = useMutation({
-    mutationFn: (id: number) => withPasswordConfirm(t("settings.online.confirmDisconnect"), (confirmPassword) => api.delete(`/integrations/${id}`, { confirmPassword })),
+    mutationFn: (id: number) => withSettingsUnlock(t("settings.online.confirmDisconnect"), (confirmPassword) => api.delete(`/integrations/${id}`, { confirmPassword })),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.stores }),
   });
 
@@ -128,12 +128,12 @@ function OutboundDialog({ store, onClose }: { store: Store; onClose: () => void 
   const { show } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const [f, setF] = useState({ baseUrl: store.baseUrl, consumerKey: "", consumerSecret: "", shopDomain: store.shopDomain, accessToken: "", locationId: store.locationId });
   const save = useMutation({
     mutationFn: () => {
       const body = store.platform === "woocommerce" ? { baseUrl: f.baseUrl, ...(f.consumerKey ? { consumerKey: f.consumerKey } : {}), ...(f.consumerSecret ? { consumerSecret: f.consumerSecret } : {}) } : { shopDomain: f.shopDomain, locationId: f.locationId, ...(f.accessToken ? { accessToken: f.accessToken } : {}) };
-      return withPasswordConfirm(t("settings.online.confirmSaveStock"), (confirmPassword) => api.put(`/integrations/${store.id}`, { ...body, confirmPassword }));
+      return withSettingsUnlock(t("settings.online.confirmSaveStock"), (confirmPassword) => api.put(`/integrations/${store.id}`, { ...body, confirmPassword }));
     },
     onSuccess: (r) => { if (r) { show(t("settings.online.stockSaved"), "success"); qc.invalidateQueries({ queryKey: queryKeys.stores }); onClose(); } },
     onError: (e) => show(describeApiError(e, t("settings.online.saveFailed")), "error"),

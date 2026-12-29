@@ -1,6 +1,6 @@
 const express = require('express');
 const multer = require('multer');
-const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
 const vf = require('../lib/verifactu/service');
 
 const { httpError } = require('../lib/http');
@@ -25,11 +25,11 @@ const handle = (fn) => async (req, res) => {
 };
 
 router.get('/settings', handle(() => vf.getSettings()));
-router.put('/settings', requirePasswordConfirm, handle((req) => vf.saveSettings(req.body || {})));
+router.put('/settings', requireSettingsUnlock, handle((req) => vf.saveSettings(req.body || {})));
 router.post(
   '/certificate',
   uploadFile, // runs first so the form's confirmPassword field is parsed
-  requirePasswordConfirm,
+  requireSettingsUnlock,
   handle((req) => {
     if (!req.file) throw httpError('Choose the .p12 or .pfx certificate file.', 400);
     return vf.uploadCertificate(req.file.buffer, String(req.body?.password || ''));

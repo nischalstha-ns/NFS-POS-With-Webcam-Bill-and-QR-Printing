@@ -19,13 +19,13 @@ export function EmailTab() {
   const { show } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const { data } = useQuery({ queryKey: queryKeys.emailReports, queryFn: () => api.get<Cfg>("/email-reports") });
   const [f, setF] = useState<{ email: string; freq: string; host: string; port: string; secure: boolean; user: string; pass: string; from: string } | null>(null);
   const cur = f ?? (data && { email: data.reportEmail, freq: data.reportFrequency, host: data.smtp.host, port: String(data.smtp.port), secure: data.smtp.secure, user: data.smtp.user, pass: "", from: data.smtp.from });
 
   const save = useMutation({
-    mutationFn: () => withPasswordConfirm(t("settings.email.confirmSave"), (confirmPassword) =>
+    mutationFn: () => withSettingsUnlock(t("settings.email.confirmSave"), (confirmPassword) =>
       api.put("/email-reports", { reportEmail: cur!.email, reportFrequency: cur!.freq, ...(cur!.host ? { smtp: { host: cur!.host, port: Number(cur!.port) || 587, secure: cur!.secure, user: cur!.user || undefined, from: cur!.from || undefined, ...(cur!.pass ? { pass: cur!.pass } : {}) } } : {}), confirmPassword })),
     onSuccess: (r) => { if (r) { show(t("settings.email.saved"), "success"); setF(null); qc.invalidateQueries({ queryKey: queryKeys.emailReports }); } },
     onError: (e) => show(describeApiError(e, t("settings.email.saveFailed")), "error"),

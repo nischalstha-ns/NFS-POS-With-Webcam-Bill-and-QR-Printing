@@ -470,7 +470,8 @@ router.post('/units/generate', h(async (req, res) => {
     action: 'UNIT_QR_GENERATED', productId, productName: product.name, nfsCode: product.nfsCode,
     quantity, createdBy: actor(req), details: { from: codes[0], to: codes[codes.length - 1], variantId },
   });
-  res.status(201).json({ codes, generated: codes.length });
+  const created = await prisma.unitCode.findMany({ where: { code: { in: codes } }, select: { id: true, code: true }, orderBy: { sequence: 'asc' } });
+  res.status(201).json({ codes, generated: codes.length, unitIds: created.map((u) => u.id) });
 }));
 
 // POST /api/codes/units/:id/status {status} — manual correction between

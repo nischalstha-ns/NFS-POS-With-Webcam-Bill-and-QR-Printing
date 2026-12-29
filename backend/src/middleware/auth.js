@@ -1,4 +1,5 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { getJwtSecret } = require('../lib/secret');
 const prisma = require('../lib/prisma');
@@ -266,6 +267,103 @@ async function requirePasswordConfirm(req, res, next) {
   next();
 }
 
+// --- Settings unlock (1-hour step-up grace) -------------------------------
+// Changing settings needs the password ONCE, then further settings changes
+// within 1 hour skip the prompt automatically; after 1 hour it asks again
+// (owner request 2026-12-29). The unlock is a server-issued, httpOnly,
+// session-bound JWT cookie: bound to the user id + tokenVersion, so logout
+// / password change (tokenVersion bump) kills it, and another user's
+// session cannot ride it. "Lock now" revokes the token id server-side
+// (in-memory denylist, same single-process assumption as the failed-
+// attempt throttle above). High-risk non-settings actions (refunds, bill
+// cancel, backup/restore, app update) still use requirePasswordConfirm
+// every time — the grace covers settings only.
+const SETTINGS_UNLOCK_COOKIE = 'nfs_settings_unlock';
+const SETTINGS_UNLOCK_TTL_MS = 60 * 60 * 1000; // exactly 1 hour
+const revokedUnlockIds = new Map(); // jti -> exp (ms), pruned on use
+
+function pruneRevokedUnlocks(now = Date.now()) {
+  for (const [jti, exp] of revokedUnlockIds) if (exp <= now) revokedUnlockIds.delete(jti);
+}
+
+function issueSettingsUnlock(user, req, res, now = Date.now()) {
+  const jti = crypto.randomUUID();
+  const expiresAt = now + SETTINGS_UNLOCK_TTL_MS;
+  const token = jwt.sign(
+    { sub: user.id, tv: user.tokenVersion ?? 0, scope: 'settings-unlock', jti },
+    JWT_SECRET,
+    { algorithm: 'HS256', expiresIn: Math.floor(SETTINGS_UNLOCK_TTL_MS / 1000) }
+  );
+  res.cookie(SETTINGS_UNLOCK_COOKIE, token, {
+    ...sessionCookieOptions(req),
+    maxAge: SETTINGS_UNLOCK_TTL_MS,
+  });
+  return { expiresAt, jti };
+}
+
+function clearSettingsUnlock(req, res) {
+  res.clearCookie(SETTINGS_UNLOCK_COOKIE, sessionCookieOptions(req));
+}
+
+// Returns { expiresAt, remainingSeconds } when a valid unlock cookie for
+// THIS session user is present, else null. `now` is injectable for tests.
+async function readSettingsUnlock(req, now = Date.now()) {
+  const token = req.cookies?.[SETTINGS_UNLOCK_COOKIE];
+  if (!token || !req.user) return null;
+  let payload;
+  try {
+    payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], clockTimestamp: Math.floor(now / 1000) });
+  } catch {
+    return null; // expired (>1h) or forged: ask for the password again
+  }
+  if (payload.scope !== 'settings-unlock' || payload.sub !== req.user.id) return null;
+  pruneRevokedUnlocks(now);
+  if (payload.jti && revokedUnlockIds.has(payload.jti)) return null;
+  const user = await prisma.user.findUnique({ where: { id: payload.sub } });
+  if (!user || !user.active || (payload.tv ?? 0) !== user.tokenVersion) return null;
+  if (user.role !== 'admin' && user.role !== 'manager') return null;
+  const expiresAt = payload.exp * 1000;
+  return { expiresAt, remainingSeconds: Math.max(0, Math.floor((expiresAt - now) / 1000)), jti: payload.jti };
+}
+
+function revokeSettingsUnlock(req, res) {
+  const token = req.cookies?.[SETTINGS_UNLOCK_COOKIE];
+  if (token) {
+    try {
+      const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'], ignoreExpiration: true });
+      if (payload.jti) revokedUnlockIds.set(payload.jti, (payload.exp || 0) * 1000);
+    } catch { /* nothing valid to revoke */ }
+  }
+  clearSettingsUnlock(req, res);
+}
+
+// Settings-mutation gate: a live 1-hour unlock OR the password in this
+// request (which then starts the hour). Cashiers never pass: settings
+// routes are admin-gated before this, and the unlock itself is only
+// issued to admin/manager. Expired/absent unlock -> 401 with a distinct
+// code so the UI shows the password dialog once and retries the save.
+async function requireSettingsUnlock(req, res, next) {
+  if (await readSettingsUnlock(req)) return next();
+  const password = req.body?.confirmPassword ?? req.get?.('x-confirm-password');
+  if (typeof password === 'string' && password) {
+    const ok = await verifyPassword(req.user.id, password, req);
+    if (ok) {
+      const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+      if (user && (user.role === 'admin' || user.role === 'manager')) {
+        issueSettingsUnlock(user, req, res);
+        audit(req, 'settings.unlock', 'User', req.user.id, { via: 'settings-save', ttlMinutes: 60 });
+        return next();
+      }
+      return res.status(403).json({ error: 'Only admin or manager can change settings', code: 'SETTINGS_UNLOCK_FORBIDDEN' });
+    }
+    return res.status(401).json({ error: 'Wrong password — settings not saved', code: 'PASSWORD_CONFIRM_REQUIRED' });
+  }
+  return res.status(401).json({
+    error: 'Enter your password to change settings (valid for 1 hour)',
+    code: 'SETTINGS_UNLOCK_REQUIRED',
+  });
+}
+
 module.exports = {
   issueToken,
   setSessionCookie,
@@ -281,6 +379,13 @@ module.exports = {
   MANAGER_PERMISSIONS,
   CASHIER_DEFAULT_PERMISSIONS,
   requirePasswordConfirm,
+  requireSettingsUnlock,
+  issueSettingsUnlock,
+  readSettingsUnlock,
+  revokeSettingsUnlock,
+  clearSettingsUnlock,
+  SETTINGS_UNLOCK_COOKIE,
+  SETTINGS_UNLOCK_TTL_MS,
   verifyPassword,
   readSession,
   cookieSecure,

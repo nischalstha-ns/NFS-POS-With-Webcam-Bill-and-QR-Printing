@@ -58,7 +58,7 @@ const PROVIDERS: { id: Provider; labelKey: TranslationKey; descKey: TranslationK
 export function BackendTab() {
   const { t } = useTranslation();
   const { show } = useToast();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock, withPasswordConfirm } = usePasswordConfirm();
   const queryClient = useQueryClient();
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["backend-connection"],
@@ -153,7 +153,7 @@ export function BackendTab() {
   async function saveConnection() {
     setSaving(true);
     try {
-      const saved = await withPasswordConfirm(t("settings.backend.confirmSave"), (confirmPassword) =>
+      const saved = await withSettingsUnlock(t("settings.backend.confirmSave"), (confirmPassword) =>
         api.put<BackendView>("/settings/backend-connection", {
           provider,
           config: formConfig(),

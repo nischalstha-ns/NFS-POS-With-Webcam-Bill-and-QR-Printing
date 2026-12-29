@@ -175,6 +175,7 @@ test('audit 66 medium: unshifted cash, audit gaps, session, export, dashboard, l
     // Failed step-up: wrong password audited, missing password is just the prompt.
     const auditCount = async (action) => (await admin.get(`/api/audit?action=${action}&limit=500`)).data.total;
     await sleep(150);
+    await admin.post('/api/settings/unlock/lock'); // end 1-hour grace for the step-up checks below
     const beforeFails = await auditCount('auth.password-confirm-failed');
     assert.equal((await admin.put('/api/settings', { shopName: 'X' })).status, 401);
     await sleep(150);

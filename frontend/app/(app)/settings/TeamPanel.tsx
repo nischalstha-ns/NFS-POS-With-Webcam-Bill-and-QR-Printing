@@ -81,7 +81,7 @@ export function TeamPanel() {
 function MemberDrawer({ user, isSelf, onClose }: { user: AuthUser | null; isSelf: boolean; onClose: () => void }) {
   const { show } = useToast();
   const { t } = useTranslation();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const create = useCreateUser();
   const update = useUpdateUser();
   const [name, setName] = useState(user?.name ?? "");
@@ -97,7 +97,7 @@ function MemberDrawer({ user, isSelf, onClose }: { user: AuthUser | null; isSelf
     setBusy(true);
     try {
       const maxDiscountPercent = cap.trim() === "" ? null : Math.min(100, Math.max(0, Number(cap) || 0));
-      const done = await withPasswordConfirm(user ? t("team.passwordPromptUpdate") : t("team.passwordPromptCreate"), async (confirmPassword) => {
+      const done = await withSettingsUnlock(user ? t("team.passwordPromptUpdate") : t("team.passwordPromptCreate"), async (confirmPassword) => {
         if (!user) return create.mutateAsync({ name, email, password, role, permissions: perms, maxDiscountPercent, confirmPassword });
         return update.mutateAsync({ id: user.id, data: { name, role, active, permissions: perms, maxDiscountPercent, ...(password ? { password } : {}), confirmPassword } });
       });

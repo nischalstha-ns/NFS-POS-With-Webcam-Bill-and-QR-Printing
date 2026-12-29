@@ -389,7 +389,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <UpdateBanner isAdmin={isAdmin(me)} />
 
-        <main id="main-content" tabIndex={-1} className="mx-auto min-h-0 w-full max-w-[1440px] flex-1 overflow-y-auto overscroll-contain bg-background p-4 pb-24 outline-none sm:p-6 sm:pb-24 lg:p-8">{children}</main>
+        <main id="main-content" tabIndex={-1} className="mx-auto min-h-0 w-full max-w-[1440px] flex-1 touch-pan-y overflow-y-auto bg-background p-4 pb-24 outline-none sm:p-6 sm:pb-24 lg:p-8">{children}</main>
 
         {/* Compact bottom navigation on phones/tablets — 44px+ touch targets. */}
         <nav ref={bottomNavRef} onKeyDown={bottomNavKeyDown} aria-label={t("shell.primaryNav")} className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-surface/95 pb-[env(safe-area-inset-bottom)] lg:hidden">

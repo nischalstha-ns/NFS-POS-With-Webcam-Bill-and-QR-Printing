@@ -135,12 +135,12 @@ function ApiKeyRow({
 }) {
   const { show } = useToast();
   const { t } = useTranslation();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const update = useUpdateApiKey();
   const del = useDeleteApiKey();
 
   async function toggleRevoke() {
-    const result = await withPasswordConfirm(apiKey.revoked ? t("settings.integrations.confirmReenable") : t("settings.integrations.confirmRevoke"), (confirmPassword) =>
+    const result = await withSettingsUnlock(apiKey.revoked ? t("settings.integrations.confirmReenable") : t("settings.integrations.confirmRevoke"), (confirmPassword) =>
       update.mutateAsync({ id: apiKey.id, revoked: !apiKey.revoked, confirmPassword })
     );
     if (result) show(apiKey.revoked ? t("settings.integrations.keyReenabled") : t("settings.integrations.keyRevoked"), "success");
@@ -148,7 +148,7 @@ function ApiKeyRow({
 
   async function remove() {
     if (!window.confirm(t("settings.integrations.confirmDelete", { name: apiKey.name }))) return;
-    const result = await withPasswordConfirm(t("settings.integrations.confirmDeleteKey"), (confirmPassword) =>
+    const result = await withSettingsUnlock(t("settings.integrations.confirmDeleteKey"), (confirmPassword) =>
       del.mutateAsync({ id: apiKey.id, confirmPassword })
     );
     if (result !== undefined) show(t("settings.integrations.keyDeleted"), "success");
@@ -203,7 +203,7 @@ function ApiKeyFormModal({
 }) {
   const { show } = useToast();
   const { t } = useTranslation();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const create = useCreateApiKey();
   const update = useUpdateApiKey();
   const [name, setName] = useState(editing?.name ?? "");
@@ -222,7 +222,7 @@ function ApiKeyFormModal({
         // PUT, so including it unchanged on every rename/toggle edit would
         // silently invalidate a storefront's already-configured secret.
         const webhookChanged = webhookUrl !== (editing.webhookUrl ?? "");
-        const result = await withPasswordConfirm(t("settings.integrations.confirmUpdateKey"), (confirmPassword) =>
+        const result = await withSettingsUnlock(t("settings.integrations.confirmUpdateKey"), (confirmPassword) =>
           update.mutateAsync({
             id: editing.id,
             name,
@@ -240,7 +240,7 @@ function ApiKeyFormModal({
           }
         }
       } else {
-        const result = await withPasswordConfirm(t("settings.integrations.confirmCreateKey"), (confirmPassword) =>
+        const result = await withSettingsUnlock(t("settings.integrations.confirmCreateKey"), (confirmPassword) =>
           create.mutateAsync({ name, scopes, webhookUrl, confirmPassword })
         );
         if (result) onCreated(result);

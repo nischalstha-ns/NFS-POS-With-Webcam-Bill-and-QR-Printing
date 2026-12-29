@@ -34,7 +34,7 @@ export default function BranchesPage() {
   const readOnly = isFranchisor(me);
   const { show } = useToast();
   const { t } = useTranslation();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [addOpen, setAddOpen] = useState(false);
@@ -121,7 +121,7 @@ export default function BranchesPage() {
         </ul>
       </section>
 
-      {addOpen && <AddBranch onClose={() => setAddOpen(false)} onCreated={(code, s) => { setAddOpen(false); setSecret({ code, secret: s }); qc.invalidateQueries({ queryKey: queryKeys.hub }); }} withConfirm={withPasswordConfirm} />}
+      {addOpen && <AddBranch onClose={() => setAddOpen(false)} onCreated={(code, s) => { setAddOpen(false); setSecret({ code, secret: s }); qc.invalidateQueries({ queryKey: queryKeys.hub }); }} withConfirm={withSettingsUnlock} />}
       {secret && (
         <Modal title={t("branches.createdTitle", { code: secret.code })} onClose={() => setSecret(null)} size="sm" closeOnBackdrop={false}>
           <p className="mb-2 text-sm">{t("branches.secretHint1")}<b>{t("branches.secretSettings")}</b>{t("branches.secretHint2")}<b>{t("branches.secretOnce")}</b>.</p>
@@ -134,7 +134,7 @@ export default function BranchesPage() {
   );
 }
 
-function AddBranch({ onClose, onCreated, withConfirm }: { onClose: () => void; onCreated: (code: string, secret: string) => void; withConfirm: ReturnType<typeof usePasswordConfirm>["withPasswordConfirm"] }) {
+function AddBranch({ onClose, onCreated, withConfirm }: { onClose: () => void; onCreated: (code: string, secret: string) => void; withConfirm: ReturnType<typeof usePasswordConfirm>["withSettingsUnlock"] }) {
   const { show } = useToast();
   const { t } = useTranslation();
   const [code, setCode] = useState("");

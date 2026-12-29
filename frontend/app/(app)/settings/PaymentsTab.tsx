@@ -85,13 +85,13 @@ function NepalMethodSection({
   const { t } = useTranslation();
   const { show } = useToast();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
   const qrSrc = paymentQrSrc(config.qrFile);
 
   const upload = useMutation({
     mutationFn: (image: string) =>
-      withPasswordConfirm(t("settings.nepal.confirmSaveQr"), (confirmPassword) =>
+      withSettingsUnlock(t("settings.nepal.confirmSaveQr"), (confirmPassword) =>
         api.put<{ qrFile: string }>(`/settings/payment-qr/${config.method}`, { image, confirmPassword })
       ),
     onSuccess: (r) => {
@@ -104,7 +104,7 @@ function NepalMethodSection({
   });
   const remove = useMutation({
     mutationFn: () =>
-      withPasswordConfirm(t("settings.nepal.confirmRemoveQr"), (confirmPassword) =>
+      withSettingsUnlock(t("settings.nepal.confirmRemoveQr"), (confirmPassword) =>
         api.delete(`/settings/payment-qr/${config.method}`, { confirmPassword })
       ),
     onSuccess: (r) => {
@@ -219,7 +219,7 @@ function TerminalCard() {
   const { show } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const { data } = useQuery({ queryKey: ["terminal-config"], queryFn: () => api.get<{ provider: string; configured: boolean; readerId: string; deviceId: string; sandbox: boolean }>("/payments/terminal-config") });
   const [provider, setProvider] = useState<string | null>(null);
   const [secret, setSecret] = useState("");
@@ -229,7 +229,7 @@ function TerminalCard() {
   const rid = readerId ?? (p === "square" ? data?.deviceId : data?.readerId) ?? "";
 
   const saveCfg = useMutation({
-    mutationFn: () => withPasswordConfirm(t("settings.payments.confirmSaveTerminal"), (confirmPassword) =>
+    mutationFn: () => withSettingsUnlock(t("settings.payments.confirmSaveTerminal"), (confirmPassword) =>
       api.put("/payments/terminal-config", { provider: p, ...(secret ? { secret } : {}), ...(p === "stripe" ? { readerId: rid } : {}), ...(p === "square" ? { deviceId: rid, sandbox: sandbox ?? data?.sandbox ?? false } : {}), confirmPassword })),
     onSuccess: (r) => { if (r) { show(t("settings.payments.saved"), "success"); setSecret(""); qc.invalidateQueries({ queryKey: ["terminal-config"] }); qc.invalidateQueries({ queryKey: queryKeys.shopSettings }); } },
     onError: (e) => show(describeApiError(e, t("settings.payments.saveFailed")), "error"),
@@ -258,7 +258,7 @@ function FxCard({ base }: { base: string }) {
   const { show } = useToast();
   const { t } = useTranslation();
   const qc = useQueryClient();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const { data: currencies } = useCurrencies();
   const { data: fx } = useQuery({ queryKey: queryKeys.fx, queryFn: () => api.get<{ base: string; rates: Record<string, number>; updatedAt: string | null }>("/payments/fx") });
   const [rates, setRates] = useState<Record<string, string> | null>(null);
@@ -266,7 +266,7 @@ function FxCard({ base }: { base: string }) {
   const cur = rates ?? Object.fromEntries(Object.entries(fx?.rates ?? {}).map(([k, v]) => [k, String(v)]));
 
   const saveRates = useMutation({
-    mutationFn: () => withPasswordConfirm(t("settings.payments.confirmSaveRates"), (confirmPassword) => api.put("/payments/fx", { rates: Object.fromEntries(Object.entries(cur).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)])), confirmPassword })),
+    mutationFn: () => withSettingsUnlock(t("settings.payments.confirmSaveRates"), (confirmPassword) => api.put("/payments/fx", { rates: Object.fromEntries(Object.entries(cur).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)])), confirmPassword })),
     onSuccess: (r) => { if (!r) return; show(t("settings.payments.ratesSaved"), "success"); setRates(null); qc.invalidateQueries({ queryKey: queryKeys.fx }); },
     onError: (e) => show(describeApiError(e, t("settings.payments.saveFailed")), "error"),
   });

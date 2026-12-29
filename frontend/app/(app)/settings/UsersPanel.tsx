@@ -30,7 +30,7 @@ export function UsersPanel() {
   const createUser = useCreateUser();
   const updateUser = useUpdateUser();
   const { show } = useToast();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const { t } = useTranslation();
 
   const createSchema = useMemo(
@@ -55,7 +55,7 @@ export function UsersPanel() {
   const { ref: tableNavRef, onKeyDown: tableNavKeyDown } = useRovingNavigation({ itemSelector: "[data-kb-row]", orientation: "rows" });
 
   async function onCreate(values: CreateForm) {
-    const result = await withPasswordConfirm(t("settings.users.confirmCreate"), (confirmPassword) =>
+    const result = await withSettingsUnlock(t("settings.users.confirmCreate"), (confirmPassword) =>
       createUser.mutateAsync({ ...values, confirmPassword })
     );
     if (result) {
@@ -66,7 +66,7 @@ export function UsersPanel() {
   }
 
   async function toggleActive(id: number, active: boolean) {
-    const result = await withPasswordConfirm(
+    const result = await withSettingsUnlock(
       active ? t("settings.users.confirmEnable") : t("settings.users.confirmDisable"),
       (confirmPassword) => updateUser.mutateAsync({ id, data: { active, confirmPassword } }),
     );

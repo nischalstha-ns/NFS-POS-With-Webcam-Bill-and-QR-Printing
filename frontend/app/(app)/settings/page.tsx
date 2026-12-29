@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -80,6 +80,40 @@ const TAB_LABELS: Record<Tab, TranslationKey> = {
   Updates: "settings.tabs.updates",
 };
 
+
+// 1-hour settings unlock status: password once, then saves skip the
+// prompt until the hour ends. Lock now ends it immediately.
+function SettingsUnlockBar() {
+  const { t } = useTranslation();
+  const [remaining, setRemaining] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = () =>
+      api.get<{ unlocked: boolean; remainingSeconds: number }>("/settings/unlock/status")
+        .then((r) => { if (alive) setRemaining(r.unlocked ? r.remainingSeconds : 0); })
+        .catch(() => { if (alive) setRemaining(0); });
+    load();
+    const id = setInterval(load, 30000);
+    return () => { alive = false; clearInterval(id); };
+  }, []);
+  if (remaining === null) return null;
+  const unlocked = remaining > 0;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-3 rounded-lg bg-surface-muted px-3 py-2 text-sm">
+      <span>{unlocked ? t("settings.unlock.unlocked", { minutes: Math.max(1, Math.ceil(remaining / 60)) }) : t("settings.unlock.locked")}</span>
+      {unlocked && (
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={async () => { await api.post("/settings/unlock/lock"); setRemaining(0); }}
+        >
+          {t("settings.unlock.lockNow")}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export default function SettingsPage() {
   const { data: settings, isLoading, isError, error, refetch } = useShopSettings();
   const { t } = useTranslation();
@@ -139,6 +173,7 @@ export default function SettingsPage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold text-foreground">{t("settings.title")}</h1>
+      <SettingsUnlockBar />
 
       {hiddenNotice && (
         <p role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-foreground-muted">

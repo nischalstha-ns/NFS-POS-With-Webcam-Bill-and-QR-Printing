@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm, readSession, verifyPassword } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireManagerOrAdmin, requireSettingsUnlock, readSession, verifyPassword, issueSettingsUnlock, readSettingsUnlock, revokeSettingsUnlock } = require('../middleware/auth');
 const { audit } = require('../lib/audit');
 const { CURRENCIES, symbolFor } = require('../lib/currency');
 const { saveSignature } = require('../lib/signatures');
@@ -172,6 +172,33 @@ function normalizeNepalBilling(data, existing) {
   return null;
 }
 
+// ---- Settings unlock (1-hour password grace) ------------------------------
+// POST /unlock with the admin/manager password starts the hour; settings
+// saves inside the hour skip the prompt, after it the API answers 401
+// SETTINGS_UNLOCK_REQUIRED and the UI asks once and retries. Cashiers
+// cannot unlock. Wrong passwords share verifyPassword's rate limit.
+router.post('/unlock', requireAuth, requireManagerOrAdmin, async (req, res) => {
+  const ok = await verifyPassword(req.user.id, req.body?.password ?? req.body?.confirmPassword, req);
+  if (!ok) return res.status(401).json({ error: 'Wrong password', code: 'PASSWORD_CONFIRM_REQUIRED' });
+  const user = await prisma.user.findUnique({ where: { id: req.user.id } });
+  const { expiresAt } = issueSettingsUnlock(user, req, res);
+  audit(req, 'settings.unlock', 'User', req.user.id, { via: 'unlock-endpoint', ttlMinutes: 60 });
+  res.json({ unlocked: true, expiresAt: new Date(expiresAt).toISOString(), remainingSeconds: 3600 });
+});
+
+router.get('/unlock/status', requireAuth, requireManagerOrAdmin, async (req, res) => {
+  const unlock = await readSettingsUnlock(req);
+  res.json(unlock
+    ? { unlocked: true, expiresAt: new Date(unlock.expiresAt).toISOString(), remainingSeconds: unlock.remainingSeconds }
+    : { unlocked: false, expiresAt: null, remainingSeconds: 0 });
+});
+
+router.post('/unlock/lock', requireAuth, requireManagerOrAdmin, async (req, res) => {
+  revokeSettingsUnlock(req, res);
+  audit(req, 'settings.lock', 'User', req.user.id, {});
+  res.json({ unlocked: false, expiresAt: null, remainingSeconds: 0 });
+});
+
 // GET /api/settings/currencies — currency options for the settings UI
 router.get('/currencies', (req, res) => {
   res.json(CURRENCIES);
@@ -258,7 +285,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT /api/settings — admins edit company/currency/tax/loyalty/receipt config
-router.put('/', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const existing = await getSettings();
   if (!existing) return res.status(404).json({ error: 'No shop settings to update' });
 
@@ -272,12 +299,13 @@ router.put('/', requireAuth, requireAdmin, requirePasswordConfirm, async (req, r
   if (nepalError) return res.status(400).json({ error: nepalError });
 
   const updated = await prisma.shopSettings.update({ where: { id: existing.id }, data });
+  audit(req, 'settings.update', 'ShopSettings', existing.id, { fields: Object.keys(data) });
   res.json(clientView(updated, true));
 });
 
 // PUT /api/settings/signature — upload the authorised signatory's signature
 // (PNG/JPEG data URL, max 300 KB). Printed on A4 invoices and receipts.
-router.put('/signature', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/signature', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const existing = await getSettings();
   if (!existing) return res.status(404).json({ error: 'No shop settings' });
   try {
@@ -289,7 +317,7 @@ router.put('/signature', requireAuth, requireAdmin, requirePasswordConfirm, asyn
   }
 });
 
-router.delete('/signature', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.delete('/signature', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const existing = await getSettings();
   if (!existing) return res.status(404).json({ error: 'No shop settings' });
   await prisma.shopSettings.update({ where: { id: existing.id }, data: { signatureFile: null } });
@@ -305,7 +333,7 @@ const qrColumnFor = (method) => {
   return meta ? `${meta.prefix}QrFile` : null;
 };
 
-router.put('/payment-qr/:method', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/payment-qr/:method', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const column = qrColumnFor(req.params.method);
   if (!column) return res.status(400).json({ error: 'Unknown payment method' });
   const existing = await getSettings();
@@ -319,7 +347,7 @@ router.put('/payment-qr/:method', requireAuth, requireAdmin, requirePasswordConf
   }
 });
 
-router.delete('/payment-qr/:method', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.delete('/payment-qr/:method', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const column = qrColumnFor(req.params.method);
   if (!column) return res.status(400).json({ error: 'Unknown payment method' });
   const existing = await getSettings();
@@ -369,7 +397,7 @@ router.get('/backend-connection', requireAuth, requireAdmin, async (req, res) =>
   res.json(backendView(settings));
 });
 
-router.put('/backend-connection', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
+router.put('/backend-connection', requireAuth, requireAdmin, requireSettingsUnlock, async (req, res) => {
   const settings = await getSettings();
   if (!settings) return res.status(404).json({ error: 'No shop settings' });
   const provider = req.body?.provider;

@@ -336,7 +336,7 @@ export function PrintCenterTab({
                 <Button className="mt-4" onClick={goAllCodes}>{t("codes.pcGoAllCodes")}</Button>
               </div>
             ) : (
-              <ul ref={listNavRef} onKeyDown={listNavKeyDown} className="max-h-96 divide-y divide-border overflow-y-auto">
+              <ul ref={listNavRef} onKeyDown={listNavKeyDown} className="divide-y divide-border">
                 {selection.map((item) => {
                   const img = productImageSrc(item.imageFile);
                   return (
@@ -375,13 +375,13 @@ export function PrintCenterTab({
                         {t("codes.copies")}
                         <input
                           type="number"
-                          min={0}
+                          min={1}
                           max={999}
                           className={`${inputCls} w-[4.5rem] px-2 py-1.5`}
                           value={item.copies}
                           aria-label={`${t("codes.copies")} — ${item.name}`}
                           onChange={(e) =>
-                            updateItem(item.productId, { copies: Math.max(0, Number.parseInt(e.target.value, 10) || 0) })
+                            updateItem(item.productId, { copies: Math.max(1, Number.parseInt(e.target.value, 10) || 1) })
                           }
                         />
                       </label>
@@ -413,6 +413,9 @@ export function PrintCenterTab({
                 <dd className="text-lg font-semibold text-foreground">{totals.pages}</dd>
               </div>
             </dl>
+            <p role="status" className="mt-2 text-center text-sm font-medium text-foreground">
+              {t("codes.exactCount", { products: totals.unique, labels: totals.labels })}
+            </p>
           </Card>
 
           {/* Mode / template / layout */}
@@ -476,7 +479,7 @@ export function PrintCenterTab({
                 )}
               </ul>
             )}
-            <div className="overflow-auto rounded-xl bg-surface-muted p-4">
+            <div className="codes-scroll-x rounded-xl bg-surface-muted p-4">
               <div
                 className="relative mx-auto bg-white shadow"
                 style={{ width: page.widthMm * previewScale, height: page.heightMm * previewScale }}
@@ -486,7 +489,7 @@ export function PrintCenterTab({
                 {layout.header && (
                   <div className="absolute inset-x-0 top-0 text-center text-[10px] font-semibold text-black">{layout.header}</div>
                 )}
-                {Array.from({ length: Math.min(grid.labelsPerPage, 240) }).map((_, i) => {
+                {Array.from({ length: grid.labelsPerPage }).map((_, i) => {
                   const col = grid.columns ? i % grid.columns : 0;
                   const row = grid.columns ? Math.floor(i / grid.columns) : 0;
                   const item = pageLabels[i];

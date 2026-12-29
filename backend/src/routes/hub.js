@@ -3,7 +3,7 @@ const rateLimit = require('express-rate-limit');
 const crypto = require('crypto');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
 const { encrypt, encryptJson, decrypt } = require('../lib/secretBox');
 const { round2 } = require('../lib/pricing');
 const { dayKey } = require('../lib/reports');
@@ -82,7 +82,7 @@ views.get('/transfers', async (req, res) => res.json(await prisma.transfer.findM
 const adminOnly = [requireAdmin];
 
 const branchSchema = z.object({ code: z.string().trim().regex(/^[A-Za-z0-9_-]{2,20}$/), name: z.string().trim().min(1).max(120) });
-views.post('/branches', ...adminOnly, requirePasswordConfirm, async (req, res) => {
+views.post('/branches', ...adminOnly, requireSettingsUnlock, async (req, res) => {
   const p = branchSchema.safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'Invalid input' });
   const secret = crypto.randomBytes(32).toString('base64url');
@@ -95,7 +95,7 @@ views.post('/branches', ...adminOnly, requirePasswordConfirm, async (req, res) =
   }
 });
 
-views.delete('/branches/:id', ...adminOnly, requirePasswordConfirm, async (req, res) => {
+views.delete('/branches/:id', ...adminOnly, requireSettingsUnlock, async (req, res) => {
   try {
     await prisma.branch.delete({ where: { id: Number(req.params.id) } });
     res.status(204).end();
@@ -149,7 +149,7 @@ const cfgSchema = z.object({
   branchCode: z.string().trim().regex(/^[A-Za-z0-9_-]{2,20}$/).optional().or(z.literal('')),
   secret: z.string().trim().min(16).max(200).optional(),
 });
-cfg.put('/', requirePasswordConfirm, async (req, res) => {
+cfg.put('/', requireSettingsUnlock, async (req, res) => {
   const p = cfgSchema.safeParse(req.body);
   if (!p.success) return res.status(400).json({ error: 'Invalid input' });
   const s = await getSettings();

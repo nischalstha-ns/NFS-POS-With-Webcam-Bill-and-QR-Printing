@@ -48,7 +48,7 @@ const STATUS: Record<RecordRow["status"], string> = {
 export function VerifactuTab() {
   const { show } = useToast();
   const { t } = useTranslation();
-  const { withPasswordConfirm } = usePasswordConfirm();
+  const { withSettingsUnlock } = usePasswordConfirm();
   const qc = useQueryClient();
   const refresh = () => qc.invalidateQueries({ queryKey: ["verifactu"] });
   const { data } = useQuery({ queryKey: ["verifactu", "settings"], queryFn: () => api.get<Cfg>("/verifactu/settings") });
@@ -64,7 +64,7 @@ export function VerifactuTab() {
   const cur = f ?? (data && { enabled: data.enabled, environment: data.environment, nif: data.nif, series: data.series });
 
   const save = useMutation({
-    mutationFn: () => withPasswordConfirm(t("settings.verifactu.confirmSave"), (confirmPassword) => api.put<Cfg>("/verifactu/settings", { ...cur, confirmPassword })),
+    mutationFn: () => withSettingsUnlock(t("settings.verifactu.confirmSave"), (confirmPassword) => api.put<Cfg>("/verifactu/settings", { ...cur, confirmPassword })),
     onSuccess: (r) => {
       if (!r) return;
       show("Saved", "success");
@@ -75,7 +75,7 @@ export function VerifactuTab() {
   });
   const upload = useMutation({
     mutationFn: (chosen: File) =>
-      withPasswordConfirm(t("settings.verifactu.confirmCertificate"), (confirmPassword) => {
+      withSettingsUnlock(t("settings.verifactu.confirmCertificate"), (confirmPassword) => {
         const form = new FormData();
         form.append("file", chosen);
         form.append("password", password);
