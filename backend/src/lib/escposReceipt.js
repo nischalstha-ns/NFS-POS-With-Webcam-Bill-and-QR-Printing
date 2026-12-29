@@ -246,6 +246,7 @@ function buildReceiptEscPos({ shop, invoice, width = 42, copy = false }) {
     push('');
     push(toPrinterText(`Signature: ______________${shop.signatoryName ? ` ${shop.signatoryName}` : ''}`));
   }
+  if (invoice.note) { push(rule(width)); for (const l of wrap(toPrinterText(`Note: ${invoice.note}`), width)) push(l); }
   push(rule(width));
   for (const l of wrap(shop.receiptFooter || 'Thank You! Visit Again.', width)) push(center(l, width));
 

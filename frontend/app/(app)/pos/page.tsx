@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet } from "lucide-react";
+import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet, StickyNote } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
@@ -167,6 +167,7 @@ export default function PosPage() {
   const [gstin, setGstin] = useState("");
   const [buyerPan, setBuyerPan] = useState("");
   const [buyerAddress, setBuyerAddress] = useState("");
+  const [billNote, setBillNote] = useState("");
   const [payCurrency, setPayCurrency] = useState("");
   const [terminalPaymentId, setTerminalPaymentId] = useState<string | null>(null);
   const [scaleBusy, setScaleBusy] = useState<number | null>(null);
@@ -449,6 +450,7 @@ export default function PosPage() {
     setGstin("");
     setBuyerPan("");
     setBuyerAddress("");
+    setBillNote("");
     setPayCurrency("");
     setTerminalPaymentId(null);
     setSplitAmounts({ CASH: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
@@ -525,7 +527,7 @@ export default function PosPage() {
       // Idempotency: one key per bill content. A retry after a lost
       // response reuses it (server returns the original invoice, stock
       // deducted once); editing the bill mints a fresh key.
-      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid: effectiveAmountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, payCurrency, terminalPaymentId });
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid: effectiveAmountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, billNote, payCurrency, terminalPaymentId });
       if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
         checkoutKeyRef.current = {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
@@ -562,6 +564,7 @@ export default function PosPage() {
           ...(gstin.trim() ? { customerGstin: gstin.trim().toUpperCase() } : {}),
           ...(buyerPan.trim() ? { customerPan: buyerPan.trim() } : {}),
           ...(buyerAddress.trim() ? { customerAddress: buyerAddress.trim() } : {}),
+          ...(billNote.trim() ? { note: billNote.trim().slice(0, 500) } : {}),
           ...(payCurrency && fxRate ? { payCurrency } : {}),
           ...(terminalPaymentId ? { terminalPaymentId } : {}),
           duePaid: dueToClear,
@@ -650,7 +653,7 @@ export default function PosPage() {
       setIsCheckingOut(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [quote.total, shop?.vatRegistered, gstin, buyerPan, buyerAddress, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, customer, collectTotal, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
+  }, [quote.total, shop?.vatRegistered, gstin, buyerPan, buyerAddress, billNote, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, customer, collectTotal, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
 
   // Enter / Continue: advance exactly one step. Empty bill only shows the
   // scan-to-begin hint; invalid split blocks Step 3 -> 4 in place.
@@ -874,6 +877,7 @@ export default function PosPage() {
       setGstin(draft.gstin);
       setBuyerPan(draft.buyerPan ?? "");
       setBuyerAddress(draft.buyerAddress ?? "");
+      setBillNote(draft.note ?? "");
       setDiscountType(draft.discountType);
       setDiscountValue(draft.discountValue);
       setPaymentMethod(draft.paymentMethod);
@@ -948,7 +952,7 @@ export default function PosPage() {
   useEffect(() => {
     if (!draftReadyRef.current) return;
     const input = {
-      cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin, buyerPan, buyerAddress,
+      cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin, buyerPan, buyerAddress, note: billNote,
       discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod,
       payments: splitPayments ?? [], returnLines, pointsRedeemed, useCredit, refundMode,
       checkoutKey: checkoutKeyState?.key ?? null,
@@ -956,7 +960,7 @@ export default function PosPage() {
     };
     if (hasDraftContent({ ...input, version: 1, savedAt: Date.now() } as never)) saveCartDraft(input);
     else clearCartDraft();
-  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode, checkoutKeyState]);
+  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, billNote, discountType, discountValue, paymentMethod, amountPaid, udharoAmountPaid, udharoPaidMethod, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode, checkoutKeyState]);
 
   // Customer search by name or phone (autofill; walk-in stays the default).
   const customerQuery = useDebouncedValue((customerPhone || customerName).trim(), 250);
@@ -2205,6 +2209,32 @@ export default function PosPage() {
                 </Button>
               </div>
             )}
+        </CheckoutSection>
+        <CheckoutSection
+          id="note"
+          title={<><StickyNote className="h-4 w-4 text-brand" aria-hidden="true" />{t("pos.note")}</>}
+          badge={billNote.trim() ? <span className="max-w-[140px] truncate rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-semibold text-brand">{billNote.trim()}</span> : undefined}
+          open={layout.sections.note}
+          onToggle={() => toggleCheckoutSection("note")}
+        >
+          <textarea
+            value={billNote}
+            maxLength={500}
+            rows={3}
+            onChange={(e) => setBillNote(e.target.value.slice(0, 500))}
+            onKeyDown={(e) => {
+              // Enter = newline in the note, never advance checkout.
+              e.stopPropagation();
+              if (e.key === "Escape") { e.preventDefault(); focusSearch(); }
+            }}
+            placeholder={t("pos.notePlaceholder")}
+            aria-label={t("pos.note")}
+            className="w-full resize-y rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand"
+          />
+          <p className="mt-1 flex justify-between text-xs text-foreground/50">
+            <span>{t("pos.noteHint")}</span>
+            <span>{billNote.length}/500</span>
+          </p>
         </CheckoutSection>
       </CheckoutSidebar>
 

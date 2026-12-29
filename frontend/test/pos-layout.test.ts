@@ -60,7 +60,7 @@ test("prefs parse: defaults, valid round-trip, malformed falls back", () => {
   assert.deepEqual(parseLayoutPrefs(null), DEFAULT_LAYOUT_PREFS);
   assert.deepEqual(parseLayoutPrefs("not json"), DEFAULT_LAYOUT_PREFS);
   assert.deepEqual(parseLayoutPrefs('{"width":"wide","collapsed":"yes"}').width, SIDEBAR_DEFAULT_WIDTH);
-  const prefs = { width: 9999, collapsed: true, sections: { customer: false, exchange: true, discount: true, payment: false } };
+  const prefs = { width: 9999, collapsed: true, sections: { customer: false, exchange: true, discount: true, payment: false, note: true } };
   const parsed = parseLayoutPrefs(serializeLayoutPrefs(prefs));
   assert.equal(parsed.width, SIDEBAR_MAX_WIDTH);
   assert.equal(parsed.collapsed, true);

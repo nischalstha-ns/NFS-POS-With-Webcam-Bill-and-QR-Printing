@@ -9,7 +9,7 @@ export const SIDEBAR_DEFAULT_WIDTH = 384;
 /** Below this viewport width the checkout panel becomes a drawer. */
 export const DRAWER_BREAKPOINT = 1024;
 
-export type CheckoutSectionId = "customer" | "exchange" | "discount" | "payment";
+export type CheckoutSectionId = "customer" | "exchange" | "discount" | "payment" | "note";
 
 export interface PosLayoutPrefs {
   width: number;
@@ -20,7 +20,7 @@ export interface PosLayoutPrefs {
 export const DEFAULT_LAYOUT_PREFS: PosLayoutPrefs = {
   width: SIDEBAR_DEFAULT_WIDTH,
   collapsed: false,
-  sections: { customer: true, exchange: false, discount: false, payment: true },
+  sections: { customer: true, exchange: false, discount: false, payment: true, note: false },
 };
 
 /** Clamp a sidebar width to bounds, and never wider than 45% of viewport. */

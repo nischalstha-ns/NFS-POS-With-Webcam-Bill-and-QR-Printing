@@ -165,6 +165,77 @@ router.get('/udharo', async (req, res) => {
   });
 });
 
+// GET /api/customers/dena-baki — money WE owe customers (दिन बाँकी):
+// store credit / exchange refund kept as payable. Source bills are
+// invoices with refundMode CREDIT; balance is Customer.creditBalance.
+router.get('/dena-baki', async (req, res) => {
+  const customers = await prisma.customer.findMany({
+    where: { creditBalance: { gt: 0 } },
+    orderBy: { creditBalance: 'desc' },
+    take: 1000,
+  });
+  const ids = customers.map((c) => c.id);
+  const sources = ids.length
+    ? await prisma.invoice.findMany({
+        where: { customerId: { in: ids }, refundMode: 'CREDIT', refundValue: { gt: 0 } },
+        select: { id: true, invoiceNumber: true, customerId: true, refundValue: true, createdAt: true, note: true },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      })
+    : [];
+  const byCustomer = new Map();
+  for (const s of sources) {
+    const list = byCustomer.get(s.customerId) || [];
+    list.push(s); byCustomer.set(s.customerId, list);
+  }
+  const rows = customers.map((c) => ({
+    id: c.id, name: c.name, phone: c.phone, address: c.address,
+    denaBaki: round2(c.creditBalance),
+    linaBaki: round2(c.totalDue),
+    net: round2(c.totalDue - c.creditBalance),
+    sources: byCustomer.get(c.id) || [],
+    whatsappUrl: `https://wa.me/${c.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Namaste ${c.name}, tapai ko Rs. ${round2(c.creditBalance)} dena baki chha hamro pasal ma. Aayera lina wa arko kinmel ma milaauna saknu huncha. Dhanyabad!`)}`,
+  }));
+  const totalDenaBaki = round2(rows.reduce((s, r) => s + r.denaBaki, 0));
+  const totalLinaBaki = round2(rows.reduce((s, r) => s + r.linaBaki, 0));
+  res.json({ customers: rows, totalDenaBaki, totalLinaBaki, net: round2(totalLinaBaki - totalDenaBaki), count: rows.length });
+});
+
+// POST /api/customers/:id/dena-baki-pay — pay cash (or tender) out to a
+// customer against dena baki. Caps at balance, audit adjustment row,
+// cash from drawer records a shift OUT movement (day-end cash out).
+router.post('/:id/dena-baki-pay', requirePerm('customers'), async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
+  const parsed = z.object({
+    amount: z.number().positive(),
+    method: z.enum(['CASH', 'CARD', 'ESEWA', 'FONEPAY', 'QR']).default('CASH'),
+    note: z.string().trim().max(200).optional().or(z.literal('')),
+  }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const existing = await tx.customer.findUnique({ where: { id } });
+      if (!existing) throw httpError('Customer not found', 404);
+      const amount = round2(Math.min(parsed.data.amount, existing.creditBalance));
+      if (amount <= 0) throw httpError('This customer has no dena baki', 400);
+      await tx.customerCreditAdjustment.create({
+        data: { customerId: id, amount: -amount, reason: `Dena baki paid (${parsed.data.method})${parsed.data.note ? ` — ${parsed.data.note}` : ''}`, createdById: req.user?.id ?? null, createdByName: req.user?.name ?? null },
+      });
+      const customer = await tx.customer.update({ where: { id }, data: { creditBalance: round2(existing.creditBalance - amount) } });
+      if (parsed.data.method === 'CASH' && req.user) {
+        const openShift = await tx.shift.findFirst({ where: { userId: req.user.id, closedAt: null }, select: { id: true } });
+        if (openShift) await tx.shiftMovement.create({ data: { shiftId: openShift.id, type: 'OUT', amount, note: `Dena baki paid to ${existing.name}` } });
+      }
+      return { customer, paidAmount: amount, remaining: customer.creditBalance };
+    });
+    res.json(result);
+  } catch (err) {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: err.message || 'Could not pay dena baki' });
+  }
+});
+
 // GET /api/customers/top-due?limit=5 — dashboard widget, customers who owe
 // the most right now.
 router.get('/top-due', async (req, res) => {
@@ -500,7 +571,7 @@ router.get('/:id/ledger', async (req, res) => {
   const [invoices, duePayments, returns, adjustments] = await Promise.all([
     prisma.invoice.findMany({
       where: { customerId: id },
-      select: { id: true, invoiceNumber: true, totalAmount: true, dueAmount: true, dueDate: true, previousDuePaid: true, status: true, cancelledAt: true, createdAt: true },
+      select: { id: true, invoiceNumber: true, totalAmount: true, dueAmount: true, dueDate: true, previousDuePaid: true, status: true, cancelledAt: true, createdAt: true, refundMode: true, refundValue: true, creditApplied: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 5000,
     }),
     prisma.customerDuePayment.findMany({ where: { customerId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 5000 }),

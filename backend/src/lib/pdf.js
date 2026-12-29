@@ -87,6 +87,7 @@ function estimateHeight({ shop, invoice, copy = false }) {
   }
   if (shop.loyaltyEnabled && invoice.pointsEarned > 0) h += 14;
   h += 12 + 8; // spacer + rule
+  if (invoice.note) h += wrappedLines(`Note: ${invoice.note}`, CHARS_PER_LINE_FULL) * 10 + 6;
   h += wrappedLines(shop.receiptFooter || 'Thank You! Visit Again.', CHARS_PER_LINE_FULL) * 10;
   return Math.max(300, Math.ceil(h) + 40);
 }
@@ -283,6 +284,7 @@ function buildReceiptPdf({ shop, invoice, copy = false }) {
       doc.text(`Signature: ______________________${shop.signatoryName ? `  ${shop.signatoryName}` : ''}`);
     }
     doc.x = doc.page.margins.left;
+    if (invoice.note) { doc.moveDown(0.5); rule(doc, { dashed: true }); doc.fontSize(8).text(`Note: ${invoice.note}`); }
     doc.moveDown(0.5);
     rule(doc, { dashed: true });
     doc.fontSize(8).text(shop.receiptFooter || 'Thank You! Visit Again.', { align: 'center' });

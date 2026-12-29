@@ -496,6 +496,23 @@ router.delete('/held-carts/:id', wrapHeld(async (req, res) => {
   res.json(serializeHold(discarded));
 }));
 
+// PATCH /api/invoices/:id/note — edit bill note after sale (admin/manager, audited).
+router.patch('/:id/note', async (req, res) => {
+  if (!['admin', 'manager'].includes(req.user?.role)) {
+    return res.status(403).json({ error: 'Only admin or manager can edit a bill note', code: 'PERMISSION_DENIED' });
+  }
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid invoice id' });
+  const parsed = z.object({ note: z.string().trim().max(500).optional().or(z.literal('')) }).safeParse(req.body ?? {});
+  if (!parsed.success) return res.status(400).json({ error: 'Note must be 500 characters or less' });
+  const existing = await prisma.invoice.findUnique({ where: { id }, select: { id: true, invoiceNumber: true, note: true } });
+  if (!existing) return res.status(404).json({ error: 'Invoice not found' });
+  const note = parsed.data.note?.trim() ? parsed.data.note.trim() : null;
+  const updated = await prisma.invoice.update({ where: { id }, data: { note }, include: { items: true } });
+  audit(req, 'invoice.note', 'Invoice', id, { invoiceNumber: existing.invoiceNumber, from: existing.note, to: note });
+  res.json(invoiceFor(req.user, updated));
+});
+
 router.get('/:id', async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid invoice id' });

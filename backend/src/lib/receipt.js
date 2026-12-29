@@ -222,6 +222,7 @@ function buildReceiptHtml({ shop, invoice, copy = false }) {
     <p class="muted" style="margin-top:14px">Signature: ______________________${shop.signatoryName ? `<br>${esc(shop.signatoryName)}` : ''}</p>`
         : ''
     }
+    ${invoice.note ? `<hr class="rule"><p class="muted">Note: ${esc(invoice.note).replace(/\n/g, '<br>')}</p>` : ''}
     <hr class="rule">
     <p class="footer">${esc(shop.receiptFooter || 'Thank You! Visit Again.').replace(/\n/g, '<br>')}</p>
   </div>

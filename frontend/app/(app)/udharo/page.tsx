@@ -79,6 +79,25 @@ export default function UdharoPage() {
   const [search, setSearch] = useState("");
   const [sortMode, setSortMode] = useState<"oldest" | "largest">("oldest");
   const [payTarget, setPayTarget] = useState<UdharoRow | null>(null);
+  const [tab, setTab] = useState<"lina" | "dena">("lina");
+  const [denaPayTarget, setDenaPayTarget] = useState<{ id: number; name: string; phone: string; denaBaki: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] } | null>(null);
+  const denaQ = useQuery({
+    queryKey: ["phaseB", "dena-baki"],
+    queryFn: () => api.get<{ customers: { id: number; name: string; phone: string; denaBaki: number; linaBaki: number; net: number; whatsappUrl: string; sources: { invoiceNumber: string; refundValue: number; createdAt: string }[] }[]; totalDenaBaki: number; totalLinaBaki: number; net: number }>("/customers/dena-baki"),
+  });
+  const denaRows = (denaQ.data?.customers ?? []).filter((r) => matchesSearch(search, r.name, r.phone));
+  const denaPayMut = useMutation({
+    mutationFn: ({ id, amount, note }: { id: number; amount: number; note: string }) =>
+      api.post(`/customers/${id}/dena-baki-pay`, { amount, method: "CASH", note: note || undefined }),
+    onSuccess: () => {
+      show(tt("udharo.denaPaid", { name: denaPayTarget?.name ?? "" }), "success");
+      setDenaPayTarget(null);
+      qc.invalidateQueries({ queryKey: ["phaseB", "dena-baki"] });
+      qc.invalidateQueries({ queryKey: ["phaseB", "udharo"] });
+      qc.invalidateQueries({ queryKey: ["customers"] });
+    },
+    onError: (err) => show(describeApiError(err, tt("phaseB.paymentFailed")), "error"),
+  });
 
   const listQ = useQuery({ queryKey: ["phaseB", "udharo"], queryFn: fetchUdharo });
   const all = useMemo(() => listQ.data ?? [], [listQ.data]);
@@ -105,12 +124,17 @@ export default function UdharoPage() {
   return (
     <PageShell title={tt("udharo.title")} subtitle={tt("udharo.subtitle")}>
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <StatCard
-          label={tt("udharo.totalUdharo")}
-          value={formatMoney(totalDue, sym)}
-          sub={tt("udharo.customersCount", { count: all.length })}
-          accent
-        />
+        <StatCard label={tt("udharo.linaBaki")} value={formatMoney(totalDue, sym)} sub={tt("udharo.customersCount", { count: all.length })} accent />
+        <StatCard label={tt("udharo.totalDenaBaki")} value={formatMoney(denaQ.data?.totalDenaBaki ?? 0, sym)} />
+        <StatCard label={tt("udharo.netPosition")} value={formatMoney(totalDue - (denaQ.data?.totalDenaBaki ?? 0), sym)} />
+      </div>
+      <div className="flex gap-2" role="tablist" aria-label="Lina Baki / Dena Baki">
+        {(["lina", "dena"] as const).map((m) => (
+          <button key={m} type="button" role="tab" aria-selected={tab === m} onClick={() => setTab(m)}
+            className={`rounded-xl border font-semibold focus:outline-none focus:ring-2 focus:ring-brand ${easy ? "min-h-[56px] px-6 text-lg" : "min-h-[44px] px-5 text-sm"} ${tab === m ? "border-brand bg-brand text-brand-foreground" : "border-border bg-surface-muted text-foreground hover:border-brand/50"}`}>
+            {m === "lina" ? tt("udharo.linaBaki") : tt("udharo.denaBaki")}
+          </button>
+        ))}
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -146,6 +170,33 @@ export default function UdharoPage() {
 
       <p className="text-sm text-foreground/60">{tt("udharo.reminderHint")}</p>
 
+      {tab === "dena" ? (
+      <Card className="p-5">
+        {denaQ.isLoading ? <LoadingState /> : denaQ.isError ? <ErrorState onRetry={() => denaQ.refetch()} /> : denaRows.length === 0 ? (
+          <PhaseBEmpty title={tt("udharo.denaEmpty")} />
+        ) : (
+          <ul className="divide-y divide-border">
+            {denaRows.map((r) => (
+              <li key={r.id} className={`flex flex-wrap items-center gap-3 ${easy ? "py-4" : "py-3"}`}>
+                <div className="min-w-0 flex-1">
+                  <p className={`font-semibold text-foreground ${easy ? "text-xl" : "text-base"}`}>{r.name}</p>
+                  <p className="text-sm text-foreground/60">{r.phone}{r.sources[0] ? ` · ${r.sources[0].invoiceNumber} · ${new Date(r.sources[0].createdAt).toLocaleDateString()}` : ""}</p>
+                </div>
+                <p className={`font-bold tabular-nums text-success ${easy ? "text-2xl" : "text-lg"}`}>{formatMoney(r.denaBaki, sym)}</p>
+                <div className="flex flex-wrap gap-2">
+                  <a href={r.whatsappUrl} target="_blank" rel="noopener noreferrer" className={buttonClasses("secondary", bigBtn)}>
+                    <MessageCircle className="h-5 w-5" aria-hidden="true" />{tt("udharo.inform")}
+                  </a>
+                  <Button type="button" onClick={() => setDenaPayTarget(r)} className={bigBtn}>
+                    <HandCoins className="h-5 w-5" aria-hidden="true" />{tt("udharo.payCustomer")}
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+      ) : (
       <Card className="p-5">
         {listQ.isLoading ? (
           <LoadingState />
@@ -215,6 +266,7 @@ export default function UdharoPage() {
           </ul>
         )}
       </Card>
+      )}
 
       <CreditPanel sym={sym} />
 
@@ -230,6 +282,18 @@ export default function UdharoPage() {
           onSubmit={async (amount, note) => {
             await payMut.mutateAsync({ id: payTarget.customerId, amount, note });
           }}
+        />
+      )}
+      {denaPayTarget && (
+        <PaymentModal
+          title={tt("udharo.denaPayTitle", { name: denaPayTarget.name })}
+          owesLabel={tt("udharo.denaOwesPre")}
+          dueFormatted={formatMoney(denaPayTarget.denaBaki, sym)}
+          initialAmount={denaPayTarget.denaBaki}
+          maxAmount={denaPayTarget.denaBaki}
+          busy={denaPayMut.isPending}
+          onClose={() => setDenaPayTarget(null)}
+          onSubmit={async (amount, note) => { await denaPayMut.mutateAsync({ id: denaPayTarget.id, amount, note }); }}
         />
       )}
     </PageShell>

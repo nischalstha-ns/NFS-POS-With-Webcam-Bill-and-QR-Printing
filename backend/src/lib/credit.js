@@ -100,6 +100,22 @@ function buildLedger({ invoices = [], duePayments = [], returns = [], adjustment
       reference: inv.invoiceNumber, amount: round2(inv.totalAmount),
       delta: round2(inv.dueAmount || 0), dueDate: inv.dueDate || null, invoiceId: inv.id,
     });
+    if (inv.refundMode === 'CREDIT' && inv.refundValue > 0) {
+      events.push({
+        at: inv.createdAt, type: 'DENA_BAKI',
+        label: `Bill ${inv.invoiceNumber} — Rs. ${round2(inv.refundValue)} dena baki (we owe customer)`,
+        reference: inv.invoiceNumber, amount: round2(inv.refundValue),
+        delta: round2(-inv.refundValue), invoiceId: inv.id,
+      });
+    }
+    if (inv.creditApplied > 0) {
+      events.push({
+        at: inv.createdAt, type: 'DENA_BAKI_USED',
+        label: `Bill ${inv.invoiceNumber} — dena baki used Rs. ${round2(inv.creditApplied)}`,
+        reference: inv.invoiceNumber, amount: round2(inv.creditApplied),
+        delta: round2(inv.creditApplied), invoiceId: inv.id,
+      });
+    }
     if (inv.previousDuePaid > 0) {
       // Recorded as a CustomerDuePayment too — skip here to avoid double count.
     }
@@ -130,9 +146,13 @@ function buildLedger({ invoices = [], duePayments = [], returns = [], adjustment
     }
   }
   for (const a of adjustments) {
+    const denaPaid = /^Dena baki paid/.test(a.reason || '');
     events.push({
-      at: a.createdAt, type: 'ADJUSTMENT', label: `Adjustment: ${a.reason}`,
-      reference: null, amount: round2(Math.abs(a.amount)), delta: round2(a.amount),
+      at: a.createdAt, type: denaPaid ? 'DENA_BAKI_PAID' : 'ADJUSTMENT',
+      label: denaPaid ? a.reason : `Adjustment: ${a.reason}`,
+      reference: null, amount: round2(Math.abs(a.amount)),
+      // Net balance = lina baki - dena baki: paying dena baki raises net.
+      delta: denaPaid ? round2(-a.amount) : round2(a.amount),
       by: a.createdByName || null,
     });
   }

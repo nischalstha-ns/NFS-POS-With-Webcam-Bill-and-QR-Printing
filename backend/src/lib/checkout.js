@@ -105,6 +105,8 @@ const checkoutSchema = z
     // Nepal buyer details for the tax invoice / PAN bill snapshot.
     customerPan: z.string().trim().regex(/^[0-9]{9}$/, 'Buyer PAN must be exactly 9 digits').optional().or(z.literal('')),
     customerAddress: z.string().trim().max(300).optional().or(z.literal('')),
+    // Bill note from the POS sidebar Note section.
+    note: z.string().trim().max(500).optional().or(z.literal('')),
     // Multi-currency: the currency the customer pays in. The RATE is always
     // taken from the server's own table, never from the client.
     payCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
@@ -862,6 +864,7 @@ async function performCheckoutOnce(body, ctx = {}) {
           externalRef: body.externalRef ?? null,
           apiKeyId: ctx.apiKeyId ?? null,
           cashierName: ctx.cashierName ?? null,
+          note: body.note?.trim() ? body.note.trim().slice(0, 500) : null,
           shiftId: openShift?.id ?? null,
           items: { create: computed.items.map((it, i) => ({ ...it, hsCode: lines[i].product.hsn || null, warrantyMonths: lines[i].product.warrantyMonths || 0, costPrice: lines[i].product.purchasePrice || 0, variantId: lines[i].variant?.id ?? null, variantLabel: variantLabel(lines[i].variant) })) },
         },

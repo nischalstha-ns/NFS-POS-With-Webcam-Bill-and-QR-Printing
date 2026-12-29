@@ -201,6 +201,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
 
   const [returnQty, setReturnQty] = useState<Record<number, number>>({});
   const [refundMethod, setRefundMethod] = useState<RefundMethod>("CASH");
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const panelRef = useFocusTrap<HTMLDivElement>(onClose);
 
   // Quantity already returned per invoice item, summed across every past
@@ -299,6 +300,25 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
               <p>{invoice.customerName}{invoice.customerPhone ? ` · ${invoice.customerPhone}` : ""}</p>
               {invoice.customerAddress && <p>{t("sales.buyerAddress")}: {invoice.customerAddress}</p>}
               {invoice.customerPan && <p>{t("sales.buyerPan")}: {invoice.customerPan}</p>}
+              <div className="mt-2 rounded-lg border border-border p-3">
+                <p className="font-semibold text-foreground">{t("sales.note")}</p>
+                {noteDraft === null ? (
+                  <>
+                    <p className="whitespace-pre-wrap text-foreground/70">{invoice.note || "—"}</p>
+                    {(me?.role === "admin" || me?.role === "manager") && (
+                      <Button type="button" variant="secondary" className="mt-2" onClick={() => setNoteDraft(invoice.note ?? "")}>{t("sales.editNote")}</Button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <textarea value={noteDraft} maxLength={500} rows={3} onChange={(e) => setNoteDraft(e.target.value.slice(0, 500))} aria-label={t("sales.note")} className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand" />
+                    <div className="mt-2 flex gap-2">
+                      <Button type="button" onClick={async () => { try { await api.patch(`/invoices/${invoice.id}/note`, { note: noteDraft.trim() }); setNoteDraft(null); await queryClient.invalidateQueries({ queryKey: ["invoice", id] }); show(t("sales.noteSaved"), "success"); } catch (err) { show(err instanceof ApiError ? err.message : t("sales.note"), "error"); } }}>{t("common.save")}</Button>
+                      <Button type="button" variant="secondary" onClick={() => setNoteDraft(null)}>{t("common.cancel")}</Button>
+                    </div>
+                  </>
+                )}
+              </div>
               {invoice.status === "CANCELLED" && (
                 <p className="font-semibold text-danger">
                   {t("sales.cancelled")}{invoice.cancelReason ? ` — ${invoice.cancelReason}` : ""}

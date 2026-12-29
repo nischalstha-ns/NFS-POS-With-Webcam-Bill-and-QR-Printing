@@ -259,7 +259,7 @@ async function buildInvoicePdf({ shop, invoice, copy = false, pageSize = 'A4' })
     // very bottom (same centering as HTML/thermal/ESC-POS). The exchange
     // note stays with the terms, left-aligned, as on the other formats.
     const termsText =
-      [shop.termsText || '', bill.isNepal && shop.exchangeValidityDays > 0 ? `Exchange within ${shop.exchangeValidityDays} days with this bill.` : '']
+      [invoice.note ? `Note: ${invoice.note}` : '', shop.termsText || '', bill.isNepal && shop.exchangeValidityDays > 0 ? `Exchange within ${shop.exchangeValidityDays} days with this bill.` : '']
         .filter(Boolean)
         .join(' ');
     const footerText = String(shop.receiptFooter || '').trim();

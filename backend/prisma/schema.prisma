@@ -337,6 +337,9 @@ model Invoice {
   cashierName    String?
   // Customer's signature captured at the till (file under data/signatures/).
   customerSignature String?
+  // Free-text bill note written in the POS sidebar Note section; printed
+  // on the bill and editable after sale by admin/manager (audited).
+  note           String?
   customerGstin  String?
   // Nepal billing snapshot at issue time, so a reprint stays correct even
   // after settings change: buyer address/PAN, seller PAN, VAT-invoice flag,

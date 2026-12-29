@@ -60,6 +60,8 @@ export interface CartDraft {
    *  twice with a fresh key (offline-duplicate guard). */
   checkoutKey: string | null;
   checkoutFingerprint: string | null;
+  /** Bill note from sidebar Note section. */
+  note: string;
 }
 
 /** What the page hands to serialize/save: cart required, rest optional. */
@@ -136,6 +138,7 @@ function normalize(input: CartDraftInput, savedAt: number): CartDraft {
     refundMode: input.refundMode === "CASH" || input.refundMode === "CREDIT" ? input.refundMode : null,
     checkoutKey: typeof input.checkoutKey === "string" && input.checkoutKey.length >= 8 ? input.checkoutKey : null,
     checkoutFingerprint: typeof input.checkoutFingerprint === "string" ? input.checkoutFingerprint : null,
+    note: asString(input.note).slice(0, 500),
   };
 }
 
@@ -217,6 +220,7 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
       refundMode: value.refundMode === "CASH" || value.refundMode === "CREDIT" ? value.refundMode : null,
       checkoutKey: typeof value.checkoutKey === "string" ? value.checkoutKey : null,
       checkoutFingerprint: typeof value.checkoutFingerprint === "string" ? value.checkoutFingerprint : null,
+      note: asString(value.note),
     },
     value.savedAt
   );
@@ -236,7 +240,8 @@ export function hasDraftContent(draft: CartDraft | null | undefined): boolean {
     draft.amountPaid !== "" ||
     draft.paymentMethod === "UDHARO" ||
     draft.payments.length > 0 ||
-    draft.pointsRedeemed > 0
+    draft.pointsRedeemed > 0 ||
+    draft.note.trim() !== ""
   );
 }
 

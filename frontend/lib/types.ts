@@ -224,6 +224,7 @@ export interface Invoice {
   pointsEarned: number;
   source?: string;
   cashierName?: string | null;
+  note?: string | null;
   // Nepal billing snapshot + cancellation state.
   customerAddress?: string | null;
   customerPan?: string | null;
