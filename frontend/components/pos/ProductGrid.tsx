@@ -9,7 +9,7 @@
 // New i18n keys are read through tr() with English fallbacks until the
 // integrator adds them to the locale files (see audit report key list).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { LayoutGrid, List, PackageSearch, Plus, Star } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -52,6 +52,7 @@ export function ProductGrid({
   lowStockThreshold,
   allowNegativeStock,
   onAdd,
+  searchNode,
 }: {
   userId: number | string | null | undefined;
   /** Live text from the POS search field; non-empty searches whole catalog. */
@@ -60,6 +61,9 @@ export function ProductGrid({
   lowStockThreshold?: number;
   allowNegativeStock?: boolean;
   onAdd: (product: Product) => void;
+  /** Compact search/barcode field, rendered right-aligned beside the
+   *  "Products" heading (report 59) instead of a full-width card above. */
+  searchNode?: ReactNode;
 }) {
   const { t } = useTranslation();
   // Until the integrator lands the new keys, translate() echoes the key back;
@@ -214,7 +218,8 @@ export function ProductGrid({
     <Card className="p-4 sm:p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-foreground">{tr("posGrid.title", "Products")}</h2>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+          {searchNode}
           <label className="flex items-center gap-1.5 text-sm text-foreground/70">
             <span className="sr-only">{tr("posGrid.sortLabel", "Sort products")}</span>
             <select

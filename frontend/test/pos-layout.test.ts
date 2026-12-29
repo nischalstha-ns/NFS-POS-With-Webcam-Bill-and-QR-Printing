@@ -85,7 +85,16 @@ test("POS layout: search in product section, cart in right sidebar", () => {
   const sidebar = page.indexOf("<CheckoutSidebar");
   const cart = page.indexOf('aria-label={t("pos.cart")}');
   const customer = page.indexOf('id="customer"');
-  assert.ok(search > 0 && search < grid, "search field sits above product grid");
+  // Report 59: compact search sits right-aligned in the Products header
+  // row (passed as searchNode), not in a full-width card above the grid.
+  assert.ok(page.includes("searchNode={"), "search passed into Products header");
+  assert.ok(search > grid, "search field is inside ProductGrid header prop");
+  const gridComp = readFileSync(join(here, "../components/pos/ProductGrid.tsx"), "utf8");
+  const heading = gridComp.indexOf('posGrid.title');
+  const node = gridComp.indexOf("{searchNode}");
+  assert.ok(heading > 0 && heading < node, "search right of Products heading, same row");
+  assert.match(gridComp, /justify-end gap-2">\s*\{searchNode\}/);
+  assert.match(page, /title=\{t\("pos\.keyboardHint"\)\}/, "hint is a tooltip, not a full-width line");
   assert.ok(grid < sidebar, "product section is center, sidebar right");
   assert.ok(sidebar < cart && cart < customer, "cart is first inside right sidebar, before customer");
   assert.equal(page.split('id="pos-search-results"').length - 1, 1, "single product search field");

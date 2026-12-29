@@ -1372,11 +1372,10 @@ export default function PosPage() {
         </p>
       )}
 
-        <Card className="p-5">
           {(lastScan || scanError) && (
             <div
               aria-live="polite"
-              className={`mb-4 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${scanError ? "bg-danger/10 text-danger" : "bg-success/10 text-foreground"}`}
+              className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm ${scanError ? "bg-danger/10 text-danger" : "bg-success/10 text-foreground"}`}
             >
               {lastScan && !scanError && productImageSrc(lastScan.product.imageFile) && (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -1398,12 +1397,18 @@ export default function PosPage() {
             </div>
           )}
 
-          {/* Smart search + scanner field. Auto-focused; scanner bursts are
-              handled globally, typed search is ranked server-side, arrows +
-              Enter add without a mouse, Esc clears. Empty query shows
-              frequent/recent suggestions. */}
+        {/* Product grid (area 2): browse/tap to add via the same addToCart
+            as scan/search; the search field text filters the grid too. */}
+        <ProductGrid
+          userId={me?.id}
+          query={manualQuery}
+          money={money}
+          lowStockThreshold={shop?.lowStockAlert}
+          allowNegativeStock={shop?.allowNegativeStock}
+          onAdd={(product) => addToCart(product)}
+          searchNode={
           <div
-            className="sticky top-0 z-20 mb-1.5 bg-surface pb-2 pt-1"
+            className="relative z-20 min-w-[220px] max-w-md flex-1"
             onBlur={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                 setSearchFocused(false);
@@ -1411,7 +1416,7 @@ export default function PosPage() {
               }
             }}
           >
-            <div className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand">
+            <div className="flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 py-1.5 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand">
               <Search className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden="true" />
               <input
                 ref={searchInputRef}
@@ -1427,6 +1432,7 @@ export default function PosPage() {
                 onFocus={() => { setSearchFocused(true); setSearchOpen(true); }}
                 onKeyDown={onSearchKeyDown}
                 placeholder={t("pos.searchHint")}
+                title={t("pos.keyboardHint")}
                 aria-label={t("pos.manualAria")}
                 role="combobox"
                 aria-haspopup="listbox"
@@ -1450,7 +1456,7 @@ export default function PosPage() {
               )}
             </div>
             {searchOpen && (
-              <div id="pos-search-results" role="listbox" aria-label={t("pos.manualAria")} className="absolute z-20 mt-1 max-h-80 w-full overflow-auto rounded-lg border border-border bg-surface shadow-lg">
+              <div id="pos-search-results" role="listbox" aria-label={t("pos.manualAria")} className="absolute right-0 z-20 mt-1 max-h-80 w-[min(34rem,90vw)] overflow-auto rounded-lg border border-border bg-surface shadow-lg">
                 {!manualResults ? (
                   <p className="px-3 py-2.5 text-sm text-foreground/50">{t("pos.searching")}</p>
                 ) : manualResults.length === 0 ? (
@@ -1511,19 +1517,7 @@ export default function PosPage() {
               </div>
             )}
           </div>
-          <p className="mb-4 text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
-
-        </Card>
-
-        {/* Product grid (area 2): browse/tap to add via the same addToCart
-            as scan/search; the search field text filters the grid too. */}
-        <ProductGrid
-          userId={me?.id}
-          query={manualQuery}
-          money={money}
-          lowStockThreshold={shop?.lowStockAlert}
-          allowNegativeStock={shop?.allowNegativeStock}
-          onAdd={(product) => addToCart(product)}
+          }
         />
 
         {/* Held carts (SALES-001): park current cart, resume named holds. */}

@@ -49,7 +49,8 @@ test("autosave + easy mode wiring; POS cart draft already persisted", () => {
   const shell = read("components/AppShell.tsx");
   assert.match(shell, /EasyModeToggle/);
   const toggle = read("components/EasyModeToggle.tsx");
-  assert.match(toggle, /setLanguage\("ne"\)/);
+  // Easy Mode must never change the selected language (report 59).
+  assert.doesNotMatch(toggle, /setLanguage/);
   const inv = read("app/(app)/inventory/page.tsx");
   assert.match(inv, /useEasyMode/);
   assert.match(inv, /colorDot/);
