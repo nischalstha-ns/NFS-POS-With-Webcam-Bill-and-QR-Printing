@@ -24,6 +24,8 @@ export interface DraftReturnLine {
   maxQuantity?: number;
   unitPaid?: number;
   refundAmount: number;
+  unitCodes?: string[];
+  condition?: "GOOD" | "DAMAGED";
 }
 
 export interface DraftSplitPayment {

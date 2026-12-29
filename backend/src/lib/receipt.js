@@ -223,6 +223,7 @@ function buildReceiptHtml({ shop, invoice, copy = false }) {
         : ''
     }
     ${invoice.note ? `<hr class="rule"><p class="muted">Note: ${esc(invoice.note).replace(/\n/g, '<br>')}</p>` : ''}
+    ${bill.cancelled || es ? '' : `<hr class="rule"><div class="vf">${qrSvg(`NFS-BILL:${invoice.invoiceNumber}`, '28mm')}<div class="muted">Exchange: scan this QR / साटासाटको लागि यो QR स्क्यान गर्नुहोस्</div><div class="muted">${esc(invoice.invoiceNumber)}</div></div>`}
     <hr class="rule">
     <p class="footer">${esc(shop.receiptFooter || 'Thank You! Visit Again.').replace(/\n/g, '<br>')}</p>
   </div>

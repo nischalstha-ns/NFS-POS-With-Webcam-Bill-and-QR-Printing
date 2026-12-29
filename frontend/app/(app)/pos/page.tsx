@@ -98,6 +98,10 @@ export default function PosPage() {
   const [duePaid, setDuePaid] = useState("");
   const [returnLines, setReturnLines] = useState<ReturnDraftLine[]>([]);
   const [refundMode, setRefundMode] = useState<"CASH" | "CREDIT">("CASH");
+  // Exchange phone-scan mode: paired-phone scans go to Exchange/Return
+  // instead of the cart while ON (toggled in the exchange section).
+  const [exchangePhoneScan, setExchangePhoneScan] = useState(false);
+  const [exchangePhoneCode, setExchangePhoneCode] = useState<{ code: string; seq: number } | null>(null);
   const [useCredit, setUseCredit] = useState(false);
   const [discountType, setDiscountType] = useState<"percent" | "amount" | null>(null);
   const [discountValue, setDiscountValue] = useState(0);
@@ -517,10 +521,12 @@ export default function PosPage() {
               invoiceItemId: l.invoiceItemId,
               quantity: l.quantity,
               refundAmount: l.refundAmount,
+              ...(l.unitCodes?.length ? { unitCodes: l.unitCodes } : {}),
+              ...(l.condition ? { condition: l.condition } : {}),
             });
             return acc;
           },
-          {} as Record<number, { invoiceId: number; items: { invoiceItemId: number; quantity: number; refundAmount: number }[] }>
+          {} as Record<number, { invoiceId: number; items: { invoiceItemId: number; quantity: number; refundAmount: number; unitCodes?: string[]; condition?: "GOOD" | "DAMAGED" }[] }>
         )
       );
 
@@ -1386,8 +1392,18 @@ export default function PosPage() {
       {mobileScannerOpen && <MobileScannerPanel onClose={() => { setMobileScannerOpen(false); focusSearch(); }} />}
       {/* Paired phones scan straight into this cart (WebSocket, polling fallback). */}
       <MobileScannerListener
-        onScan={(code) => { void handleScan(code); }}
+        onScan={(code) => {
+          if (exchangePhoneScan) {
+            setExchangePhoneCode({ code, seq: Date.now() });
+            return;
+          }
+          void handleScan(code);
+        }}
         onUnknown={(code) => {
+          if (exchangePhoneScan) {
+            setExchangePhoneCode({ code, seq: Date.now() });
+            return;
+          }
           const msg = t("mobileScanner.unknownCode", { code });
           setScanError(msg);
           playScanFeedback(false);
@@ -1975,8 +1991,30 @@ export default function PosPage() {
             <ReturnPanel
               sym={sym}
               drafted={returnLines}
-              onAdd={(lines) => setReturnLines((prev) => [...prev, ...lines])}
+              onAdd={(lines) =>
+                setReturnLines((prev) => {
+                  const next = [...prev];
+                  for (const l of lines) {
+                    const i = next.findIndex((x) => x.invoiceId === l.invoiceId && x.invoiceItemId === l.invoiceItemId);
+                    if (i >= 0) {
+                      const cur = next[i];
+                      const qty = Math.min(cur.quantity + l.quantity, cur.maxQuantity);
+                      next[i] = {
+                        ...cur,
+                        quantity: qty,
+                        refundAmount: round2(cur.refundAmount + l.refundAmount),
+                        unitCodes: [...new Set([...(cur.unitCodes ?? []), ...(l.unitCodes ?? [])])],
+                        condition: l.condition ?? cur.condition,
+                      };
+                    } else next.push(l);
+                  }
+                  return next;
+                })
+              }
               onInvoiceFound={onReturnInvoiceFound}
+              phoneScanMode={exchangePhoneScan}
+              onPhoneScanModeChange={setExchangePhoneScan}
+              phoneScanCode={exchangePhoneCode}
             />
             {returnLines.length > 0 && (
               <div className="flex flex-col gap-1.5 border-t border-border pt-3">

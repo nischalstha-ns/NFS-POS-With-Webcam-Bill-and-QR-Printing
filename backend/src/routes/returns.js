@@ -15,6 +15,7 @@ const { httpError } = require('../lib/http');
 const { audit } = require('../lib/audit');
 const { recordMovement } = require('../lib/stockMovements');
 const { recordUnitReturns } = require('../lib/unitCodes');
+const { resolveExchangeScan } = require('../lib/exchangeScan');
 const router = express.Router();
 router.use(requireAuth, requirePerm('returns'));
 
@@ -198,6 +199,36 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
     const status = err.status || 500;
     if (status === 500) console.error(err);
     res.status(status).json({ error: err.message || 'Return failed', ...(err.code ? { code: err.code } : {}) });
+  }
+});
+
+// POST /api/returns/scan — easy exchange: one scanned code (bill QR,
+// invoice number, unique unit QR, product barcode/SKU/NFS) → original bill,
+// customer, returnable lines, validity. Read-only; the actual return still
+// goes through checkout / POST / with password confirm. `drafted` lines
+// already queued in this checkout are subtracted so the same piece cannot
+// be queued twice.
+const scanSchema = z.object({
+  code: z.string().trim().min(1).max(512),
+  drafted: z.array(z.object({
+    invoiceId: z.number().int().positive(),
+    invoiceItemId: z.number().int().positive(),
+    quantity: z.number().nonnegative(),
+  })).max(200).optional(),
+});
+router.post('/scan', async (req, res) => {
+  const parsed = scanSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Scan a code first', code: 'EXCHANGE_NOT_FOUND' });
+  try {
+    const result = await resolveExchangeScan(parsed.data.code, {
+      settings: await getSettings(),
+      drafted: parsed.data.drafted || [],
+    });
+    res.json(result);
+  } catch (err) {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: err.message || 'Exchange scan failed', ...(err.code ? { code: err.code } : {}) });
   }
 });
 

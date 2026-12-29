@@ -247,6 +247,12 @@ function buildReceiptEscPos({ shop, invoice, width = 42, copy = false }) {
     push(toPrinterText(`Signature: ______________${shop.signatoryName ? ` ${shop.signatoryName}` : ''}`));
   }
   if (invoice.note) { push(rule(width)); for (const l of wrap(toPrinterText(`Note: ${invoice.note}`), width)) push(l); }
+  if (!bill.cancelled && !es) {
+    push(rule(width));
+    push('', { raw: escposQr(`NFS-BILL:${invoice.invoiceNumber}`) });
+    push(center('Exchange: scan this QR', width));
+    push(center(toPrinterText(invoice.invoiceNumber), width));
+  }
   push(rule(width));
   for (const l of wrap(shop.receiptFooter || 'Thank You! Visit Again.', width)) push(center(l, width));
 

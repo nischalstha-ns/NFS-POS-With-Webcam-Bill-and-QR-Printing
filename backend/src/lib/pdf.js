@@ -88,6 +88,7 @@ function estimateHeight({ shop, invoice, copy = false }) {
   if (shop.loyaltyEnabled && invoice.pointsEarned > 0) h += 14;
   h += 12 + 8; // spacer + rule
   if (invoice.note) h += wrappedLines(`Note: ${invoice.note}`, CHARS_PER_LINE_FULL) * 10 + 6;
+  if (!bill.cancelled && !es) h += 105; // exchange bill QR + caption
   h += wrappedLines(shop.receiptFooter || 'Thank You! Visit Again.', CHARS_PER_LINE_FULL) * 10;
   return Math.max(300, Math.ceil(h) + 40);
 }
@@ -285,6 +286,14 @@ function buildReceiptPdf({ shop, invoice, copy = false }) {
     }
     doc.x = doc.page.margins.left;
     if (invoice.note) { doc.moveDown(0.5); rule(doc, { dashed: true }); doc.fontSize(8).text(`Note: ${invoice.note}`); }
+    if (!bill.cancelled && !es) {
+      doc.moveDown(0.5); rule(doc, { dashed: true });
+      const qrSize = 79; // ~28mm exchange QR
+      drawQrPdf(doc, `NFS-BILL:${invoice.invoiceNumber}`, doc.page.margins.left + (width - qrSize) / 2, doc.y + 2, qrSize);
+      doc.y += qrSize + 6;
+      doc.fontSize(7.5).text('Exchange: scan this QR', { align: 'center' });
+      doc.text(invoice.invoiceNumber, { align: 'center' });
+    }
     doc.moveDown(0.5);
     rule(doc, { dashed: true });
     doc.fontSize(8).text(shop.receiptFooter || 'Thank You! Visit Again.', { align: 'center' });
