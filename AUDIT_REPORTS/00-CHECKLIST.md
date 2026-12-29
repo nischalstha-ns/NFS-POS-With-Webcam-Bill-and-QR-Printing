@@ -186,3 +186,6 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 ## Fancy clothes bulk entry + auto-save + Easy Mode (2026-12-29)
 - [x] 61. Suitability analysis + Fast Bulk Entry grid (matrix size×color, paste/CSV mapping, batch API idempotent, NFS sequential, partial-failure report, labels shortcut); CSV import NFS gap fixed; inventory bulk select/edit, low-stock filter, sort, NFS/size/color search, variant chips; auto-save drafts bulk grid + product form (restore prompt, Saved indicator; POS cart already persisted); Easy Mode सजिलो मोड (per-user toggle, Nepali switch, big targets, tap chips with color dots, photo-first inventory cards); backend 158/159 (pre-existing fake-IP), frontend 185/185, i18n parity 1936, tsc+build — `47-fancy-clothes-bulk-entry.md`
 - [ ] Real-browser visual + power-cut restore + low-literacy operator trial on shop device — NOT TESTED
+
+## Full feature analysis (2026-12-29)
+- [x] 62. Feature inventory all sections, missing-for-fancy-shop prioritized, unnecessary/bloat with hide-vs-remove verdicts, low-literacy simplicity scores, Phase A/B/C action plan — analysis only, nothing removed — `48-feature-analysis.md`
