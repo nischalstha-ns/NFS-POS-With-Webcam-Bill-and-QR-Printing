@@ -92,6 +92,18 @@ services:
     device_cgroup_rules:
       - 'c 189:* rmw'
       - 'c 180:* rmw'
+    # Least privilege: entrypoint chown + su-exec drop (CHOWN/SETUID/
+    # SETGID) and creating the usblp node (MKNOD) are the only privileged
+    # operations; everything else is dropped.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - MKNOD
+    security_opt:
+      - no-new-privileges:true
 
   frontend:
     build:
@@ -113,6 +125,12 @@ services:
       - "${HOST_PORT:-1994}:3000"
     depends_on:
       - backend
+    # Runs as the image's non-root `node` user (frontend/Dockerfile);
+    # needs no capabilities at all.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   # One-click updates. A tiny sidecar (see updater/server.js) that does
   # NOTHING on its own — no polling, no auto-update. When an admin presses
@@ -135,6 +153,15 @@ services:
       TARGET_CONTAINERS: "nfs-pos-backend,nfs-pos-frontend"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    # The socket itself is root-equivalent by design (see above); DAC_OVERRIDE
+    # is only so the root process can open the root:docker 0660 socket file
+    # after dropping everything else.
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
 
   # Optional HTTPS front door, off by default — `docker compose up` alone
   # never starts this. Only needed for camera barcode/QR scanning from a
@@ -156,6 +183,12 @@ services:
       - caddy_data:/data
     depends_on:
       - frontend
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE # binding :443
+    security_opt:
+      - no-new-privileges:true
 
   # Alternative to the caddy service above: a Cloudflare Tunnel gets you a
   # REAL, publicly-trusted HTTPS certificate (no "this certificate isn't
@@ -191,6 +224,10 @@ services:
     command: ["tunnel", "--url", "http://frontend:3000"]
     depends_on:
       - frontend
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -206,6 +243,10 @@ services:
     command: ["tunnel", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
     depends_on:
       - frontend
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   caddy_data:

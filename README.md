@@ -103,7 +103,17 @@ stack, and opens the panel in your browser. On first use, Windows may need
 one restart while it enables WSL2 — the launcher tells you, and you just
 double-click `NFS-POS.bat` again after restarting; it continues by itself.
 The first time the panel opens it asks you to create your admin account —
-there is no default password.
+there is no default password. It also asks for a **setup token**: NFS-POS
+prints it in the server log while first-time setup is pending
+(`docker compose logs backend`,
+or the launcher console) and stores it in `setup-token.txt` in the data
+folder. Only someone with access to the server can read it, so a fresh
+install reachable from the network cannot be claimed by whoever finds it
+first. The token stops working once the admin account exists (the file is
+deleted). Advanced: set `NFS_SETUP_TOKEN` in the environment to choose the
+token yourself, and remove it after onboarding. Behind HTTPS the session
+cookie is automatically `Secure`; logging out revokes the session token
+server-side, on every device.
 
 **Windows PowerShell** — one line, no clone needed (installs WSL2 + Docker
 Engine if missing; one restart may be needed the first time):

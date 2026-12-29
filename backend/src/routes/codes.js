@@ -1,10 +1,12 @@
 const express = require('express');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, verifyPassword } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
 const { allocateNfsCode } = require('../lib/nfs');
 const { getSettings } = require('../lib/settings');
 const { buildZpl, buildEpl } = require('../lib/labels');
 const { htmlLabelPage } = require('../lib/nfsLabel');
+const { csvCell } = require('../lib/format');
 
 const router = express.Router();
 // Admin-only: NFS codes are never shown to cashiers or customers.
@@ -410,11 +412,6 @@ router.get('/history', h(async (req, res) => {
   res.json({ history: rows.map(serializeHistory), total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) });
 }));
 
-const csvCell = (v) => {
-  const s = v == null ? '' : String(v);
-  return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
-};
-
 router.get('/history/export.csv', h(async (req, res) => {
   const rows = await prisma.codeHistory.findMany({ where: historyWhere(req), orderBy: { id: 'asc' }, take: 10000 });
   const header = ['id', 'createdAt', 'action', 'productId', 'productCodeId', 'printJobId', 'batchId', 'type', 'value', 'productName', 'sku', 'nfsCode', 'printerKey', 'status', 'quantity', 'createdBy'];
@@ -423,6 +420,7 @@ router.get('/history/export.csv', h(async (req, res) => {
     lines.push(header.map((k) => csvCell(k === 'createdAt' ? r.createdAt.toISOString() : r[k])).join(','));
   }
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  audit(req, 'export.codes-history', 'CodeHistory', null, { rows: rows.length });
   res.setHeader('Content-Disposition', 'attachment; filename="nfs-codes-history.csv"');
   res.send(`${lines.join('\r\n')}\r\n`);
 }));
@@ -434,7 +432,27 @@ router.get('/settings', h(async (req, res) => {
 }));
 
 router.put('/settings', h(async (req, res) => {
-  const s = await codesSvc.putPrintSettings(req.body || {});
+  // Stored-secret guard: if a bridge token is saved (DB or env) and the
+  // bridge URL moves to a different origin, every later bridge call would
+  // send that token to the new host. Require the admin password, unless a
+  // fresh token is supplied in the same request (re-entry) or the token
+  // is explicitly cleared (bridgeToken: '').
+  const body = req.body || {};
+  if (body.bridgeUrl !== undefined && body.bridgeToken === undefined) {
+    const current = await codesSvc.getPrintSettings();
+    const originOf = (raw) => { try { return new URL(String(raw || '')).origin; } catch { return String(raw || '').trim().replace(/\/+$/, ''); } };
+    if (current.tokenSet && originOf(body.bridgeUrl) !== originOf(current.bridgeUrl)) {
+      const ok = await verifyPassword(req.user.id, body.confirmPassword);
+      if (!ok) {
+        return res.status(401).json({
+          error: 'The saved bridge token would be sent to a different address. Re-enter the token, or confirm your password to continue.',
+          code: 'PASSWORD_CONFIRM_REQUIRED',
+        });
+      }
+      audit(req, 'codes.bridge-secret-new-destination', 'PrintSetting', null, { from: current.bridgeUrl, to: String(body.bridgeUrl || '') });
+    }
+  }
+  const s = await codesSvc.putPrintSettings(body);
   await codesSvc.recordHistory(prisma, {
     action: 'SETTINGS_UPDATED', createdBy: actor(req),
     details: { qr: s.qr, bridgeUrl: s.bridgeUrl, tokenSet: s.tokenSet },

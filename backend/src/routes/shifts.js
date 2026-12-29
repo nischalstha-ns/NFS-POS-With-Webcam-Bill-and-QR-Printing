@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, hasPerm } = require('../middleware/auth');
+const { requireAuth, requirePerm, hasPerm } = require('../middleware/auth');
 const { round2 } = require('../lib/pricing');
 const { dayRange, dayKey } = require('../lib/dayRange');
 const reports = require('../lib/reports');
@@ -127,7 +127,7 @@ router.get('/current', async (req, res) => {
 // call: every bill that local day (shift or not), tender breakdown, cash
 // in/out, refunds, kharcha, udharo collected/new, the day's shifts with
 // counted-vs-expected, and profit with expenses deducted.
-router.get('/day-summary', async (req, res) => {
+router.get('/day-summary', requirePerm('reports'), async (req, res) => {
   if (typeof req.query.date === 'string' && Number.isNaN(new Date(`${req.query.date}T00:00:00`).getTime())) {
     return res.status(400).json({ error: 'date must be YYYY-MM-DD' });
   }

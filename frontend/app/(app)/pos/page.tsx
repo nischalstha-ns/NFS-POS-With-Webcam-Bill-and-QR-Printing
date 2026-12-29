@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet, StickyNote } from "lucide-react";
+import { Camera, Minus, Plus, ScanBarcode, Trash2, Search, Repeat, Star, CheckCircle2, X, Monitor, Pause, Scale, Smartphone, Hash, Volume2, VolumeX, ShoppingCart, User, Percent, Wallet, StickyNote } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Field } from "@/components/ui/Field";
@@ -1136,31 +1136,42 @@ export default function PosPage() {
     });
   }, [cart, quote, shop?.shopName, sym, completedSale, checkoutState]);
 
+  // Compact title-bar buttons: the ! suffix beats the Button base
+  // padding/gap, which Tailwind orders after the smaller utilities.
+  const headerButtonClass = "gap-1.5! px-2.5! py-1.5! text-xs";
+
   const maxRedeemable = customer && shop?.loyaltyEnabled ? customer.loyaltyPoints : 0;
 
   return (
-    <div className="flex flex-col lg:h-[calc(100dvh-7.6rem)] lg:flex-row lg:overflow-hidden">
-      {/* Center workspace: product search + grid; cart lives in right sidebar */}
-      <div className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-1 lg:pr-5">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
-        <div className="min-w-[220px] flex-1">
-          <h1 className="text-2xl font-semibold text-foreground">{t("pos.title")}</h1>
-          <p className="flex items-center gap-1.5 text-sm text-foreground/60">
-            <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+    <div className="flex flex-col gap-3 lg:h-[calc(100dvh-7.6rem)]">
+      {/* Title bar: heading left, every POS sub-button right-aligned in the
+          same top row (compact icon+label; wraps only on narrow screens)
+          instead of taking a second row below the heading. */}
+      <header data-testid="pos-header" className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="shrink-0">
+          <h1 className="text-2xl font-semibold leading-tight text-foreground">{t("pos.title")}</h1>
+          <p className="flex items-center gap-1.5 text-xs text-foreground/60">
+            <ScanBarcode className="h-3.5 w-3.5" aria-hidden="true" />
             {t("pos.subtitle")}
           </p>
           {shop && !shop.panNumber && !shop.vfEnabled && (
             <p role="alert" className="mt-1 text-xs font-medium text-warning">{t("pos.panNotSet")}</p>
           )}
         </div>
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={() => setDisplayLinkOpen(true)}>
-            <Monitor className="h-4 w-4" aria-hidden="true" />
+        <div
+          data-testid="pos-header-actions"
+          role="group"
+          aria-label={t("pos.title")}
+          className="ml-auto flex min-w-0 flex-[1_1_20rem] flex-wrap items-center justify-end gap-1.5"
+        >
+          <Button type="button" variant="secondary" className={headerButtonClass} onClick={() => setDisplayLinkOpen(true)}>
+            <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
             {t("pos.customerDisplay")}
           </Button>
           <Button
             type="button"
             variant="secondary"
+            className={headerButtonClass}
             aria-pressed={soundOn}
             title={t("pos.soundTitle")}
             onClick={() => {
@@ -1170,12 +1181,13 @@ export default function PosPage() {
               if (next) playPaymentConfirmation(money(0).replace(/[\d.,]+/, "test"), false);
             }}
           >
-            {soundOn ? <Volume2 className="h-4 w-4" aria-hidden="true" /> : <VolumeX className="h-4 w-4" aria-hidden="true" />}
+            {soundOn ? <Volume2 className="h-3.5 w-3.5" aria-hidden="true" /> : <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />}
             {soundOn ? t("pos.paymentSoundOn") : t("pos.paymentSoundOff")}
           </Button>
           <Button
             type="button"
             variant="secondary"
+            className={headerButtonClass}
             aria-pressed={beepOn}
             onClick={() => {
               const next = !beepOn;
@@ -1184,20 +1196,56 @@ export default function PosPage() {
               if (next) playScanFeedback(true);
             }}
           >
-            <ScanBarcode className="h-4 w-4" aria-hidden="true" />
+            <ScanBarcode className="h-3.5 w-3.5" aria-hidden="true" />
             {beepOn ? t("pos.scanBeepOn") : t("pos.scanBeepOff")}
           </Button>
-          <Button type="button" variant="secondary" onClick={() => setCameraScannerOpen(true)}>
-            <Camera className="h-4 w-4" aria-hidden="true" />
+          <Button type="button" variant="secondary" className={headerButtonClass} onClick={() => setCameraScannerOpen(true)}>
+            <Camera className="h-3.5 w-3.5" aria-hidden="true" />
             {t("pos.scanWithCamera")}
           </Button>
-          <Button type="button" variant="secondary" onClick={() => setMobileScannerOpen(true)}>
-            <Smartphone className="h-4 w-4" aria-hidden="true" />
+          <Button type="button" variant="secondary" className={headerButtonClass} onClick={() => setMobileScannerOpen(true)}>
+            <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
             {t("mobileScanner.title")}
           </Button>
+          {cart.length > 0 && (
+            <Button
+              type="button"
+              variant="secondary"
+              className={headerButtonClass}
+              onClick={async () => {
+                try {
+                  await holdCart({
+                    name: defaultHoldName(customerName),
+                    customerName: customerName || undefined,
+                    customerPhone: customerPhone || undefined,
+                    items: cart.map((i) => ({
+                      productId: i.product.id,
+                      variantId: i.variant?.id ?? null,
+                      quantity: i.quantity,
+                      name: i.product.name,
+                      variantLabel: i.variant ? variantLabel(i.variant) : null,
+                      price: i.variant?.sellingPrice ?? i.product.sellingPrice ?? null,
+                    })),
+                  });
+                  queryClient.invalidateQueries({ queryKey: ["held-carts"] });
+                  resetSale();
+                  show(tx(t, "heldCarts.held", "Cart held — resume it any time below."), "success");
+                  focusSearch();
+                } catch {
+                  show(tx(t, "heldCarts.holdFailed", "Could not hold this cart."), "error");
+                }
+              }}
+            >
+              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
+              {tx(t, "heldCarts.hold", "Hold cart")}
+            </Button>
+          )}
         </div>
-      </div>
+      </header>
 
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row lg:overflow-hidden">
+      {/* Center workspace: product search + grid; cart lives in right sidebar */}
+      <div className="flex min-w-0 flex-1 flex-col gap-4 lg:overflow-y-auto lg:overscroll-contain lg:pb-1 lg:pr-5">
       {paymentVisible && (
         <PaymentStep
           shopName={shop?.shopName ?? ""}
@@ -1520,39 +1568,8 @@ export default function PosPage() {
           }
         />
 
-        {/* Held carts (SALES-001): park current cart, resume named holds. */}
+        {/* Held carts (SALES-001): resume named holds; Hold itself is in the title bar. */}
         <div className="flex flex-col gap-2">
-          {cart.length > 0 && (
-            <button
-              type="button"
-              className="self-start rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-              onClick={async () => {
-                try {
-                  await holdCart({
-                    name: defaultHoldName(customerName),
-                    customerName: customerName || undefined,
-                    customerPhone: customerPhone || undefined,
-                    items: cart.map((i) => ({
-                      productId: i.product.id,
-                      variantId: i.variant?.id ?? null,
-                      quantity: i.quantity,
-                      name: i.product.name,
-                      variantLabel: i.variant ? variantLabel(i.variant) : null,
-                      price: i.variant?.sellingPrice ?? i.product.sellingPrice ?? null,
-                    })),
-                  });
-                  queryClient.invalidateQueries({ queryKey: ["held-carts"] });
-                  resetSale();
-                  show(tx(t, "heldCarts.held", "Cart held — resume it any time below."), "success");
-                  focusSearch();
-                } catch {
-                  show(tx(t, "heldCarts.holdFailed", "Could not hold this cart."), "error");
-                }
-              }}
-            >
-              {tx(t, "heldCarts.hold", "Hold cart")}
-            </button>
-          )}
           <HeldCartsPanel
             sym={sym}
             onResume={async (hold: HeldCart, items: ResumedLine[]) => {
@@ -2247,6 +2264,7 @@ export default function PosPage() {
         </span>
         <span className="tabular text-base font-bold">{money(refundValue > 0 ? refundValue : collectTotal)}</span>
       </button>
+      </div>
     </div>
   );
 }

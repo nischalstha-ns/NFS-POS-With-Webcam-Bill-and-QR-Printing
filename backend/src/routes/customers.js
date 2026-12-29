@@ -7,6 +7,7 @@ const { makePortalToken } = require('../lib/publicLink');
 const { round2 } = require('../lib/pricing');
 
 const { publicBaseUrl, httpError } = require('../lib/http');
+const { audit } = require('../lib/audit');
 const router = express.Router();
 router.use(requireAuth);
 
@@ -23,21 +24,21 @@ const customerSchema = z.object({
 });
 
 // GET /api/customers?q=search
-router.get('/', async (req, res) => {
+router.get('/', requirePerm('customers'), async (req, res) => {
   const q = (req.query.q || '').toString().trim();
   const customers = await prisma.customer.findMany({
     where: q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { panNumber: { contains: q } }] } : undefined,
     orderBy: { createdAt: 'desc' },
     take: 500,
   });
-  res.json(customers);
+  res.json(customers.map(({ cardUid, ...c }) => c));
 });
 
 // GET /api/customers/top-loyalty?limit=5 — dashboard widget, ranked by
 // current loyalty point balance (not lifetime points earned, since redeemed
 // points are already subtracted — this reflects what a customer could
 // redeem right now).
-router.get('/top-loyalty', async (req, res) => {
+router.get('/top-loyalty', requirePerm('customers'), async (req, res) => {
   const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 5));
   const customers = await prisma.customer.findMany({
     where: { loyaltyPoints: { gt: 0 } },
@@ -51,7 +52,7 @@ router.get('/top-loyalty', async (req, res) => {
 // udhaar is outstanding across every customer right now, and how many
 // customers it's spread across. Summed in SQL rather than pulled client-side
 // so this stays correct even past the 500-row cap on GET /customers.
-router.get('/due-summary', async (req, res) => {
+router.get('/due-summary', requirePerm('customers'), async (req, res) => {
   const [agg, count] = await Promise.all([
     prisma.customer.aggregate({ where: { totalDue: { gt: 0 } }, _sum: { totalDue: true } }),
     prisma.customer.count({ where: { totalDue: { gt: 0 } } }),
@@ -74,7 +75,7 @@ const AGING_BUCKETS = [
 ];
 const bucketForAge = (ageDays) => AGING_BUCKETS.find((b) => ageDays <= b.maxDays).bucket;
 
-router.get('/udharo', async (req, res) => {
+router.get('/udharo', requirePerm('customers'), async (req, res) => {
   const now = new Date();
   const customers = await prisma.customer.findMany({
     where: { totalDue: { gt: 0 } },
@@ -168,7 +169,7 @@ router.get('/udharo', async (req, res) => {
 // GET /api/customers/dena-baki — money WE owe customers (दिन बाँकी):
 // store credit / exchange refund kept as payable. Source bills are
 // invoices with refundMode CREDIT; balance is Customer.creditBalance.
-router.get('/dena-baki', async (req, res) => {
+router.get('/dena-baki', requirePerm('customers'), async (req, res) => {
   const customers = await prisma.customer.findMany({
     where: { creditBalance: { gt: 0 } },
     orderBy: { creditBalance: 'desc' },
@@ -228,6 +229,9 @@ router.post('/:id/dena-baki-pay', requirePerm('customers'), async (req, res) => 
       }
       return { customer, paidAmount: amount, remaining: customer.creditBalance };
     });
+    audit(req, 'customer.dena-baki-payout', 'Customer', id, {
+      amount: result.paidAmount, method: parsed.data.method, remaining: result.remaining,
+    });
     res.json(result);
   } catch (err) {
     const status = err.status || 500;
@@ -238,7 +242,7 @@ router.post('/:id/dena-baki-pay', requirePerm('customers'), async (req, res) => 
 
 // GET /api/customers/top-due?limit=5 — dashboard widget, customers who owe
 // the most right now.
-router.get('/top-due', async (req, res) => {
+router.get('/top-due', requirePerm('customers'), async (req, res) => {
   const limit = Math.min(20, Math.max(1, Number(req.query.limit) || 5));
   const customers = await prisma.customer.findMany({
     where: { totalDue: { gt: 0 } },
@@ -252,14 +256,16 @@ router.get('/top-due', async (req, res) => {
 router.get('/phone/:phone', async (req, res) => {
   const customer = await prisma.customer.findUnique({ where: { phone: req.params.phone } });
   if (!customer) return res.status(404).json({ error: 'Customer not found' });
-  res.json(customer);
+  const { panNumber, gstin, cardUid, ...tillView } = customer;
+  res.json(tillView);
 });
 
 // GET /api/customers/by-card/:uid — an NFC card/tag tap identifies the customer.
 router.get('/by-card/:uid', async (req, res) => {
   const customer = await prisma.customer.findUnique({ where: { cardUid: String(req.params.uid).toUpperCase() } });
   if (!customer) return res.status(404).json({ error: 'No customer linked to that card' });
-  res.json(customer);
+  const { panNumber, gstin, cardUid, ...tillView } = customer;
+  res.json(tillView);
 });
 
 // PUT /api/customers/:id/card — link (or unlink with null) an NFC card UID.
@@ -276,13 +282,15 @@ router.put('/:id/card', requirePerm('customers'), async (req, res) => {
 });
 
 // GET /api/customers/:id/portal-link — the customer's personal loyalty page.
-router.get('/:id/portal-link', async (req, res) => {
+router.get('/:id/portal-link', requirePerm('customers'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid id' });
   const customer = await prisma.customer.findUnique({ where: { id } });
   if (!customer) return res.status(404).json({ error: 'Customer not found' });
   const origin = publicBaseUrl(req);
   const url = `${origin.replace(/\/$/, '')}/me/${makePortalToken(id)}`;
+  // Minting a bearer link to a customer's page is audited (never the URL).
+  audit(req, 'customer.portal-link-mint', 'Customer', id, null);
   res.json({ url, whatsappUrl: `https://wa.me/${customer.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Your loyalty & receipts page: ${url}`)}` });
 });
 
@@ -367,7 +375,7 @@ router.post('/:id/udharo-payment', requirePerm('customers'), async (req, res) =>
 });
 
 // GET /api/customers/:id/due-payments — settlement history for a customer
-router.get('/:id/due-payments', async (req, res) => {
+router.get('/:id/due-payments', requirePerm('customers'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
   const payments = await prisma.customerDuePayment.findMany({
@@ -407,7 +415,7 @@ router.put('/:id', requirePerm('customers'), updateCustomer);
 // GET /api/customers/:id/history?limit=&offset= — bills (with items), due
 // payments and returns for one customer, newest first, each list paginated
 // by the same limit/offset, plus lifetime totals.
-router.get('/:id/history', async (req, res) => {
+router.get('/:id/history', requirePerm('customers'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
   const customer = await prisma.customer.findUnique({ where: { id } });
@@ -465,7 +473,7 @@ router.get('/:id/history', async (req, res) => {
 
 // GET /api/customers/overdue — every unpaid due invoice past its due date
 // (FIFO-allocated), most overdue first, plus per-customer rollup.
-router.get('/overdue', async (req, res) => {
+router.get('/overdue', requirePerm('customers'), async (req, res) => {
   const now = new Date();
   const customers = await prisma.customer.findMany({ where: { totalDue: { gt: 0 } }, take: 1000 });
   const ids = customers.map((c) => c.id);
@@ -561,7 +569,7 @@ router.get('/credit-report', requirePerm('reports'), async (req, res) => {
 // Newest last within the page; pagination walks from the oldest event so
 // running balances are always true. `reconciles` flags legacy drift between
 // the computed balance and Customer.totalDue instead of hiding it.
-router.get('/:id/ledger', async (req, res) => {
+router.get('/:id/ledger', requirePerm('customers'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
   const customer = await prisma.customer.findUnique({ where: { id } });
@@ -615,6 +623,9 @@ router.post('/:id/credit-adjustment', requireAdmin, async (req, res) => {
       });
       const updated = await tx.customer.update({ where: { id }, data: { totalDue: newDue } });
       return { customer: updated, adjustment };
+    });
+    audit(req, 'customer.credit-adjustment', 'Customer', id, {
+      amount: round2(parsed.data.amount), reason: parsed.data.reason, newDue: result.customer.totalDue,
     });
     res.status(201).json(result);
   } catch (err) {

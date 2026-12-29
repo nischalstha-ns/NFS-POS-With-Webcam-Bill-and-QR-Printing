@@ -95,11 +95,13 @@ async function pushToHub() {
   if (!secret) throw new Error('Sync secret is missing or unreadable');
   const snapshot = await buildSnapshot(shop);
   const body = seal(secret, { ts: Date.now(), ...snapshot, acks: pendingAcks });
-  const res = await fetch(`${shop.syncHubUrl.replace(/\/$/, '')}/api/hub/ingest`, {
+  const res = await require('./ssrf').safeFetch(`${shop.syncHubUrl.replace(/\/$/, '')}/api/hub/ingest`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Branch': shop.syncBranchCode },
     body: JSON.stringify({ d: body }),
-    signal: AbortSignal.timeout(20000),
+    timeoutMs: 20000,
+    maxBytes: 8 * 1024 * 1024,
+    allowPrivate: true, // hub may be another shop-LAN machine; metadata/link-local still refused
   });
   if (!res.ok) throw new Error(`hub responded ${res.status}`);
   const reply = open(secret, (await res.json()).d);

@@ -12,7 +12,12 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // it. Real numbers, and strings that are plainly numeric, are left alone.
 function csvCell(value) {
   let s = String(value ?? '');
-  if (typeof value === 'string' && /^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s().,-]+$/.test(s)) s = `'${s}`;
+  // Leading whitespace/control chars do not stop Excel/Sheets from
+  // evaluating the cell, so look past them before deciding. The defusing
+  // quote goes first so the spreadsheet treats the whole cell as text.
+  const probe = s.replace(/^[\s\u0000-\u001f]+/, '');
+  if (typeof value === 'string' && /^[=+\-@]/.test(probe) && !/^[+-]?[\d\s().,-]+$/.test(probe)) s = `'${s}`;
+  else if (typeof value === 'string' && /^[\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

@@ -21,18 +21,35 @@ function issueToken(user) {
   });
 }
 
-function setSessionCookie(res, token) {
-  res.cookie(TOKEN_COOKIE, token, {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.COOKIE_SECURE === 'true',
-    maxAge: TOKEN_MAX_AGE_MS,
-    path: '/',
-  });
+// Secure whenever the session actually travels over HTTPS — an explicit
+// COOKIE_SECURE=true, an https FRONTEND_ORIGIN (the public URL behind
+// Caddy/a VPS proxy), or this very request arriving over HTTPS
+// (req.secure honours X-Forwarded-Proto under trust proxy). The old
+// env-only check left HTTPS deployments on a non-Secure cookie whenever
+// the operator forgot COOKIE_SECURE (audit 60, High 6). Plain-HTTP LAN
+// installs keep working: no HTTPS signal, no Secure flag.
+function cookieSecure(req) {
+  if (process.env.COOKIE_SECURE === 'true') return true;
+  if ((process.env.FRONTEND_ORIGIN || '').startsWith('https://')) return true;
+  return Boolean(req?.secure);
 }
 
-function clearSessionCookie(res) {
-  res.clearCookie(TOKEN_COOKIE, { path: '/' });
+function sessionCookieOptions(req) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: cookieSecure(req),
+    path: '/',
+  };
+}
+
+function setSessionCookie(res, token, req) {
+  res.cookie(TOKEN_COOKIE, token, { ...sessionCookieOptions(req), maxAge: TOKEN_MAX_AGE_MS });
+}
+
+function clearSessionCookie(res, req) {
+  // Same attributes as the set cookie, or some browsers keep the original.
+  res.clearCookie(TOKEN_COOKIE, sessionCookieOptions(req));
 }
 
 // Verifies the session cookie AND re-checks the user still exists and is
@@ -51,11 +68,11 @@ async function requireAuth(req, res, next) {
 
   const user = await prisma.user.findUnique({ where: { id: payload.sub } });
   if (!user || !user.active) {
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
     return res.status(401).json({ error: 'Account not found or disabled' });
   }
   if ((payload.tv ?? 0) !== user.tokenVersion) {
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
     return res.status(401).json({ error: 'Session ended — sign in again' });
   }
 
@@ -236,5 +253,6 @@ module.exports = {
   requirePasswordConfirm,
   verifyPassword,
   readSession,
+  cookieSecure,
   TOKEN_COOKIE,
 };

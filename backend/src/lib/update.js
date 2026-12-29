@@ -53,7 +53,7 @@ async function imageTagExists(version) {
   // Anonymous pull token, then a manifest HEAD. Any failure other than a clear
   // 404 is treated as "can't tell" and the caller trusts the version number.
   const repo = IMAGE.replace(/^ghcr\.io\//, '');
-  const tokRes = await fetch(`https://ghcr.io/token?scope=repository:${repo}:pull`, { signal: AbortSignal.timeout(6000) });
+  const tokRes = await fetch(`https://ghcr.io/token?scope=repository:${repo}:pull`, { redirect: 'error', signal: AbortSignal.timeout(6000) });
   if (!tokRes.ok) return null;
   const { token } = await tokRes.json();
   const res = await fetch(`https://ghcr.io/v2/${repo}/manifests/${version}`, {
@@ -62,6 +62,7 @@ async function imageTagExists(version) {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json',
     },
+    redirect: 'error',
     signal: AbortSignal.timeout(6000),
   });
   if (res.status === 404) return false;
@@ -144,6 +145,7 @@ async function applyUpdate() {
       method: 'POST',
       headers: updaterHeaders(),
       body: JSON.stringify({ version: st.latest }),
+      redirect: 'error', // updater token must not travel to a Location host
       signal: AbortSignal.timeout(10000),
     });
   } catch {
@@ -163,7 +165,7 @@ async function applyUpdate() {
 async function getProgress() {
   if (!updaterConfigured()) return { state: 'unknown' };
   try {
-    const res = await fetch(`${process.env.UPDATER_URL.replace(/\/$/, '')}/v1/status`, { headers: updaterHeaders(), signal: AbortSignal.timeout(4000) });
+    const res = await fetch(`${process.env.UPDATER_URL.replace(/\/$/, '')}/v1/status`, { headers: updaterHeaders(), redirect: 'error', signal: AbortSignal.timeout(4000) });
     if (!res.ok) return { state: 'unknown' };
     const { state, error, version } = await res.json();
     return { state, error, version };

@@ -99,3 +99,50 @@ test("POS layout: search in product section, cart in right sidebar", () => {
   assert.ok(sidebar < cart && cart < customer, "cart is first inside right sidebar, before customer");
   assert.equal(page.split('id="pos-search-results"').length - 1, 1, "single product search field");
 });
+
+test("POS header: sub-buttons right of heading in the top title bar row", () => {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const page = readFileSync(join(here, "../app/(app)/pos/page.tsx"), "utf8");
+  const headerStart = page.indexOf('data-testid="pos-header"');
+  const headerEnd = page.indexOf("</header>", headerStart);
+  assert.ok(headerStart > 0 && headerEnd > headerStart, "title bar header exists");
+  const header = page.slice(headerStart, headerEnd);
+  // One wrapping row: heading left, actions pushed right and wrapping
+  // within their own right-aligned group on narrow screens.
+  assert.match(header, /className="flex flex-wrap items-center/);
+  const heading = header.indexOf('t("pos.title")');
+  const actions = header.indexOf('data-testid="pos-header-actions"');
+  assert.ok(heading > 0 && heading < actions, "actions are right of the POS Checkout heading");
+  assert.match(header, /ml-auto flex min-w-0 flex-\[1_1_20rem\] flex-wrap items-center justify-end/);
+  // Every sub-button lives inside the header row, compact icon+label,
+  // with its original handler/state preserved.
+  for (const key of [
+    't("pos.customerDisplay")',
+    't("pos.paymentSoundOn")',
+    't("pos.scanBeepOn")',
+    't("pos.scanWithCamera")',
+    't("mobileScanner.title")',
+    'tx(t, "heldCarts.hold", "Hold cart")',
+  ]) {
+    assert.ok(header.includes(key), `${key} button is in the header row`);
+  }
+  for (const handler of [
+    "setDisplayLinkOpen(true)",
+    "setPaymentSoundEnabled(next)",
+    "setScanBeepEnabled(next)",
+    "setCameraScannerOpen(true)",
+    "setMobileScannerOpen(true)",
+    "await holdCart({",
+  ]) {
+    assert.ok(header.includes(handler), `${handler} preserved in header`);
+  }
+  assert.equal(header.split("aria-pressed=").length - 1, 2, "sound/beep toggles keep aria-pressed");
+  assert.ok(page.includes('const headerButtonClass = "gap-1.5! px-2.5! py-1.5! text-xs"'), "compact button class");
+  assert.ok(header.split("className={headerButtonClass}").length - 1 >= 6, "all header buttons compact");
+  // Hold moved up: exactly one Hold button, none left below the grid;
+  // the resume panel stays in the center column.
+  assert.equal(page.split('tx(t, "heldCarts.hold", "Hold cart")').length - 1, 1, "single Hold button");
+  assert.ok(headerEnd < page.indexOf("<ProductGrid"), "header row is above the product grid");
+  assert.ok(headerEnd < page.indexOf("<CheckoutSidebar"), "header row spans above the checkout sidebar");
+  assert.ok(headerEnd < page.indexOf("<HeldCartsPanel"), "held-carts resume panel stays below");
+});

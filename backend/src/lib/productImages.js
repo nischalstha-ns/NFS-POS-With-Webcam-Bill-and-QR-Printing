@@ -11,6 +11,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { httpError } = require('./http');
+const { safeFetch } = require('./ssrf');
 const DIR = path.join(require('./dataDir').DATA_DIR, 'product-images');
 const MAX_BYTES = 800 * 1024;
 const NAME_RE = /^[a-f0-9]{32}\.(png|jpg|webp)$/;
@@ -48,7 +49,11 @@ async function fetchRemoteProductImage(url, fetchImpl = fetch) {
   try {
     const u = new URL(url);
     if (u.protocol !== 'https:' || !REMOTE_HOST_RE.test(u.hostname)) return null;
-    const res = await fetchImpl(u, { signal: AbortSignal.timeout(6000), redirect: 'error' });
+    // Real fetch is SSRF-pinned + size-capped while streaming (the old
+    // arrayBuffer() buffered an unbounded body before store() checked).
+    const res = fetchImpl === fetch
+      ? await safeFetch(u, { timeoutMs: 6000, maxBytes: MAX_BYTES, requireHttps: true })
+      : await fetchImpl(u, { signal: AbortSignal.timeout(6000), redirect: 'error' });
     if (!res.ok) return null;
     const buf = Buffer.from(await res.arrayBuffer());
     return store(buf);

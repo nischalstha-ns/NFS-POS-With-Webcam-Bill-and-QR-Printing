@@ -1,18 +1,21 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm, readSession } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requirePasswordConfirm, readSession, verifyPassword } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
 const { CURRENCIES, symbolFor } = require('../lib/currency');
 const { saveSignature } = require('../lib/signatures');
 const { savePaymentQr, readPaymentQr, NAME_RE: QR_NAME_RE } = require('../lib/paymentQr');
 const { NEPAL_METHODS } = require('../lib/nepalPayments');
 
 const { getSettings } = require('../lib/settings');
+const { hasValidSetupToken } = require('../lib/setupToken');
 const { encryptJson, decryptJson } = require('../lib/secretBox');
 const {
   validateBackendConfig,
   maskedBackendConfig,
   mergeWithStored,
+  storedSecretToNewDestination,
   probeBackend,
 } = require('../lib/backendConnection');
 const router = express.Router();
@@ -185,23 +188,55 @@ const SECRET_COLUMNS = ['terminalConfigEnc', 'smtpConfigEnc', 'syncSecretEnc', '
 // What an anonymous caller (login / onboarding / QR-menu screens) may see.
 const PUBLIC_COLUMNS = ['id', 'shopName', 'legalName', 'address1', 'address2', 'city', 'state', 'phone', 'currencyCode', 'currencySymbol', 'receiptFooter', 'loyaltyEnabled', 'invoiceLayout', 'gstEnabled', 'showGst', 'exchangeValidityDays', 'advancedFeaturesEnabled', 'vatRegistered', 'showBsDate'];
 
-function clientView(settings, authed) {
-  if (!authed) return Object.fromEntries(PUBLIC_COLUMNS.map((k) => [k, settings[k]]));
-  const out = { ...settings };
-  for (const k of SECRET_COLUMNS) delete out[k];
-  return out;
+// Staff-safe view for a signed-in non-admin (cashier): only what the till
+// and receipt need. Infrastructure/integration state (sync hub, backend
+// connection, card terminal, report e-mail, VERI*FACTU certificate, legacy
+// UPI id, signature file, bill-number seed) is admin/manager business and
+// stays out of a cashier session (audit 60, High 1). The shop PAN stays: it
+// is printed on every bill handed to a customer.
+const STAFF_COLUMNS = [
+  ...PUBLIC_COLUMNS,
+  'pincode', 'email', 'gstNumber', 'panNumber', 'defaultTaxRate',
+  'pointsPerUnit', 'pointValue', 'receiptHeader', 'autoPrintReceipt',
+  'usbPrinterWidth', 'autoPrintMethod', 'lowStockAlert', 'allowNegativeStock',
+  'signatoryName', 'termsText', 'cashDrawer', 'serialTracking',
+  'esewaEnabled', 'esewaLabel', 'esewaAccountId', 'esewaMerchantName', 'esewaQrFile', 'esewaInstructions',
+  'fonepayEnabled', 'fonepayLabel', 'fonepayAccountId', 'fonepayMerchantName', 'fonepayQrFile', 'fonepayInstructions',
+  'qrEnabled', 'qrLabel', 'qrAccountId', 'qrMerchantName', 'qrQrFile', 'qrInstructions',
+  'vfEnabled', 'billPrefix',
+];
+
+// `session` is the readSession() payload (null when anonymous).
+function clientView(settings, session) {
+  if (!session) return Object.fromEntries(PUBLIC_COLUMNS.map((k) => [k, settings[k]]));
+  if (session === true || session.role === 'admin' || session.role === 'manager') {
+    const out = { ...settings };
+    for (const k of SECRET_COLUMNS) delete out[k];
+    return out;
+  }
+  return Object.fromEntries(STAFF_COLUMNS.map((k) => [k, settings[k]]));
 }
 
 router.get('/', async (req, res) => {
   const settings = await getSettings();
   if (!settings) return res.json(null);
-  res.json(clientView(settings, Boolean(await readSession(req))));
+  res.json(clientView(settings, await readSession(req)));
 });
 
-// POST /api/settings — onboarding step 2, only once
+// POST /api/settings — onboarding step 2, only once. Same first-boot gate
+// as /auth/register: the caller must be the just-created admin (normal
+// onboarding flow) or present the setup token, so an unauthenticated caller
+// cannot pre-configure a fresh install.
 router.post('/', async (req, res) => {
   if (await getSettings()) {
     return res.status(403).json({ error: 'Shop settings already configured; use PUT /api/settings' });
+  }
+  const session = await readSession(req);
+  if (session?.role !== 'admin' && !hasValidSetupToken(req)) {
+    return res.status(403).json({
+      error: 'Sign in as the admin or provide the setup token to finish first-time setup.',
+      code: 'SETUP_TOKEN_REQUIRED',
+    });
   }
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -338,7 +373,10 @@ router.put('/backend-connection', requireAuth, requireAdmin, requirePasswordConf
   const settings = await getSettings();
   if (!settings) return res.status(404).json({ error: 'No shop settings' });
   const provider = req.body?.provider;
-  const stored = decryptJson(settings.backendConfigEnc) || {};
+  // The stored blob belongs to the saved provider only; never merge a key
+  // across a provider switch. Saving already requires password confirm,
+  // which is what authorises reusing a stored key at a changed destination.
+  const stored = provider === (settings.backendProvider || 'local') ? decryptJson(settings.backendConfigEnc) || {} : {};
   let cfg;
   try {
     cfg = validateBackendConfig(provider, mergeWithStored(provider, req.body?.config, stored));
@@ -366,7 +404,19 @@ router.post('/backend-connection/test', requireAuth, requireAdmin, async (req, r
   const settings = await getSettings();
   if (!settings) return res.status(404).json({ error: 'No shop settings' });
   const provider = req.body?.provider || settings.backendProvider || 'local';
-  const stored = decryptJson(settings.backendConfigEnc) || {};
+  const stored = provider === (settings.backendProvider || 'local') ? decryptJson(settings.backendConfigEnc) || {} : {};
+  // Never send the stored key to a changed destination on session alone:
+  // re-entering the key, or confirming the admin password, is required.
+  if (storedSecretToNewDestination(provider, req.body?.config, stored)) {
+    const ok = await verifyPassword(req.user.id, req.body?.confirmPassword);
+    if (!ok) {
+      return res.status(401).json({
+        error: 'The saved key would be sent to a different address. Re-enter the key, or confirm your password to continue.',
+        code: 'PASSWORD_CONFIRM_REQUIRED',
+      });
+    }
+    audit(req, 'settings.backend-secret-new-destination', 'ShopSettings', settings.id, { provider, via: 'connection-test' });
+  }
   let cfg;
   try {
     cfg = validateBackendConfig(provider, mergeWithStored(provider, req.body?.config, stored));

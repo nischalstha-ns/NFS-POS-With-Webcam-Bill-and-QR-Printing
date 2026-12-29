@@ -48,6 +48,7 @@ const { auditMutations } = require('./lib/audit');
 const auditRoutes = require('./routes/audit');
 const offlineRoutes = require('./routes/offline');
 const { handleMcp } = require('./mcp/http');
+const { csrfProtection } = require('./lib/csrf');
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -63,10 +64,34 @@ const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || 'http://localhost:1994';
 const proxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
 app.set('trust proxy', Number.isInteger(proxyHops) && proxyHops >= 0 ? proxyHops : 1);
 
-app.use(helmet({ contentSecurityPolicy: false })); // CSP is served by the Next.js frontend
+// API responses are JSON/PDF/CSV; the one HTML surface (printable receipt,
+// framed same-origin by the frontend print flow) needs only inline
+// style/script. Everything else is denied. The Next.js frontend serves
+// its own CSP for the app shell (frontend/next.config.ts).
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'none'"],
+        styleSrc: ["'unsafe-inline'"],
+        scriptSrc: ["'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:'],
+        frameAncestors: ["'self'"],
+        baseUri: ["'none'"],
+        formAction: ["'none'"],
+        // LAN installs are plain http by design; helmet's default
+        // upgrade-insecure-requests would rewrite receipt subresources.
+        upgradeInsecureRequests: null,
+      },
+    },
+  })
+);
 app.use(compression()); // JSON/CSV shrink ~80%; PDFs are already compressed and skipped by the filter
 app.use(cors({ origin: FRONTEND_ORIGIN, credentials: true }));
 app.use(cookieParser());
+// Origin-check CSRF defense for cookie-auth mutations (lib/csrf.js);
+// bearer/API-key/signed-webhook surfaces are exempt inside the middleware.
+app.use(csrfProtection({ frontendOrigin: FRONTEND_ORIGIN }));
 // Keep the exact received bytes for signed-webhook routes only — HMACs are
 // computed over the raw body, and buffering it everywhere would waste memory.
 app.use(

@@ -20,6 +20,8 @@
 // at another machine in the shop is a legitimate use, and only a
 // password-confirmed admin can save/test a config.
 
+const { assertUrlAllowed, safeFetch } = require('./ssrf');
+
 const PROVIDERS = ['local', 'supabase', 'firebase', 'custom'];
 const PROBE_TIMEOUT_MS = 8_000;
 
@@ -31,33 +33,22 @@ function cleanString(v, max) {
   return typeof v === 'string' ? v.trim().slice(0, max) : '';
 }
 
-// Refuse URLs the server must never fetch on an admin's behalf.
+// Refuse URLs the server must never fetch on an admin's behalf. Delegates
+// to lib/ssrf.js: metadata hostnames, link-local/multicast/reserved and
+// cloud-metadata addresses are refused in IPv4 AND IPv6 form (incl.
+// ::ffff:169.254.169.254 and fd00:ec2::254). Private/loopback stay allowed
+// — a custom/self-hosted server on the shop LAN is a legitimate target for
+// a password-confirmed admin (see file header). At probe time safeFetch
+// additionally pins the DNS answer so rebinding cannot swap in a
+// metadata address after this check.
 function assertFetchableUrl(raw, { requireHttps = false } = {}) {
-  let url;
   try {
-    url = new URL(raw);
-  } catch {
-    throw new Error('Enter a valid URL, e.g. https://example.com');
+    return assertUrlAllowed(raw, { allowPrivate: true, requireHttps });
+  } catch (err) {
+    // Keep the provider-specific wording the settings UI/tests expect.
+    if (requireHttps && /must use https/.test(err.message)) throw new Error('This provider requires an https:// URL');
+    throw err;
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-    throw new Error('URL must start with http:// or https://');
-  }
-  if (requireHttps && url.protocol !== 'https:') {
-    throw new Error('This provider requires an https:// URL');
-  }
-  if (url.username || url.password) {
-    throw new Error('Do not put a username or password inside the URL');
-  }
-  const host = url.hostname.toLowerCase();
-  if (
-    host === 'metadata.google.internal' ||
-    host === 'metadata' ||
-    /^169\.254\./.test(host) || // link-local, incl. 169.254.169.254 metadata
-    host === '100.100.100.200' // Alibaba metadata
-  ) {
-    throw new Error('That address is not allowed');
-  }
-  return url;
 }
 
 // Validate + normalise a config for `provider`. Throws Error with a
@@ -138,6 +129,33 @@ function mergeWithStored(provider, incoming, stored) {
   return inc;
 }
 
+// ---- Stored-secret exfiltration guard --------------------------------------
+// mergeWithStored() reuses the saved key when the form field is blank. That
+// is only safe while the destination is the one the key was saved for: a
+// stolen admin session could otherwise point the URL at an attacker's
+// server and have the server POST the stored key there. Callers must
+// require a password confirmation (or a freshly re-entered key, which this
+// returns false for) whenever this is true.
+function originOf(raw) {
+  try { return new URL(String(raw || '')).origin; } catch { return String(raw || '').trim().replace(/\/+$/, ''); }
+}
+
+function storedSecretToNewDestination(provider, incoming, stored) {
+  const inc = isPlainObject(incoming) ? incoming : {};
+  const old = isPlainObject(stored) ? stored : {};
+  if (provider === 'supabase') {
+    if (cleanString(inc.supabaseAnonKey, 600) || !old.supabaseAnonKey) return false; // re-entered, or nothing stored
+    return originOf(inc.supabaseUrl) !== originOf(old.supabaseUrl);
+  }
+  if (provider === 'firebase') {
+    if (cleanString(inc.firebaseApiKey, 200) || !old.firebaseApiKey) return false;
+    // The key is sent to firestore.googleapis.com scoped by project ID, so
+    // a changed project is the changed destination.
+    return cleanString(inc.firebaseProjectId, 100) !== cleanString(old.firebaseProjectId, 100);
+  }
+  return false; // local/custom carry no stored secret
+}
+
 // ---- Probe interpretation (pure, unit-tested) -----------------------------
 // Every result: { ok, reachable, status, detail }.
 //   ok        — the service answered AND accepted what we sent.
@@ -178,11 +196,21 @@ function interpretCustom(status, bodyText = '') {
 
 async function timedFetch(fetchImpl, url, options = {}) {
   const started = Date.now();
-  const res = await fetchImpl(url, {
-    ...options,
-    redirect: 'manual',
-    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-  });
+  // Real probes go through the SSRF-pinned fetcher (DNS pinned, redirects
+  // refused, body capped); injected fetchImpl is the unit-test seam.
+  const res = fetchImpl === fetch
+    ? await safeFetch(url, { ...options, timeoutMs: PROBE_TIMEOUT_MS, maxBytes: 256 * 1024, allowPrivate: true })
+        .catch((err) => {
+          // A redirect is refused (credentials must not travel to the
+          // Location host), but something DID answer: report its status.
+          if (err.code === 'REDIRECT_REFUSED') return { status: err.status, text: async () => '' };
+          throw err;
+        })
+    : await fetchImpl(url, {
+        ...options,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      });
   const bodyText = typeof res.text === 'function' ? await res.text().catch(() => '') : '';
   return { status: res.status, bodyText: String(bodyText || '').slice(0, 2000), latencyMs: Date.now() - started };
 }
@@ -251,6 +279,7 @@ module.exports = {
   maskedBackendConfig,
   maskSecret,
   mergeWithStored,
+  storedSecretToNewDestination,
   interpretSupabase,
   interpretFirebase,
   interpretCustom,

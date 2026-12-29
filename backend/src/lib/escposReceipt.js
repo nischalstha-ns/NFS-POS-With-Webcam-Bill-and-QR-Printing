@@ -260,7 +260,11 @@ function buildReceiptEscPos({ shop, invoice, width = 42, copy = false }) {
       segments.push(raw);
       continue;
     }
-    const lineBuffer = Buffer.from(`${text}\n`, 'latin1');
+    // Final choke point: no user-controlled byte reaches the printer
+    // unsanitised, whichever field it came from (serial, unit, HS code,
+    // buyer PAN, currency code...). Control bytes become '?', so an
+    // embedded ESC/GS sequence can never kick the drawer or cut paper.
+    const lineBuffer = Buffer.from(`${toPrinterText(text)}\n`, 'latin1');
     segments.push(bold ? Buffer.concat([CMD.boldOn, lineBuffer, CMD.boldOff]) : lineBuffer);
   }
   segments.push(CMD.feedAndCut);
@@ -268,4 +272,4 @@ function buildReceiptEscPos({ shop, invoice, width = 42, copy = false }) {
   return Buffer.concat(segments);
 }
 
-module.exports = { buildReceiptEscPos, DRAWER_KICK };
+module.exports = { buildReceiptEscPos, DRAWER_KICK, toPrinterText };

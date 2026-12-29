@@ -56,6 +56,13 @@ COPY docker-entrypoint.sh ./docker-entrypoint.sh
 RUN chmod +x ./docker-entrypoint.sh
 
 EXPOSE 4000
+# Deliberately no USER here: the entrypoint starts as root ONLY to chown
+# the bind-mounted ./data to the host user and su-exec down to them
+# (NFS_POS_UID/GID from the launcher), and direct-USB printing needs
+# write access to host device nodes. Dropping to a fixed uid by default
+# would break existing root-owned shop data and USB printers; compose
+# instead drops all capabilities except the few this needs (see
+# docker-compose.yml cap_drop/cap_add).
 
 # Was `npx prisma migrate deploy` — identical behavior (npx already resolved
 # to this same local binary since prisma is present in node_modules/.bin;

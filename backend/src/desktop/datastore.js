@@ -15,6 +15,7 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { zipSync, unzipSync } = require('fflate');
 const { listMigrations, planMigrations, applyMigrations, appliedMigrations } = require('./migrate');
+const { assertSafeBackupZip, BACKUP_LIMITS } = require('../lib/zipGuard');
 
 const DB_FILE = 'pos.db';
 const ASSET_DIRS = ['signatures', 'product-images', 'payment-qr'];
@@ -298,22 +299,39 @@ function stageSource(source, stageDir) {
     ASSET_FILES.forEach((f) => fs.existsSync(path.join(source, f)) && fs.copyFileSync(path.join(source, f), path.join(stageDir, f)));
     return { ok: true };
   }
+  // A backup file (zip or raw .db) past the upload cap is refused before
+  // it is read into memory at all.
+  if (st.size > BACKUP_LIMITS.maxEntryBytes) return fail('BAD_BACKUP', 'That backup is too large to restore.');
   const head = Buffer.alloc(16);
   const fd = fs.openSync(source, 'r');
   fs.readSync(fd, head, 0, 16, 0);
   fs.closeSync(fd);
   if (head[0] === 0x50 && head[1] === 0x4b) {
+    const archive = fs.readFileSync(source);
+    // Zip-bomb gate BEFORE inflating: entry count, per-entry/total
+    // uncompressed bytes and compression ratio from the central
+    // directory (lib/zipGuard.js). Then inflate only allowlisted entries
+    // (the filter runs pre-inflate, so unexpected entries never expand),
+    // and re-check actual inflated sizes in case declared sizes lied.
+    try { assertSafeBackupZip(archive); } catch (err) { return fail('BAD_BACKUP', err.message); }
     let entries;
-    try { entries = unzipSync(new Uint8Array(fs.readFileSync(source))); } catch { return fail('BAD_BACKUP', 'That file is not a valid NFS-POS backup.'); }
+    try {
+      entries = unzipSync(new Uint8Array(archive), {
+        filter: (f) => !f.name.endsWith('/') && SAFE_ENTRY.test(f.name) && !hasDotSegment(f.name),
+      });
+    } catch { return fail('BAD_BACKUP', 'That file is not a valid NFS-POS backup.'); }
     if (!entries[DB_FILE]) return fail('BAD_BACKUP', 'That backup does not contain a database.');
+    let inflated = 0;
     for (const [name, data] of Object.entries(entries)) {
-      if (name.endsWith('/')) continue;
-      if (!SAFE_ENTRY.test(name)) continue; // ignore anything unexpected; never write outside stageDir
-      if (hasDotSegment(name)) continue; // "signatures/../../pos.db" matches SAFE_ENTRY but escapes stageDir
+      inflated += data.length;
+      if (data.length > BACKUP_LIMITS.maxEntryBytes || inflated > BACKUP_LIMITS.maxTotalBytes) {
+        return fail('BAD_BACKUP', 'That backup is too large to restore.');
+      }
       const out = path.join(stageDir, ...name.split('/'));
-      if (path.relative(stageDir, out).split(path.sep)[0] === '..' || path.isAbsolute(path.relative(stageDir, out))) continue;
+      const rel = path.relative(stageDir, out);
+      if (rel.split(path.sep)[0] === '..' || path.isAbsolute(rel)) continue; // never write outside stageDir
       fs.mkdirSync(path.dirname(out), { recursive: true });
-      fs.writeFileSync(out, data);
+      fs.writeFileSync(out, data); // regular file always — no symlink entries are honoured
     }
     return { ok: true };
   }

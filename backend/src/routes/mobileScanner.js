@@ -37,7 +37,8 @@
 //   closed on the next heartbeat/scan (4401).
 const express = require('express');
 const { rateLimit } = require('express-rate-limit');
-const { requireAuth, requireAdmin, readSession, TOKEN_COOKIE } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requireManagerOrAdmin, readSession, TOKEN_COOKIE } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
 const { getMobileScanner } = require('../lib/mobileScanner');
 const { attachUpgrade } = require('../lib/wsServer');
 
@@ -96,10 +97,24 @@ function createMobileScannerModule(scanner) {
   });
 
   // ---- POS-facing --------------------------------------------------------
-  router.post('/pairing', requireAuth, (req, res) => {
+  // Pairing creation and device revoke are manager/admin only: a pairing
+  // QR is a credential that mints a scanner session, so cashiers neither
+  // create pairings nor revoke other devices. Single-use is the default;
+  // multi-use comes from the admin config (PUT /config) — a per-request
+  // maxUses above the configured value is an admin-only override.
+  router.post('/pairing', requireAuth, requireManagerOrAdmin, (req, res) => {
     try {
       const { maxUses, minutes } = req.body || {};
+      if (maxUses !== undefined && Number(maxUses) > scanner.getConfig().maxUses && req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Multi-use pairings are set by an admin in scanner settings' });
+      }
+      if (minutes !== undefined && Number(minutes) > scanner.getConfig().pairingMinutes && req.user?.role !== 'admin') {
+        return res.status(403).json({ error: 'Pairing lifetime is set by an admin in scanner settings' });
+      }
       const pairing = scanner.createPairing({ maxUses, minutes, createdBy: req.user?.id ?? null });
+      audit(req, 'mobile-scanner.pairing-create', 'MobileScanner', pairing.pairingId, {
+        maxUses: pairing.maxUses, minutes: minutes ?? scanner.getConfig().pairingMinutes,
+      });
       res.status(201).json({
         ...pairing,
         path: `/mobile-scanner?pair=${encodeURIComponent(pairing.pairToken)}`,
@@ -123,16 +138,19 @@ function createMobileScannerModule(scanner) {
     });
   });
 
-  router.delete('/devices/:id', requireAuth, (req, res) => {
+  router.delete('/devices/:id', requireAuth, requireManagerOrAdmin, (req, res) => {
     if (!scanner.revokeDevice(req.params.id)) {
       return res.status(404).json({ error: 'Device not found' });
     }
+    audit(req, 'mobile-scanner.device-revoke', 'MobileScanner', req.params.id, null);
     res.json({ ok: true });
   });
 
   router.put('/config', requireAuth, requireAdmin, (req, res) => {
     try {
-      res.json({ config: scanner.setConfig(req.body || {}) });
+      const config = scanner.setConfig(req.body || {});
+      audit(req, 'mobile-scanner.config-update', 'MobileScanner', null, { ...config });
+      res.json({ config });
     } catch (err) {
       sendError(res, err);
     }

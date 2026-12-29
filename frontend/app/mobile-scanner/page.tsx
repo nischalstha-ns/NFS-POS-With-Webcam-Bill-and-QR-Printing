@@ -780,8 +780,7 @@ export default function MobileScannerPage() {
                       )}
                     </p>
                     <p className="truncate font-mono text-xs text-foreground-muted">
-                      {lastResult.product.nfsCode ||
-                        lastResult.product.barcode ||
+                      {lastResult.product.barcode ||
                         lastResult.product.sku ||
                         lastResult.code}
                     </p>

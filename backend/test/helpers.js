@@ -16,10 +16,15 @@ function freePort() {
   });
 }
 
+// First-boot onboarding requires a setup token (lib/setupToken.js); tests
+// pin a known one via env and the client below presents it on register,
+// unless a test passes its own setupToken (e.g. a wrong one) explicitly.
+const TEST_SETUP_TOKEN = 'test-setup-token-0123456789';
+
 async function startServer(_portHint, extraEnv = {}) {
   const port = await freePort();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nfs-pos-test-'));
-  const env = { ...process.env, DATABASE_URL: `file:${path.join(dir, 't.db')}`, PORT: String(port), JWT_SECRET: 'test-secret-test-secret-test-secret', NODE_ENV: 'test', NODEDR_DATA_DIR: dir, ...extraEnv };
+  const env = { ...process.env, DATABASE_URL: `file:${path.join(dir, 't.db')}`, PORT: String(port), JWT_SECRET: 'test-secret-test-secret-test-secret', NODE_ENV: 'test', NODEDR_DATA_DIR: dir, NFS_SETUP_TOKEN: TEST_SETUP_TOKEN, ...extraEnv };
   execFileSync(process.execPath, ['node_modules/.bin/prisma', 'migrate', 'deploy'], { env, cwd: path.join(__dirname, '..'), stdio: 'pipe' });
   const child = spawn(process.execPath, ['src/server.js'], { env, cwd: path.join(__dirname, '..'), stdio: 'pipe' });
   let log = '';
@@ -48,6 +53,9 @@ async function startServer(_portHint, extraEnv = {}) {
 function client(base) {
   let cookie = '';
   async function call(method, url, body, headers = {}) {
+    if (method === 'POST' && url === '/api/auth/register' && body && !('setupToken' in body)) {
+      body = { ...body, setupToken: TEST_SETUP_TOKEN };
+    }
     const res = await fetch(base + url, {
       method,
       headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}), ...headers },
@@ -69,4 +77,4 @@ function client(base) {
   return { cookie: () => cookie, raw, get: (u, h) => call('GET', u, undefined, h), post: (u, b, h) => call('POST', u, b, h), put: (u, b, h) => call('PUT', u, b, h), patch: (u, b, h) => call('PATCH', u, b, h), del: (u, b, h) => call('DELETE', u, b, h) };
 }
 
-module.exports = { startServer, client };
+module.exports = { startServer, client, TEST_SETUP_TOKEN };

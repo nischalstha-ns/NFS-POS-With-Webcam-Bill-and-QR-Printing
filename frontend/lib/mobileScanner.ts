@@ -42,7 +42,6 @@ export interface ScannedProduct {
   name: string;
   sku?: string | null;
   barcode?: string | null;
-  nfsCode?: string | null;
   size?: string | null;
   color?: string | null;
   price: number;

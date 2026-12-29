@@ -173,12 +173,14 @@ test('OFFLINE backup download, validate, stage + cancel restore', async () => {
   const status = await admin.get('/api/offline/status');
   assert.ok(status.data.lastBackup?.name.endsWith('.zip'));
 
-  const valid = await admin.raw('/api/offline/restore/validate', backup.data, 'application/zip');
+  // Validate inflates the archive: admin + password header required.
+  assert.equal((await admin.raw('/api/offline/restore/validate', backup.data, 'application/zip')).status, 401);
+  const valid = await admin.raw('/api/offline/restore/validate', backup.data, 'application/zip', { 'x-confirm-password': PW });
   assert.equal(valid.status, 200, JSON.stringify(valid.data));
   assert.equal(valid.data.summary.shopName, 'Area4 Shop');
   assert.ok(valid.data.summary.products >= 1);
 
-  const garbage = await admin.raw('/api/offline/restore/validate', Buffer.from('not a backup'), 'application/zip');
+  const garbage = await admin.raw('/api/offline/restore/validate', Buffer.from('not a backup'), 'application/zip', { 'x-confirm-password': PW });
   assert.equal(garbage.status, 400);
 
   // Stage requires the password header.

@@ -369,7 +369,10 @@ test('Codes Center API: lifecycle, jobs, PDF, templates, queue, bridge', async (
     });
     await new Promise((r) => bridgeServer.listen(0, '127.0.0.1', r));
     const bridgeUrl = `http://127.0.0.1:${bridgeServer.address().port}`;
-    await admin.put('/api/codes/settings', { bridgeUrl });
+    // Env bridge token is stored, so first setting the URL needs password
+    // confirm (stored secret must not go to a new host on session alone).
+    assert.equal((await admin.put('/api/codes/settings', { bridgeUrl })).status, 401);
+    await admin.put('/api/codes/settings', { bridgeUrl, confirmPassword: PW });
     const status = await admin.get('/api/codes/bridge/status');
     assert.equal(status.data.connected, true, JSON.stringify(status.data));
     const printers = await admin.get('/api/codes/printers');

@@ -9,7 +9,8 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { StatCard } from "@/components/ui/Bits";
 import { Toggle } from "@/components/ui/Toggle";
-import { api, describeApiError } from "@/lib/api";
+import { api, ApiError, describeApiError } from "@/lib/api";
+import { usePasswordConfirm } from "@/components/PasswordConfirm";
 import type { TranslationKey } from "@/lib/i18n";
 import {
   QR_SETTING_KEYS,
@@ -83,6 +84,7 @@ function extractRecent(raw: unknown) {
 export function OverviewTab({ goTab }: { goTab: (tab: string) => void }) {
   const { t } = useTranslation();
   const { show } = useToast();
+  const { withPasswordConfirm } = usePasswordConfirm();
   const overview = useAsyncData(() => api.get<unknown>("/codes/overview"), []);
   const bridge = useAsyncData(async () => normalizeBridge(await api.get<unknown>("/codes/bridge/status")), []);
   const settingsLoad = useAsyncData(async () => normalizeSettings(await api.get<unknown>("/codes/settings")), []);
@@ -108,7 +110,19 @@ export function OverviewTab({ goTab }: { goTab: (tab: string) => void }) {
         bridgeUrl: settings.bridgeUrl || undefined,
       };
       if (bridgeToken.trim()) payload.bridgeToken = bridgeToken.trim();
-      const saved = normalizeSettings(await api.put<unknown>("/codes/settings", payload));
+      let savedRaw: unknown;
+      try {
+        savedRaw = await api.put<unknown>("/codes/settings", payload);
+      } catch (err) {
+        // Bridge URL moved while a token is saved: confirm password (or
+        // re-enter the token) before the stored token goes to the new host.
+        if (!(err instanceof ApiError) || err.code !== "PASSWORD_CONFIRM_REQUIRED") throw err;
+        savedRaw = await withPasswordConfirm(t("settings.saver.passwordPrompt"), (confirmPassword) =>
+          api.put<unknown>("/codes/settings", { ...payload, confirmPassword })
+        );
+        if (!savedRaw) return;
+      }
+      const saved = normalizeSettings(savedRaw);
       setSettings(saved);
       setBridgeToken("");
       show(t("codes.settingsSaved"), "success");

@@ -15,7 +15,7 @@ function parseRates(settings) {
 // returns "1 BASE = x FOREIGN"; we store the inverse, "base units per 1
 // foreign unit", because that is what a cashier reasons in ("1 USD = Rs 83").
 async function refreshLiveRates(base) {
-  const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, { signal: AbortSignal.timeout(8000) });
+  const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, { redirect: 'error', signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`rate service responded ${res.status}`);
   const j = await res.json();
   if (j.result !== 'success' || !j.rates) throw new Error('rate service returned no rates');

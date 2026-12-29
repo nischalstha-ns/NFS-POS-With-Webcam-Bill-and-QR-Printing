@@ -30,6 +30,15 @@ services:
     device_cgroup_rules:
       - "c 189:* rmw"
       - "c 180:* rmw"
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETUID
+      - SETGID
+      - MKNOD
+    security_opt:
+      - no-new-privileges:true
     networks:
       - nodedr-pos
     x-casaos:
@@ -62,6 +71,10 @@ services:
         protocol: tcp
     depends_on:
       - backend
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - nodedr-pos
     x-casaos:
@@ -86,6 +99,12 @@ services:
       TARGET_CONTAINERS: "nodedr-pos-backend,nodedr-pos-frontend"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
     networks:
       - nodedr-pos
     x-casaos:

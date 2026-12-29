@@ -49,8 +49,10 @@ async function lookupScanCode(rawCode, prismaClient) {
 }
 
 // The only product shape a paired phone / POS scan event ever carries.
-// Deliberately minimal: no purchasePrice (margin data), no tax/discount
-// internals. A pinned variant overrides price and stock, and contributes
+// Deliberately minimal: no purchasePrice (margin data), no nfsCode
+// (admin-only code — a paired phone must not learn it by scanning a
+// barcode), no tax/discount internals. A pinned variant overrides price
+// and stock, and contributes
 // size/color; variantId/variantLabel let the POS add the exact variant.
 function minimalProduct(product, variant) {
   if (!product) return null;
@@ -60,7 +62,6 @@ function minimalProduct(product, variant) {
     name: product.name,
     sku: product.sku ?? null,
     barcode: product.barcode ?? null,
-    nfsCode: product.nfsCode ?? null,
     size: v?.size ?? null,
     color: v?.color ?? null,
     price: v?.sellingPrice ?? product.sellingPrice,

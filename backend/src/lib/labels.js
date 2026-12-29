@@ -2,7 +2,7 @@
 // printers — ZPL II (Zebra) and EPL2 (older Zebra/Eltron, many TSC).
 // Any user-controlled text is stripped of ZPL/EPL control characters first
 // so a product name can never inject printer commands.
-const clean = (s, max) => String(s ?? '').replace(/[\^~"\\\r\n\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const clean = (s, max) => String(s ?? '').replace(/[\^~"\\\r\n\x00-\x1f\x7f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 function parseSize(size) {
   const m = /^(\d{2,3})x(\d{2,3})$/.exec(size || '');

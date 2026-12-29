@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const prisma = require('./prisma');
 const { decrypt } = require('./secretBox');
+const { safeFetch } = require('./ssrf');
 
 // ApiKey.webhookSecret is AES-GCM encrypted at rest; rows written before
 // that change hold the plaintext hex secret, which is used as-is until the
@@ -71,15 +72,19 @@ async function sendWithRetry(url, secret, payload, attempts = 4) {
 
 async function sendOne(url, secret, payload) {
   const signature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
-  const res = await fetch(url, {
+  // SSRF-pinned (lib/ssrf.js): https + public address only, DNS answer
+  // pinned, redirects refused so the signature is never re-sent to a
+  // Location-chosen host, body capped. A hung endpoint times out.
+  const res = await safeFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-Nodedr-Signature': `sha256=${signature}`,
     },
     body: payload,
-    // A hung external endpoint must not pile up connections/timers forever.
-    signal: AbortSignal.timeout(8000),
+    timeoutMs: 8000,
+    maxBytes: 64 * 1024,
+    requireHttps: true,
   });
   if (!res.ok) {
     throw new Error(`webhook target responded ${res.status}`);
@@ -107,4 +112,4 @@ async function notifyEvent(event, data, { apiKeyId } = {}) {
   }
 }
 
-module.exports = { notifyStockChange, notifyEvent, webhookSecretOf };
+module.exports = { notifyStockChange, notifyEvent, webhookSecretOf, sendOne };

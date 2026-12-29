@@ -7,6 +7,7 @@
 // party directly. Results are only ever *suggestions*: nothing is written to
 // the catalog until a user reviews and saves them in the product form.
 const { httpError } = require('./http');
+const { safeFetch } = require('./ssrf');
 const SOURCES = [
   { id: 'food', label: 'Open Food Facts', host: 'world.openfoodfacts.org' },
   { id: 'beauty', label: 'Open Beauty Facts', host: 'world.openbeautyfacts.org' },
@@ -82,10 +83,18 @@ function normalize(p, source) {
 }
 
 async function getJson(url, fetchImpl) {
-  const res = await fetchImpl(url, {
-    headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
-    signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
+  const res = fetchImpl === fetch
+    ? await safeFetch(url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+        timeoutMs: TIMEOUT_MS,
+        maxBytes: 2 * 1024 * 1024,
+        requireHttps: true,
+      })
+    : await fetchImpl(url, {
+        headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
+        redirect: 'error',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }

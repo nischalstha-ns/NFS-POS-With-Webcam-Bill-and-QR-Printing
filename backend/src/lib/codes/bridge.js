@@ -11,6 +11,7 @@
 // Every call times out at 3s; an absent/unreachable bridge is reported
 // honestly as {connected:false} — never simulated success.
 const { getPrintSettings } = require('./service');
+const { safeFetch } = require('../ssrf');
 
 const TIMEOUT_MS = 3000;
 
@@ -22,12 +23,14 @@ async function bridgeConfig(db) {
 async function bridgeFetch(db, path, { method = 'GET', body } = {}) {
   const { url, token } = await bridgeConfig(db);
   if (!url) return { connected: false, error: 'Print bridge is not configured (set PRINT_BRIDGE_URL or the Codes bridge URL)' };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${url}${path}`, {
+    // The bridge legitimately lives on the shop LAN / host gateway, so
+    // private addresses are allowed — but metadata/link-local targets and
+    // redirects (which would carry x-bridge-token elsewhere) are refused.
+    const res = await safeFetch(`${url}${path}`, {
       method,
-      signal: controller.signal,
+      timeoutMs: TIMEOUT_MS,
+      allowPrivate: true,
       headers: {
         'content-type': 'application/json',
         ...(token ? { 'x-bridge-token': token } : {}),
@@ -42,10 +45,8 @@ async function bridgeFetch(db, path, { method = 'GET', body } = {}) {
     }
     return { connected: true, ok: true, status: res.status, data };
   } catch (err) {
-    const reason = err.name === 'AbortError' ? `timed out after ${TIMEOUT_MS}ms` : err.message;
+    const reason = err.name === 'AbortError' || err.name === 'TimeoutError' ? `timed out after ${TIMEOUT_MS}ms` : err.message;
     return { connected: false, error: `Print bridge unreachable at ${url}: ${reason}` };
-  } finally {
-    clearTimeout(timer);
   }
 }
 

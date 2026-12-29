@@ -125,10 +125,22 @@ export function BackendTab() {
     setTesting(true);
     setResult(null);
     try {
-      const r = await api.post<TestResult>("/settings/backend-connection/test", {
-        provider,
-        config: formConfig(),
-      });
+      const attempt = (confirmPassword?: string) =>
+        api.post<TestResult>("/settings/backend-connection/test", {
+          provider,
+          config: formConfig(),
+          ...(confirmPassword ? { confirmPassword } : {}),
+        });
+      let r: TestResult | undefined;
+      try {
+        r = await attempt();
+      } catch (err) {
+        // Saved key + changed address: server demands password confirm
+        // (or re-entering the key) before it sends the stored key there.
+        if (!(err instanceof ApiError) || err.code !== "PASSWORD_CONFIRM_REQUIRED") throw err;
+        r = await withPasswordConfirm(t("settings.backend.confirmSave"), attempt);
+        if (!r) return;
+      }
       setResult(r);
       void queryClient.invalidateQueries({ queryKey: ["backend-connection"] });
     } catch (err) {

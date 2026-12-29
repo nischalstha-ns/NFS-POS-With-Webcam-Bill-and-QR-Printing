@@ -47,11 +47,15 @@ async function requireHeaderPassword(req, res, next) {
   next();
 }
 
-router.post('/restore/validate', requireAdmin, rawBackup, (req, res) => {
+// Validate inflates the uploaded archive, so it is admin + password like
+// restore itself; the header password is checked BEFORE the raw body is
+// buffered, so an unauthenticated-step-up upload is never read in.
+router.post('/restore/validate', requireAdmin, requireHeaderPassword, rawBackup, (req, res) => {
   if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
     return res.status(400).json({ error: 'Choose a backup file first' });
   }
   const result = offline.validateBackup(req.body);
+  audit(req, 'backup.restore-validate', 'Backup', null, { ok: result.ok, bytes: req.body.length, ...(result.ok ? {} : { code: result.code || null }) });
   if (!result.ok) return res.status(400).json({ error: result.error, code: result.code });
   res.json({ ok: true, summary: result.summary });
 });

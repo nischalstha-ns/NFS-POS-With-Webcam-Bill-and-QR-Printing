@@ -18,7 +18,7 @@ import { useTranslation } from "@/components/I18nProvider";
 import { useCurrencies } from "@/hooks/useShopSettings";
 import { api, ApiError } from "@/lib/api";
 
-type AccountForm = { name: string; email: string; password: string };
+type AccountForm = { name: string; email: string; password: string; setupToken: string };
 type ShopForm = {
   shopName: string;
   address1: string;
@@ -49,6 +49,7 @@ export default function OnboardingPage() {
         name: z.string().trim().min(1, t("onboarding.errNameRequired")),
         email: z.string().trim().toLowerCase().email(t("onboarding.errEmailInvalid")),
         password: z.string().min(8, t("onboarding.errPasswordLength")),
+        setupToken: z.string().trim().min(1, t("onboarding.errSetupTokenRequired")),
       }),
     [t]
   );
@@ -158,6 +159,13 @@ export default function OnboardingPage() {
               {...accountForm.register("password")}
             />
             <p className="-mt-2 text-xs text-foreground/50">{t("onboarding.noForgot")}</p>
+            <Field
+              label={t("onboarding.setupToken")}
+              autoComplete="off"
+              error={accountForm.formState.errors.setupToken?.message}
+              {...accountForm.register("setupToken")}
+            />
+            <p className="-mt-2 text-xs text-foreground/50">{t("onboarding.setupTokenHint")}</p>
             {serverError && <p role="alert" className="text-sm text-danger">{serverError}</p>}
             <Button type="submit" disabled={accountForm.formState.isSubmitting} className="mt-2 w-full">
               {t("onboarding.continue")}

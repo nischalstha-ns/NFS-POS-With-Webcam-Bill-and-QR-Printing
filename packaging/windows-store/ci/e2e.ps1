@@ -105,7 +105,9 @@ EndGroup
 
 Group "2. Onboarding + a real sale through the app's own origin"
 $s = New-Object Microsoft.PowerShell.Commands.WebRequestSession
-Api $rt Post "/auth/register" '{"name":"CI Admin","email":"ci@test.local","password":"Str0ngPass!23"}' $s | Out-Null
+# First-boot setup token: generated in the data folder, printed in the server log.
+$setupToken = (Get-Content (Join-Path $data "setup-token.txt") -Raw).Trim()
+Api $rt Post "/auth/register" ('{"name":"CI Admin","email":"ci@test.local","password":"Str0ngPass!23","setupToken":"' + $setupToken + '"}') $s | Out-Null
 Api $rt Post "/settings" '{"shopName":"CI Test Shop","address1":"1 Test Street","gstEnabled":true,"defaultTaxRate":18}' $s | Out-Null
 $prod = Api $rt Post "/products" '{"name":"Test Widget","barcode":"2000000000015","sellingPrice":118,"purchasePrice":80,"stock":10,"taxRate":18}' $s
 $scan = Api $rt Get "/products/scan/2000000000015" $null $s

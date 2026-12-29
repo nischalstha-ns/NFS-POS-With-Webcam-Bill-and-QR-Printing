@@ -17,6 +17,42 @@ const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:4000";
 // local images as-is there. Docker/CasaOS/dev builds keep optimisation.
 const STORE_BUILD = process.env.NODEDR_STORE_BUILD === "1";
 
+// Security headers for the app shell (the backend sets its own for /api).
+// CSP notes: Next.js + the theme-init/JSON-LD snippets use inline scripts
+// and React inline styles, hence 'unsafe-inline' for script/style (a nonce
+// setup would force every page dynamic and break the static PWA shell);
+// everything else is locked to this origin. Online product photos come
+// only from the Open *Facts image hosts (same allowlist the backend uses
+// when fetching them server-side). Camera preview is a MediaStream, not a
+// network load. Dev needs 'unsafe-eval' for React Refresh; production
+// does not get it.
+const CSP = [
+  "default-src 'self'",
+  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""}`,
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://images.openfoodfacts.org https://static.openfoodfacts.org https://images.openbeautyfacts.org https://static.openbeautyfacts.org https://images.openproductsfacts.org https://static.openproductsfacts.org",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "media-src 'self' blob:",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "frame-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+
+const SECURITY_HEADERS = [
+  { key: "Content-Security-Policy", value: CSP },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "X-Frame-Options", value: "DENY" },
+  // Portal/receipt tokens live in URLs; never leak them to third parties.
+  { key: "Referrer-Policy", value: "same-origin" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(), geolocation=(), payment=(), usb=(self)" },
+  { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+];
+
 const nextConfig: NextConfig = {
   output: "standalone",
   // gzip/brotli for HTML/JS/CSS on the standalone server (default on;
@@ -25,6 +61,10 @@ const nextConfig: NextConfig = {
   ...(STORE_BUILD ? { images: { unoptimized: true } } : {}),
   async headers() {
     return [
+      {
+        source: "/:path*",
+        headers: SECURITY_HEADERS,
+      },
       {
         // Service worker must never be HTTP-cached, or updates stall.
         source: "/sw.js",

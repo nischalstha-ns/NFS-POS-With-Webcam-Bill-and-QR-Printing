@@ -14,6 +14,7 @@ const { allocateNfsCode } = require('./nfs');
 
 const { httpError } = require('./http');
 const { assertSafeZip } = require('./zipGuard');
+const { csvCell } = require('./format');
 const MAX_ROWS = 5000;
 
 const COLUMNS = [
@@ -204,7 +205,6 @@ async function importProducts(buffer, format, { dryRun }) {
   };
 }
 
-const csvCell = (v) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 function sampleCsv() {
   const lines = [COLUMNS.join(',')];
   for (const r of SAMPLE_ROWS) lines.push(COLUMNS.map((c) => csvCell(r[c] ?? '')).join(','));

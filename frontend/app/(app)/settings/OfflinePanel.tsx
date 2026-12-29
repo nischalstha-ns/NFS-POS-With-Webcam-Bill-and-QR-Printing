@@ -72,8 +72,20 @@ export function OfflinePanel() {
   });
 
   const validate = useMutation({
-    mutationFn: () => api.uploadRaw<{ ok: boolean; summary: Summary }>("/offline/restore/validate", file!),
-    onSuccess: (r) => setSummary(r.summary),
+    // Validate inflates the archive server-side, so it takes the same
+    // password confirm as restore (header, body is the raw file).
+    mutationFn: () => withPasswordConfirm(t(k("offline.restoreConfirm")), async (pw) => {
+      const res = await fetch("/api/offline/restore/validate", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/octet-stream", "X-Confirm-Password": pw },
+        body: file!,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || "Validate failed");
+      return body as { ok: boolean; summary: Summary };
+    }),
+    onSuccess: (r) => { if (r) setSummary(r.summary); },
     onError: (e) => { setSummary(null); show(describeApiError(e, t(k("offline.validateFailed"))), "error"); },
   });
 

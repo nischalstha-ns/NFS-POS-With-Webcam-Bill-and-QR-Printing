@@ -295,7 +295,7 @@ test('persistence: hashed tokens survive a restart, raw tokens never hit disk', 
 test('minimalProduct: variant overrides, never purchasePrice', () => {
   const plain = minimalProduct(PRODUCT, null);
   assert.deepEqual(Object.keys(plain).sort(), [
-    'barcode', 'color', 'id', 'imageFile', 'name', 'nfsCode', 'price', 'size', 'sku', 'stock', 'variantId', 'variantLabel',
+    'barcode', 'color', 'id', 'imageFile', 'name', 'price', 'size', 'sku', 'stock', 'variantId', 'variantLabel',
   ]);
   assert.equal(plain.price, 250);
   assert.equal(plain.size, null);

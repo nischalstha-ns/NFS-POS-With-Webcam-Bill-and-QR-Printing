@@ -11,12 +11,14 @@ const {
   requireAdmin,
   requirePasswordConfirm,
   verifyPassword,
+  readSession,
   PERMISSIONS,
   ROLES,
   MANAGER_PERMISSIONS,
   CASHIER_DEFAULT_PERMISSIONS,
 } = require('../middleware/auth');
 const { audit } = require('../lib/audit');
+const { logSetupTokenOnce, hasValidSetupToken, consumeSetupToken } = require('../lib/setupToken');
 
 const router = express.Router();
 
@@ -76,13 +78,28 @@ const publicUser = (u) => ({
 // GET /api/auth/status — used by the frontend to decide onboarding vs login vs app
 router.get('/status', async (req, res) => {
   const adminCount = await prisma.user.count();
-  res.json({ onboarded: adminCount > 0 });
+  // Fresh install: make sure the owner can find the setup token in the
+  // server log (it is also in the data folder) before onboarding starts.
+  if (adminCount === 0) logSetupTokenOnce();
+  res.json({ onboarded: adminCount > 0, setupTokenRequired: adminCount === 0 });
 });
 
-// POST /api/auth/register — only allowed once, during onboarding Step 1 (creates the admin)
+// POST /api/auth/register — only allowed once, during onboarding Step 1
+// (creates the admin). Requires the first-boot setup token printed in the
+// server log / stored in the data folder (lib/setupToken.js), so a fresh
+// install reachable from an untrusted network cannot be claimed by whoever
+// finds it first. A localhost check would not work here: LAN browsers reach
+// the backend through the frontend proxy, so every caller looks local.
 router.post('/register', registerLimiter, async (req, res) => {
   if ((await prisma.user.count()) > 0) {
     return res.status(403).json({ error: 'An admin account already exists' });
+  }
+  if (!hasValidSetupToken(req)) {
+    logSetupTokenOnce();
+    return res.status(403).json({
+      error: 'A valid setup token is required. Find it in the server log or in setup-token.txt in the data folder.',
+      code: 'SETUP_TOKEN_REQUIRED',
+    });
   }
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -103,8 +120,9 @@ router.post('/register', registerLimiter, async (req, res) => {
     return res.status(403).json({ error: 'An admin account already exists' });
   }
 
+  consumeSetupToken();
   const token = issueToken(user);
-  setSessionCookie(res, token);
+  setSessionCookie(res, token, req);
   res.status(201).json(publicUser(user));
 });
 
@@ -128,12 +146,24 @@ router.post('/login', loginAccountLimiter, loginLimiter, async (req, res) => {
   audit({ user, ip: req.ip }, 'auth.login', 'User', user.id);
 
   const token = issueToken(user);
-  setSessionCookie(res, token);
+  setSessionCookie(res, token, req);
   res.json(publicUser(user));
 });
 
-router.post('/logout', (req, res) => {
-  clearSessionCookie(res);
+// Logout revokes the token server-side (tokenVersion bump), not just the
+// cookie in this browser: a copied/stolen cookie stops working too. The
+// bump ends every session for that account, on every device — signing back
+// in is one password away, and that is the safe side to err on.
+router.post('/logout', async (req, res) => {
+  const session = await readSession(req);
+  if (session) {
+    await prisma.user.update({
+      where: { id: session.sub },
+      data: { tokenVersion: { increment: 1 } },
+    }).catch(() => {});
+    audit({ user: { id: session.sub, role: session.role }, ip: req.ip }, 'auth.logout', 'User', session.sub);
+  }
+  clearSessionCookie(res, req);
   res.status(204).end();
 });
 
@@ -159,7 +189,7 @@ router.post('/change-password', requireAuth, async (req, res) => {
   const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
   // Every other session for this account ends; this one continues on a fresh token.
   const user = await prisma.user.update({ where: { id: req.user.id }, data: { password: passwordHash, tokenVersion: { increment: 1 } } });
-  setSessionCookie(res, issueToken(user));
+  setSessionCookie(res, issueToken(user), req);
   audit(req, 'auth.password-change', 'User', req.user.id);
   res.status(204).end();
 });

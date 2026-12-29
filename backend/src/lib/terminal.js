@@ -27,7 +27,7 @@ async function loadConfig() {
 }
 
 async function http(url, { method = 'GET', headers = {}, body } = {}) {
-  const res = await fetch(url, { method, headers, body, signal: AbortSignal.timeout(15000) });
+  const res = await fetch(url, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000) });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = json?.error?.message || json?.errors?.[0]?.detail || `Terminal provider responded ${res.status}`;

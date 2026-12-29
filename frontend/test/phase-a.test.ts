@@ -232,6 +232,13 @@ test("dead stock CSV: header, escaped cells, blank nulls, TOTAL row", () => {
   assert.equal(lines[3], "TOTAL,,,,,4700.50,,,");
 });
 
+test("dead stock CSV: spreadsheet formulas in names are defused", () => {
+  const csv = deadStockCsv([{ ...deadItems[1], name: "=HYPERLINK(\"http://x\")", size: " @SUM(A1)" }]);
+  const line = csv.trimEnd().split("\r\n")[1];
+  assert.ok(line.startsWith("\"'=HYPERLINK"), line);
+  assert.ok(line.includes("' @SUM(A1)"), line);
+});
+
 // --- Customer edit + history ------------------------------------------------
 test("customer edit validation: name/phone required, phone shape, address cap", () => {
   assert.deepEqual(validateCustomerEdit({ name: "  ", phone: "", address: "" }), {

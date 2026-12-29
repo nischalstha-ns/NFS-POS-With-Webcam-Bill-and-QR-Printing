@@ -169,8 +169,15 @@ export function deadStockTotal(items: readonly DeadStockItem[]): number {
   return items.reduce((sum, i) => sum + (Number.isFinite(i.costValue) ? i.costValue : 0), 0);
 }
 
+// Same formula-defusing rule as backend lib/format.js csvCell: a text
+// cell that (past leading whitespace) starts with = + - @ gets a leading
+// ' so Excel/Sheets display it instead of evaluating it. Plain numbers
+// and numeric strings (phone numbers) are left alone.
 const csvCell = (v: string | number | null | undefined): string => {
-  const s = v == null ? "" : String(v);
+  let s = v == null ? "" : String(v);
+  const probe = s.replace(/^[\s\u0000-\u001f]+/, "");
+  if (typeof v === "string" && /^[=+\-@]/.test(probe) && !/^[+-]?[\d\s().,-]+$/.test(probe)) s = `'${s}`;
+  else if (typeof v === "string" && /^[\t\r]/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

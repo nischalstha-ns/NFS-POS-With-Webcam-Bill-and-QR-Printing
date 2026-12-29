@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin, requirePasswordConfirm, verifyPassword, hasPerm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requirePerm, requirePasswordConfirm, verifyPassword, hasPerm } = require('../middleware/auth');
 const { getSettings } = require('../lib/settings');
 const { round2 } = require('../lib/pricing');
 const { checkoutSchema, performCheckout } = require('../lib/checkout');
@@ -128,7 +128,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET /api/invoices/summary — dashboard totals for today
-router.get('/summary', async (req, res) => {
+router.get('/summary', requirePerm('reports'), async (req, res) => {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   // Cancelled bills keep their number in the list but never count as sales.
@@ -159,7 +159,7 @@ function localDateKey(d) {
 
 // GET /api/invoices/analytics — feeds the dashboard charts: revenue trend
 // over the last 14 days, top-selling products, and payment method mix.
-router.get('/analytics', async (req, res) => {
+router.get('/analytics', requirePerm('reports'), async (req, res) => {
   const since = new Date();
   since.setDate(since.getDate() - 13);
   since.setHours(0, 0, 0, 0);
@@ -217,7 +217,7 @@ router.get('/analytics', async (req, res) => {
 
 // GET /api/invoices/export.csv?from=&to= — one row per invoice. Defaults to
 // all invoices; from/to (ISO dates) narrow the range for a period report.
-router.get('/export.csv', async (req, res) => {
+router.get('/export.csv', requirePerm('reports'), async (req, res) => {
   const where = {};
   if (req.query.from || req.query.to) {
     where.createdAt = {};
@@ -240,7 +240,6 @@ router.get('/export.csv', async (req, res) => {
     'Amount Paid',
     'Change Due',
     'Status',
-    'Buyer PAN',
     'Fiscal Year',
   ];
   const rows = invoices.map((inv) => [
@@ -257,12 +256,12 @@ router.get('/export.csv', async (req, res) => {
     inv.amountPaid,
     inv.changeDue,
     inv.status || 'COMPLETED',
-    inv.customerPan || '',
     inv.fiscalYear || '',
   ]);
   const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  audit(req, 'export.invoices', 'Invoice', null, { rows: invoices.length, from: req.query.from || null, to: req.query.to || null });
   res.setHeader('Content-Disposition', `attachment; filename="sales-export-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(csv);
 });

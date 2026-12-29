@@ -1,6 +1,6 @@
 const express = require('express');
 const prisma = require('../lib/prisma');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, hasPerm } = require('../middleware/auth');
 const { productFor } = require('../lib/serialize');
 const { variantLabel } = require('../lib/variants');
 
@@ -48,6 +48,8 @@ router.get('/', async (req, res) => {
     })),
   };
 
+  const canCustomers = hasPerm(req.user, 'customers');
+  const canSuppliers = hasPerm(req.user, 'purchasing');
   const [products, customers, invoices, suppliers] = await Promise.all([
     prisma.product.findMany({
       where: productWhere,
@@ -55,11 +57,11 @@ router.get('/', async (req, res) => {
       orderBy: { name: 'asc' },
       take: 20,
     }),
-    prisma.customer.findMany({
+    canCustomers ? prisma.customer.findMany({
       where: { AND: terms.map((t) => ({ OR: [{ name: { contains: t } }, { phone: { contains: t } }] })) },
       orderBy: { name: 'asc' },
       take: 10,
-    }),
+    }) : [],
     prisma.invoice.findMany({
       where: {
         AND: terms.map((t) => ({
@@ -78,7 +80,7 @@ router.get('/', async (req, res) => {
         totalAmount: true, createdAt: true,
       },
     }),
-    prisma.supplier.findMany({
+    canSuppliers ? prisma.supplier.findMany({
       where: {
         AND: terms.map((t) => ({
           OR: [{ name: { contains: t } }, { phone: { contains: t } }, { email: { contains: t } }],
@@ -86,7 +88,7 @@ router.get('/', async (req, res) => {
       },
       orderBy: { name: 'asc' },
       take: 10,
-    }).catch(() => []),
+    }).catch(() => []) : [],
   ]);
 
   res.json({

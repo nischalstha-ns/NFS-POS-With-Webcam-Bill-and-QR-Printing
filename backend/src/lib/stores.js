@@ -12,6 +12,7 @@ const { encrypt, decrypt, decryptJson } = require('./secretBox');
 const { createOrder } = require('./orders');
 
 const { httpError } = require('./http');
+const { safeFetch } = require('./ssrf');
 const SCHEMES = {
   shopify: { header: 'x-shopify-hmac-sha256', encoding: 'base64', channel: 'SHOPIFY' },
   woocommerce: { header: 'x-wc-webhook-signature', encoding: 'base64', channel: 'WOOCOMMERCE' },
@@ -104,7 +105,9 @@ async function ingest(integration, payload) {
 // ---------------- outbound stock push ----------------
 
 async function basicFetch(url, init) {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
+  // SSRF-pinned: https + public only, redirects refused (the Woo basic
+  // auth / Shopify token headers must never travel to a Location host).
+  const res = await safeFetch(url, { ...init, timeoutMs: 12000, requireHttps: true });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`${new URL(url).host} responded ${res.status}`);
   return json;

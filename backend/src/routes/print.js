@@ -11,6 +11,7 @@ const { sendRaw, findPrinterInterface, probeCharDevices, PrinterNotFoundError } 
 const verifactu = require('../lib/verifactu/service');
 
 const { getSettings } = require('../lib/settings');
+const { audit } = require('../lib/audit');
 const router = express.Router();
 router.use(requireAuth);
 
@@ -93,8 +94,12 @@ router.post('/test', async (req, res) => {
 router.post('/drawer', async (req, res) => {
   try {
     await sendRaw(DRAWER_KICK);
+    // A no-sale drawer open is exactly what an owner checks the audit
+    // trail for — record who, every time.
+    audit(req, 'cash-drawer.open', 'CashDrawer', null, { ok: true });
     res.json({ ok: true });
   } catch (err) {
+    audit(req, 'cash-drawer.open', 'CashDrawer', null, { ok: false, reason: err instanceof PrinterNotFoundError ? 'no-printer' : 'error' });
     if (err instanceof PrinterNotFoundError) return res.status(503).json({ error: err.message });
     console.error('drawer kick failed:', err);
     res.status(500).json({ error: 'Could not open the cash drawer' });

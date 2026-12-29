@@ -49,7 +49,10 @@ test("supplier name field labelled clearly with MRU ordering", () => {
 
 test("POS header cannot squeeze title; sidebar capped at laptop widths", () => {
   const pos = read("app/(app)/pos/page.tsx");
-  assert.ok(pos.includes('min-w-[220px] flex-1'));
-  assert.ok(pos.includes("flex flex-wrap items-start justify-between"));
+  // Title block never shrinks; sub-buttons sit right of it in the same
+  // top title-bar row and wrap within their right-aligned group.
+  assert.ok(pos.includes('data-testid="pos-header" className="flex flex-wrap items-center'));
+  assert.ok(pos.includes('<div className="shrink-0">'));
+  assert.ok(pos.includes("ml-auto flex min-w-0 flex-[1_1_20rem] flex-wrap items-center justify-end"));
   assert.ok(read("components/pos/CheckoutSidebar.tsx").includes("34vw"));
 });

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { startServer, client } = require('./helpers');
+const { startServer, client, TEST_SETUP_TOKEN } = require('./helpers');
 const Database = require('better-sqlite3');
 
 let srv, admin;
@@ -23,7 +23,7 @@ test('register race: concurrent first-boot registers create exactly one admin', 
       fetch(srv.base + '/api/auth/register', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'A' + i, email: `race${i}@x.com`, password: PW }),
+        body: JSON.stringify({ name: 'A' + i, email: `race${i}@x.com`, password: PW, setupToken: TEST_SETUP_TOKEN }),
       }).then((r) => r.status)
     )
   );

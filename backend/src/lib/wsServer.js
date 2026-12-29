@@ -18,6 +18,7 @@
 // into a close frame instead of crashing the process.
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
+const { originAllowed } = require('./csrf');
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const DEFAULT_MAX_PAYLOAD = 64 * 1024; // scan messages are tiny JSON
@@ -326,7 +327,18 @@ function headerHasToken(value, token) {
 // pathname exactly matches `path` are handled; other upgrade requests are
 // left for other listeners, or destroyed when this is the only one (so the
 // socket never hangs). `onConnection(ws, req)` receives the wrapper.
-function attachUpgrade(httpServer, path, onConnection, { maxPayload = DEFAULT_MAX_PAYLOAD } = {}) {
+// Connection caps: a single shop needs a handful of POS tabs + scanner
+// phones. Without a cap, anyone on the LAN could hold unbounded sockets
+// (each with heartbeat timers) and exhaust the till. Env-tunable for
+// bigger installs; per-IP cap stops one device monopolising the total.
+const DEFAULT_MAX_CONNECTIONS = 64;
+const DEFAULT_MAX_PER_IP = 16;
+
+function attachUpgrade(httpServer, path, onConnection, { maxPayload = DEFAULT_MAX_PAYLOAD, maxConnections, maxPerIp, frontendOrigin } = {}) {
+  const capTotal = maxConnections ?? (Number(process.env.WS_MAX_CONNECTIONS) || DEFAULT_MAX_CONNECTIONS);
+  const capPerIp = maxPerIp ?? (Number(process.env.WS_MAX_PER_IP) || DEFAULT_MAX_PER_IP);
+  const live = new Set();
+  const liveByIp = new Map();
   const handler = (req, socket, head) => {
     let pathname;
     try {
@@ -353,6 +365,24 @@ function attachUpgrade(httpServer, path, onConnection, { maxPayload = DEFAULT_MA
       return;
     }
 
+    // Cross-site WebSocket hijacking: the POS role authenticates with the
+    // session cookie, which a foreign page's WebSocket would also carry.
+    // Browsers always send Origin on WS handshakes and cannot forge it;
+    // a mismatch with Host/X-Forwarded-Host/FRONTEND_ORIGIN is refused.
+    // No Origin (native/test clients) passes — they hold no ambient cookie.
+    if (!originAllowed(req.headers, frontendOrigin ?? process.env.FRONTEND_ORIGIN)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
+    const ip = socket.remoteAddress || 'unknown';
+    if (live.size >= capTotal || (liveByIp.get(ip) || 0) >= capPerIp) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+
     socket.write(
       'HTTP/1.1 101 Switching Protocols\r\n' +
         'Upgrade: websocket\r\n' +
@@ -362,6 +392,14 @@ function attachUpgrade(httpServer, path, onConnection, { maxPayload = DEFAULT_MA
     );
 
     const ws = new WsConnection(socket, { maxPayload });
+    live.add(ws);
+    liveByIp.set(ip, (liveByIp.get(ip) || 0) + 1);
+    ws.on('close', () => {
+      live.delete(ws);
+      const n = (liveByIp.get(ip) || 1) - 1;
+      if (n <= 0) liveByIp.delete(ip);
+      else liveByIp.set(ip, n);
+    });
     try {
       onConnection(ws, req);
     } catch (err) {
