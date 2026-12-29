@@ -1,7 +1,8 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requirePerm } = require('../middleware/auth');
+const { requireAuth, requirePerm, requireAdmin } = require('../middleware/auth');
+const { allocateDueInvoices, buildLedger } = require('../lib/credit');
 const { makePortalToken } = require('../lib/publicLink');
 const { round2 } = require('../lib/pricing');
 
@@ -16,6 +17,9 @@ const customerSchema = z.object({
   email: z.string().trim().max(200).optional().or(z.literal('')),
   gstin: z.string().trim().toUpperCase().regex(/^[0-9A-Z]{15}$/, 'GSTIN must be 15 characters').optional().or(z.literal('')),
   panNumber: z.string().trim().regex(/^[0-9]{9}$/, 'PAN must be exactly 9 digits').optional().or(z.literal('')),
+  // Credit controls: null/absent limit = unlimited; 0 = no credit allowed.
+  creditLimit: z.number().min(0).max(100_000_000).nullable().optional(),
+  creditDueDays: z.number().int().min(0).max(3650).nullable().optional(),
 });
 
 // GET /api/customers?q=search
@@ -82,7 +86,7 @@ router.get('/udharo', async (req, res) => {
     ? await Promise.all([
         prisma.invoice.findMany({
           where: { customerId: { in: ids }, dueAmount: { gt: 0 } },
-          select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, createdAt: true },
+          select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
           orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         }),
         prisma.customerDuePayment.groupBy({
@@ -133,6 +137,9 @@ router.get('/udharo', async (req, res) => {
       email: c.email,
       totalDue: round2(c.totalDue),
       dueAmount: round2(c.totalDue),
+      creditLimit: c.creditLimit ?? null,
+      creditAvailable: c.creditLimit == null ? null : round2(Math.max(0, c.creditLimit - c.totalDue)),
+      overLimit: c.creditLimit != null && c.totalDue > c.creditLimit + 0.004,
       creditBalance: c.creditBalance,
       oldestDueDate,
       oldestDueInvoice,
@@ -229,14 +236,14 @@ const settleDueSchema = z.object({
 
 // Shared settle logic for /settle-due and /udharo-payment: caps at the
 // balance, writes the CustomerDuePayment audit row, lands exactly on 0.
-async function settleDue(id, { amount: requested, method, note }) {
+async function settleDue(id, { amount: requested, method, note }, user) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.customer.findUnique({ where: { id } });
     if (!existing) throw httpError('Customer not found', 404);
     const amount = round2(Math.min(requested, existing.totalDue));
     if (amount <= 0) throw httpError('This customer has no outstanding due', 400);
     const payment = await tx.customerDuePayment.create({
-      data: { customerId: id, amount, method: method || null, note: note || null },
+      data: { customerId: id, amount, method: method || null, note: note || null, createdById: user?.id ?? null, createdByName: user?.name ?? null },
     });
     const customer = await tx.customer.update({
       where: { id },
@@ -260,7 +267,7 @@ router.post('/:id/settle-due', requirePerm('customers'), async (req, res) => {
   }
 
   try {
-    const { customer } = await settleDue(id, parsed.data);
+    const { customer } = await settleDue(id, parsed.data, req.user);
     res.json(customer);
   } catch (err) {
     const status = err.status || 500;
@@ -279,7 +286,7 @@ router.post('/:id/udharo-payment', requirePerm('customers'), async (req, res) =>
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
   try {
-    const { customer, payment, paidAmount } = await settleDue(id, parsed.data);
+    const { customer, payment, paidAmount } = await settleDue(id, parsed.data, req.user);
     res.json({ customer, payment, paidAmount, remainingDue: customer.totalDue });
   } catch (err) {
     const status = err.status || 500;
@@ -376,6 +383,172 @@ router.get('/:id/history', async (req, res) => {
     },
     pagination: { limit, offset },
   });
+});
+
+
+// ---- Credit (udharo) ledger / overdue / reporting (CREDIT-003..005) ------
+// NOTE: literal routes (/overdue, /credit-report) are registered before
+// /:id/history-style params would ever match them; Express matches in
+// registration order and these have no param segment, so they are safe here
+// only because no GET /:id route exists in this router.
+
+// GET /api/customers/overdue — every unpaid due invoice past its due date
+// (FIFO-allocated), most overdue first, plus per-customer rollup.
+router.get('/overdue', async (req, res) => {
+  const now = new Date();
+  const customers = await prisma.customer.findMany({ where: { totalDue: { gt: 0 } }, take: 1000 });
+  const ids = customers.map((c) => c.id);
+  const invoices = ids.length
+    ? await prisma.invoice.findMany({
+        where: { customerId: { in: ids }, dueAmount: { gt: 0 }, status: { not: 'CANCELLED' } },
+        select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      })
+    : [];
+  const byCustomer = new Map();
+  for (const inv of invoices) {
+    const list = byCustomer.get(inv.customerId) || [];
+    list.push(inv); byCustomer.set(inv.customerId, list);
+  }
+  const rows = [];
+  for (const c of customers) {
+    for (const row of allocateDueInvoices(byCustomer.get(c.id) || [], c.totalDue, now)) {
+      if (row.overdue) rows.push({ ...row, customerName: c.name, customerPhone: c.phone, totalDue: round2(c.totalDue), creditLimit: c.creditLimit ?? null });
+    }
+  }
+  rows.sort((a, b) => b.overdueDays - a.overdueDays || b.remaining - a.remaining);
+  res.json({
+    overdue: rows,
+    count: rows.length,
+    customersOverdue: new Set(rows.map((r) => r.customerId)).size,
+    totalOverdue: round2(rows.reduce((sum, r) => sum + r.remaining, 0)),
+  });
+});
+
+// GET /api/customers/credit-report?from=&to= — outstanding, overdue, limits
+// and repayment history totals for the period (defaults: all time).
+router.get('/credit-report', requirePerm('reports'), async (req, res) => {
+  const now = new Date();
+  const range = {};
+  if (req.query.from) range.gte = new Date(String(req.query.from));
+  if (req.query.to) range.lte = new Date(String(req.query.to));
+  const dateWhere = Object.keys(range).length ? { createdAt: range } : {};
+  const [customers, dueAgg, repayAgg, adjAgg, creditSales] = await Promise.all([
+    prisma.customer.findMany({ where: { totalDue: { gt: 0 } }, orderBy: { totalDue: 'desc' }, take: 1000 }),
+    prisma.customer.aggregate({ where: { totalDue: { gt: 0 } }, _sum: { totalDue: true }, _count: true }),
+    prisma.customerDuePayment.aggregate({ where: dateWhere, _sum: { amount: true }, _count: true }),
+    prisma.customerCreditAdjustment.aggregate({ where: dateWhere, _sum: { amount: true }, _count: true }),
+    prisma.invoice.aggregate({
+      where: { dueAmount: { gt: 0 }, status: { not: 'CANCELLED' }, ...dateWhere },
+      _sum: { dueAmount: true }, _count: true,
+    }),
+  ]);
+  const ids = customers.map((c) => c.id);
+  const invoices = ids.length
+    ? await prisma.invoice.findMany({
+        where: { customerId: { in: ids }, dueAmount: { gt: 0 }, status: { not: 'CANCELLED' } },
+        select: { id: true, invoiceNumber: true, customerId: true, dueAmount: true, dueDate: true, createdAt: true },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      })
+    : [];
+  const byCustomer = new Map();
+  for (const inv of invoices) {
+    const list = byCustomer.get(inv.customerId) || [];
+    list.push(inv); byCustomer.set(inv.customerId, list);
+  }
+  let totalOverdue = 0;
+  const rows = customers.map((c) => {
+    const allocated = allocateDueInvoices(byCustomer.get(c.id) || [], c.totalDue, now);
+    const overdueAmount = round2(allocated.filter((r) => r.overdue).reduce((s, r) => s + r.remaining, 0));
+    totalOverdue = round2(totalOverdue + overdueAmount);
+    const nextDue = allocated.length ? allocated.reduce((min, r) => (r.dueDate < min ? r.dueDate : min), allocated[0].dueDate) : null;
+    return {
+      id: c.id, name: c.name, phone: c.phone, totalDue: round2(c.totalDue),
+      creditLimit: c.creditLimit ?? null,
+      creditAvailable: c.creditLimit == null ? null : round2(Math.max(0, c.creditLimit - c.totalDue)),
+      overLimit: c.creditLimit != null && c.totalDue > c.creditLimit + 0.004,
+      overdueAmount, nextDueDate: nextDue,
+      oldestOverdueDays: allocated.reduce((m, r) => Math.max(m, r.overdueDays), 0),
+    };
+  });
+  res.json({
+    outstanding: round2(dueAgg._sum.totalDue || 0),
+    customersWithDue: dueAgg._count,
+    totalOverdue,
+    overLimitCount: rows.filter((r) => r.overLimit).length,
+    period: {
+      creditGiven: round2(creditSales._sum.dueAmount || 0), creditBills: creditSales._count,
+      repaid: round2(repayAgg._sum.amount || 0), repayments: repayAgg._count,
+      adjustments: round2(adjAgg._sum.amount || 0), adjustmentCount: adjAgg._count,
+    },
+    customers: rows,
+  });
+});
+
+// GET /api/customers/:id/ledger?limit=&offset= — chronological ledger with
+// running due balance (credit purchases, repayments, refunds, adjustments).
+// Newest last within the page; pagination walks from the oldest event so
+// running balances are always true. `reconciles` flags legacy drift between
+// the computed balance and Customer.totalDue instead of hiding it.
+router.get('/:id/ledger', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
+  const customer = await prisma.customer.findUnique({ where: { id } });
+  if (!customer) return res.status(404).json({ error: 'Customer not found' });
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const [invoices, duePayments, returns, adjustments] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { customerId: id },
+      select: { id: true, invoiceNumber: true, totalAmount: true, dueAmount: true, dueDate: true, previousDuePaid: true, status: true, cancelledAt: true, createdAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 5000,
+    }),
+    prisma.customerDuePayment.findMany({ where: { customerId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 5000 }),
+    prisma.return.findMany({
+      where: { customerId: id },
+      include: { invoice: { select: { id: true, invoiceNumber: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 5000,
+    }),
+    prisma.customerCreditAdjustment.findMany({ where: { customerId: id }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], take: 5000 }),
+  ]);
+  const { events, computedBalance } = buildLedger({ invoices, duePayments, returns, adjustments });
+  res.json({
+    customer: { id: customer.id, name: customer.name, phone: customer.phone, totalDue: round2(customer.totalDue), creditLimit: customer.creditLimit ?? null, creditDueDays: customer.creditDueDays ?? null, creditBalance: customer.creditBalance },
+    events: events.slice(offset, offset + limit),
+    totalEvents: events.length,
+    computedBalance,
+    reconciles: Math.abs(computedBalance - round2(customer.totalDue)) <= 0.01,
+    pagination: { limit, offset },
+  });
+});
+
+// POST /api/customers/:id/credit-adjustment { amount, reason } — admin-only
+// manual due adjustment (write-off/correction); amount is the signed delta
+// to totalDue and the balance never goes below zero.
+router.post('/:id/credit-adjustment', requireAdmin, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
+  const parsed = z.object({
+    amount: z.number().refine((n) => n !== 0, 'Amount cannot be zero'),
+    reason: z.string().trim().min(3).max(300),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'An amount and a reason (3+ characters) are required' });
+  try {
+    const result = await prisma.$transaction(async (tx) => {
+      const customer = await tx.customer.findUnique({ where: { id } });
+      if (!customer) throw httpError('Customer not found', 404);
+      const newDue = round2(customer.totalDue + parsed.data.amount);
+      if (newDue < 0) throw httpError(`Adjustment would take the due below zero (owes Rs. ${round2(customer.totalDue)})`, 400);
+      const adjustment = await tx.customerCreditAdjustment.create({
+        data: { customerId: id, amount: round2(parsed.data.amount), reason: parsed.data.reason, createdById: req.user.id, createdByName: req.user.name },
+      });
+      const updated = await tx.customer.update({ where: { id }, data: { totalDue: newDue } });
+      return { customer: updated, adjustment };
+    });
+    res.status(201).json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message || 'Adjustment failed' });
+  }
 });
 
 module.exports = router;

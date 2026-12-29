@@ -25,7 +25,7 @@ import { buyerDetailsError } from "@/lib/nepalBilling";
 import { postDisplay } from "@/lib/display";
 import { paymentSoundEnabled, playPaymentConfirmation, playScanFeedback, scanBeepEnabled, setPaymentSoundEnabled, setScanBeepEnabled } from "@/lib/paymentSound";
 import { transition, isReviewState, isPaymentState, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
-import { clearCartDraft, hasDraftContent, loadCartDraft, saveCartDraft } from "@/lib/cartDraft";
+import { clearCartDraft, hasDraftContent, loadCartDraft, revalidateCart, saveCartDraft } from "@/lib/cartDraft";
 import { shouldIgnoreDuplicateScan, type LastScan } from "@/lib/scanDetector";
 import { productImageSrc } from "@/lib/productImage";
 import { PaymentReview } from "@/components/pos/PaymentReview";
@@ -37,10 +37,13 @@ import { resolveScan } from "@/lib/scanResolve";
 import { readScaleKg, scaleSupported } from "@/lib/scale";
 import { SerialPrompt } from "@/components/pos/SerialPrompt";
 import { VariantPicker } from "@/components/pos/VariantPicker";
+import { ProductGrid } from "@/components/pos/ProductGrid";
+import { HeldCartsPanel } from "@/components/HeldCartsPanel";
+import { defaultHoldName, holdCart, type HeldCart, type ResumedLine } from "@/lib/heldCarts";
 import { variantLabel } from "@/lib/variants";
 import { CustomerDisplayLink } from "@/components/pos/CustomerDisplayLink";
 import { TerminalCharge } from "@/components/pos/TerminalCharge";
-import { advancedEnabled, showTerminalWidget } from "@/lib/advanced";
+import { advancedEnabled, showTerminalWidget, tx } from "@/lib/advanced";
 import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
 import { enabledNepalPayments, isNepalMethod, tenderMethodForFKey, tenderMethodsFor } from "@/lib/nepalPayments";
@@ -143,6 +146,8 @@ export default function PosPage() {
   const [draftRestored, setDraftRestored] = useState(false);
   const draftReadyRef = useRef(false);
   const checkoutKeyRef = useRef<{ key: string; fingerprint: string } | null>(null);
+  const [checkoutKeyState, setCheckoutKeyState] = useState<{ key: string; fingerprint: string } | null>(null);
+  const checkoutInFlightRef = useRef(false);
   const [amountPaid, setAmountPaid] = useState("");
   const [isCheckingOut, setIsCheckingOut] = useState(false);
   const [completedSale, setCompletedSale] = useState<{ id: number; invoiceNumber: string; totalAmount: number } | null>(
@@ -349,7 +354,6 @@ export default function PosPage() {
         const msg = r.type === "unmatched" ? t("pos.nothingMatches") : t("pos.lookupFailed");
         setScanError(msg);
         playScanFeedback(false);
-        show(msg, "error");
       }
     },
     [addToCart, show, t]
@@ -412,6 +416,7 @@ export default function PosPage() {
     setReviewError(null);
     setReviewEntryActive(false);
     checkoutKeyRef.current = null;
+    setCheckoutKeyState(null);
     clearCartDraft();
     setDraftRestored(false);
   };
@@ -427,7 +432,8 @@ export default function PosPage() {
   const canFinalize = cart.length > 0 || returnLines.length > 0 || dueToClear > 0;
 
   const finalizeSale = useCallback(async () => {
-    if (!canFinalize || isCheckingOut) return;
+    if (!canFinalize || isCheckingOut || checkoutInFlightRef.current) return;
+    checkoutInFlightRef.current = true;
     // Nepal VAT buyer rule (server enforces the same): >= Rs 10,000 needs
     // buyer name + address + PAN; a PAN once entered needs name + address.
     const buyerErr = buyerDetailsError({
@@ -438,6 +444,7 @@ export default function PosPage() {
       buyerPan,
     });
     if (buyerErr) {
+      checkoutInFlightRef.current = false;
       show(t(buyerErr === "fullInvoice" ? "pos.buyerErrorFull" : buyerErr === "panNeedsDetails" ? "pos.buyerErrorPanDetails" : "pos.buyerErrorPanInvalid"), "error");
       return;
     }
@@ -467,6 +474,7 @@ export default function PosPage() {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
           fingerprint,
         };
+        setCheckoutKeyState(checkoutKeyRef.current);
       }
       const submitCheckout = (confirmPassword?: string, exchangeOverride = false) =>
         api.post<Invoice>("/invoices", {
@@ -570,8 +578,8 @@ export default function PosPage() {
       const msg = describeApiError(err, t("pos.checkoutFailed"));
       setReviewError(msg);
       dispatch({ type: "SUBMIT_FAILED" });
-      show(msg, "error");
     } finally {
+      checkoutInFlightRef.current = false;
       setIsCheckingOut(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -592,7 +600,6 @@ export default function PosPage() {
     const next = dispatch({ type: "ADVANCE", canFinalize });
     if (next.action === "hint-empty") {
       setEmptyHint(true);
-      show(t("pos.cartEmpty"), "info");
       focusSearch();
     } else if (next.action === "focus-cart") {
       setEmptyHint(false);
@@ -783,9 +790,53 @@ export default function PosPage() {
       setPointsRedeemed(draft.pointsRedeemed);
       setUseCredit(draft.useCredit);
       if (draft.refundMode) setRefundMode(draft.refundMode);
+      if (draft.checkoutKey && draft.checkoutFingerprint) {
+        checkoutKeyRef.current = { key: draft.checkoutKey, fingerprint: draft.checkoutFingerprint };
+        setCheckoutKeyState(checkoutKeyRef.current);
+      }
       setDraftRestored(true);
       dispatch({ type: "CART_CHANGED", hasItems: draft.cart.length > 0 });
       show(t("pos.draftRestored"), "info");
+      // Revalidate restored snapshots (price/stock/variant may have moved
+      // since the draft was saved). Lookup failure keeps the snapshot —
+      // checkout still recomputes authoritatively server-side. Applied
+      // only if the cashier has not already edited the restored cart.
+      if (draft.cart.length > 0) {
+        const restoredCart = draft.cart;
+        void (async () => {
+          const ids = [...new Set(restoredCart.map((i) => i.product.id))];
+          const freshById = new Map<number, Product | null>();
+          await Promise.all(
+            ids.map(async (id) => {
+              try {
+                const res = await api.get<{ results: PosSearchResult[] }>(
+                  `/products/pos-search?q=${id}&limit=12`
+                );
+                freshById.set(id, res.results.find((r) => r.id === id) ?? null);
+              } catch {
+                // absent from the map = unknown, keep snapshot
+              }
+            })
+          );
+          let allowNegativeStock = false;
+          try {
+            allowNegativeStock = Boolean(
+              (await api.get<{ allowNegativeStock?: boolean }>("/settings")).allowNegativeStock
+            );
+          } catch {
+            // default to clamping, the safe side
+          }
+          const result = revalidateCart(restoredCart, freshById, { allowNegativeStock });
+          if (!result.changed) return;
+          let applied = false;
+          setCart((prev) => {
+            if (prev !== restoredCart) return prev;
+            applied = true;
+            return result.cart;
+          });
+          if (applied) show(tx(t, "pos.draftRevalidated", "Cart updated to current price and stock"), "info");
+        })();
+      }
       if (draft.customerPhone) void lookupCustomer(draft.customerPhone);
     }
     draftReadyRef.current = true;
@@ -793,15 +844,17 @@ export default function PosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
-    if (!draftReadyRef.current || checkoutStateRef.current === "PAYMENT_PROCESSING") return;
+    if (!draftReadyRef.current) return;
     const input = {
       cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin, buyerPan, buyerAddress,
       discountType, discountValue, paymentMethod, amountPaid,
       payments: splitPayments ?? [], returnLines, pointsRedeemed, useCredit, refundMode,
+      checkoutKey: checkoutKeyState?.key ?? null,
+      checkoutFingerprint: checkoutKeyState?.fingerprint ?? null,
     };
     if (hasDraftContent({ ...input, version: 1, savedAt: Date.now() } as never)) saveCartDraft(input);
     else clearCartDraft();
-  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, discountType, discountValue, paymentMethod, amountPaid, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode]);
+  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, discountType, discountValue, paymentMethod, amountPaid, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode, checkoutKeyState]);
 
   // Customer search by name or phone (autofill; walk-in stays the default).
   const customerQuery = useDebouncedValue((customerPhone || customerName).trim(), 250);
@@ -1120,7 +1173,6 @@ export default function PosPage() {
           const msg = t("mobileScanner.unknownCode", { code });
           setScanError(msg);
           playScanFeedback(false);
-          show(msg, "error");
         }}
       />
       {cameraScannerOpen && (
@@ -1349,7 +1401,6 @@ export default function PosPage() {
                 <ShoppingCart className="h-7 w-7" aria-hidden="true" />
               </span>
               <p className="text-sm font-medium text-foreground">{t("pos.cartEmpty")}</p>
-              <p className="max-w-sm text-xs leading-relaxed text-foreground/50">{t("pos.keyboardHint")}</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1506,6 +1557,77 @@ export default function PosPage() {
             </div>
           )}
         </Card>
+
+        {/* Held carts (SALES-001): park current cart, resume named holds. */}
+        <div className="flex flex-col gap-2">
+          {cart.length > 0 && (
+            <button
+              type="button"
+              className="self-start rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+              onClick={async () => {
+                try {
+                  await holdCart({
+                    name: defaultHoldName(customerName),
+                    customerName: customerName || undefined,
+                    customerPhone: customerPhone || undefined,
+                    items: cart.map((i) => ({
+                      productId: i.product.id,
+                      variantId: i.variant?.id ?? null,
+                      quantity: i.quantity,
+                      name: i.product.name,
+                      variantLabel: i.variant ? variantLabel(i.variant) : null,
+                      price: i.variant?.sellingPrice ?? i.product.sellingPrice ?? null,
+                    })),
+                  });
+                  queryClient.invalidateQueries({ queryKey: ["held-carts"] });
+                  resetSale();
+                  show(tx(t, "heldCarts.held", "Cart held — resume it any time below."), "success");
+                  focusSearch();
+                } catch {
+                  show(tx(t, "heldCarts.holdFailed", "Could not hold this cart."), "error");
+                }
+              }}
+            >
+              {tx(t, "heldCarts.hold", "Hold cart")}
+            </button>
+          )}
+          <HeldCartsPanel
+            sym={sym}
+            onResume={async (hold: HeldCart, items: ResumedLine[]) => {
+              try {
+                const res = await api.get<{ products: Product[] } | Product[]>("/products?limit=2000");
+                const list = Array.isArray(res) ? res : res.products;
+                const byId = new Map(list.map((p) => [p.id, p]));
+                const lines: CartItem[] = [];
+                for (const line of items) {
+                  const product = byId.get(line.productId);
+                  if (!product) continue;
+                  const variant = line.variantId ? product.variants?.find((v) => v.id === line.variantId) : undefined;
+                  if (line.variantId && !variant) continue;
+                  lines.push({ product, variant, quantity: line.quantity });
+                }
+                setCart(lines);
+                if (hold.customerName) setCustomerName(hold.customerName);
+                if (hold.customerPhone) setCustomerPhone(hold.customerPhone);
+                dispatch({ type: "PRODUCT_ADDED" });
+                focusSearch();
+              } catch {
+                show(tx(t, "heldCarts.resumeFailed", "Could not resume that cart."), "error");
+              }
+            }}
+          />
+        </div>
+
+        {/* Product grid (area 2): browse/tap to add via the same addToCart
+            as scan/search; the search field text filters the grid too. */}
+        <ProductGrid
+          userId={me?.id}
+          query={manualQuery}
+          money={money}
+          lowStockThreshold={shop?.lowStockAlert}
+          allowNegativeStock={shop?.allowNegativeStock}
+          onAdd={(product) => addToCart(product)}
+        />
       </div>
 
       <CheckoutSidebar
@@ -1519,7 +1641,7 @@ export default function PosPage() {
         footer={
           <div className="flex flex-col gap-2 px-4 py-4">
             <p className="text-xs text-foreground/50">
-              {t("pos.itemsCount", { count: cart.reduce((n, i) => n + i.quantity, 0) })} · {paymentMethod === "SPLIT" ? t("pos.splitPayment") : methodLabel(paymentMethod)}
+              {t("pos.itemsCount", { count: cart.reduce((n, i) => n + i.quantity, 0) })}
             </p>
             {(() => {
               const adjusted = returnTotal > 0 || creditUse > 0 || dueToClear > 0;
@@ -1573,9 +1695,12 @@ export default function PosPage() {
             {shop?.loyaltyEnabled && customer && quote.pointsEarned > 0 && (
               <p className="text-xs text-foreground/50">{t("pos.earnsPoints", { count: quote.pointsEarned })}</p>
             )}
+            {!canFinalize && (
+              <p className="text-center text-xs font-medium text-foreground/50">{t("pos.cartEmpty")}</p>
+            )}
             <Button
               onClick={advanceCheckout}
-              disabled={isCheckingOut}
+              disabled={isCheckingOut || !canFinalize}
               className="mt-2 w-full py-3 text-base"
             >
               {isCheckingOut
@@ -1794,7 +1919,10 @@ export default function PosPage() {
                 step="0.01"
                 disabled={!discountType}
                 value={discountValue || ""}
-                onChange={(e) => setDiscountValue(Number(e.target.value) || 0)}
+                onChange={(e) => {
+                  const v = Math.max(0, Number(e.target.value) || 0);
+                  setDiscountValue(discountType === "percent" ? Math.min(100, v) : v);
+                }}
                 placeholder={t("pos.discountValuePlaceholder")}
                 aria-label={t("pos.discountValueAria")}
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-brand disabled:opacity-50"
@@ -1805,7 +1933,6 @@ export default function PosPage() {
         <CheckoutSection
           id="payment"
           title={<><Wallet className="h-4 w-4 text-brand" aria-hidden="true" />{t("pos.payment")}</>}
-          badge={<span className="rounded-full bg-brand-soft px-2 py-0.5 text-[11px] font-medium text-brand">{paymentMethod === "SPLIT" ? t("pos.splitPayment") : methodLabel(paymentMethod)}</span>}
           open={layout.sections.payment}
           onToggle={() => toggleCheckoutSection("payment")}
         >

@@ -16,6 +16,7 @@ const { lookupWarranty } = require('../lib/warranty');
 const { getSettings } = require('../lib/settings');
 const { publicBaseUrl, httpError } = require('../lib/http');
 const { writeStockLevel } = require('../lib/stock');
+const { recordMovement } = require('../lib/stockMovements');
 const { ORDER_STATUS, ORDER_STATUSES } = require('../lib/statuses');
 const { TENDER_METHODS } = require('../lib/nepalPayments');
 const router = express.Router();
@@ -143,12 +144,19 @@ router.patch('/products/:sku/stock', requireApiKey({ scope: 'stock:write' }), as
       if (!product) throw httpError('No product linked to that SKU', 404);
 
       const nextStock = set !== undefined ? set : product.stock + delta;
-      return writeStockLevel(
+      const updated = await writeStockLevel(
         tx,
         product,
         nextStock,
         `Insufficient stock for "${product.name}" (have ${product.stock}, requested change ${delta ?? `set ${set}`})`
       );
+      await recordMovement(tx, {
+        productId: product.id, productName: product.name, type: 'EXTERNAL',
+        previousStock: product.stock, newStock: updated.stock,
+        reason: 'External API stock update', referenceType: 'PRODUCT', referenceId: product.id,
+        userName: req.apiKey?.name ? `API: ${req.apiKey.name}` : 'External API',
+      });
+      return updated;
     });
 
     const body = publicProduct(updated);

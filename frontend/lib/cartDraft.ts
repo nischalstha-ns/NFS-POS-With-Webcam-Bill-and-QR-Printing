@@ -6,7 +6,7 @@
 // prices/stock may be stale on restore — the server recomputes totals and
 // stock authoritatively at checkout, same as for a live cart.
 
-import type { CartItem, PaymentMethod, TenderMethod } from "./types";
+import type { CartItem, PaymentMethod, Product, TenderMethod } from "./types";
 
 export const CART_DRAFT_KEY = "nfs-pos-cart-draft";
 export const CART_DRAFT_VERSION = 1;
@@ -51,6 +51,11 @@ export interface CartDraft {
   pointsRedeemed: number;
   useCredit: boolean;
   refundMode: "CASH" | "CREDIT" | null;
+  /** Idempotency key minted for this exact bill content, persisted so a
+   *  refresh / lost response retries the SAME bill instead of billing
+   *  twice with a fresh key (offline-duplicate guard). */
+  checkoutKey: string | null;
+  checkoutFingerprint: string | null;
 }
 
 /** What the page hands to serialize/save: cart required, rest optional. */
@@ -123,6 +128,8 @@ function normalize(input: CartDraftInput, savedAt: number): CartDraft {
       : 0,
     useCredit: input.useCredit === true,
     refundMode: input.refundMode === "CASH" || input.refundMode === "CREDIT" ? input.refundMode : null,
+    checkoutKey: typeof input.checkoutKey === "string" && input.checkoutKey.length >= 8 ? input.checkoutKey : null,
+    checkoutFingerprint: typeof input.checkoutFingerprint === "string" ? input.checkoutFingerprint : null,
   };
 }
 
@@ -185,6 +192,8 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
       customerName: asString(value.customerName),
       customerPhone: asString(value.customerPhone),
       gstin: asString(value.gstin),
+      buyerPan: asString(value.buyerPan),
+      buyerAddress: asString(value.buyerAddress),
       discountType:
         value.discountType === "percent" || value.discountType === "amount" ? value.discountType : null,
       discountValue: isFiniteNumber(value.discountValue) ? value.discountValue : 0,
@@ -195,6 +204,8 @@ export function parseCartDraft(raw: unknown, now: number = Date.now()): CartDraf
       pointsRedeemed: isFiniteNumber(value.pointsRedeemed) ? value.pointsRedeemed : 0,
       useCredit: value.useCredit === true,
       refundMode: value.refundMode === "CASH" || value.refundMode === "CREDIT" ? value.refundMode : null,
+      checkoutKey: typeof value.checkoutKey === "string" ? value.checkoutKey : null,
+      checkoutFingerprint: typeof value.checkoutFingerprint === "string" ? value.checkoutFingerprint : null,
     },
     value.savedAt
   );
@@ -241,4 +252,86 @@ export function clearCartDraft(): void {
   } catch {
     // ignore
   }
+}
+
+export interface RevalidatedCart {
+  cart: CartItem[];
+  /** True when any snapshot was refreshed, clamped or dropped. */
+  changed: boolean;
+  removed: number;
+  clamped: number;
+}
+
+/**
+ * Revalidate a restored draft cart against fresh catalog rows (BUG-013):
+ * prices/names/stock come from the server snapshot, quantities clamp to
+ * on-hand stock (unless the shop allows negative stock), lines whose
+ * product/variant no longer exists are dropped. `freshById` maps product
+ * id -> fresh product, or null when the server says it is gone; an absent
+ * id means "lookup failed" and the stored snapshot is kept as-is (the
+ * server still recomputes authoritatively at checkout).
+ */
+export function revalidateCart(
+  cart: CartItem[],
+  freshById: ReadonlyMap<number, Product | null>,
+  opts: { allowNegativeStock?: boolean } = {}
+): RevalidatedCart {
+  let changed = false;
+  let removed = 0;
+  let clamped = 0;
+  const out: CartItem[] = [];
+  for (const item of cart) {
+    if (!freshById.has(item.product.id)) {
+      out.push(item);
+      continue;
+    }
+    const fresh = freshById.get(item.product.id);
+    if (!fresh) {
+      changed = true;
+      removed++;
+      continue;
+    }
+    let variant = item.variant;
+    if (item.variant) {
+      variant = fresh.variants?.find((v) => v.id === item.variant!.id);
+      if (!variant) {
+        changed = true;
+        removed++;
+        continue;
+      }
+    } else if (fresh.variants && fresh.variants.length > 0) {
+      // Product gained variants since the draft: selling needs a variant
+      // pick, so the stale plain line cannot be billed as-is.
+      changed = true;
+      removed++;
+      continue;
+    }
+    let quantity = item.quantity;
+    if (!opts.allowNegativeStock) {
+      const cap = variant ? variant.stock : fresh.stock;
+      if (cap <= 0) {
+        changed = true;
+        removed++;
+        continue;
+      }
+      if (quantity > cap + 1e-9) {
+        quantity = Math.round(cap * 1000) / 1000;
+        clamped++;
+        changed = true;
+      }
+    }
+    if (
+      fresh.sellingPrice !== item.product.sellingPrice ||
+      fresh.name !== item.product.name ||
+      (variant?.sellingPrice ?? null) !== (item.variant?.sellingPrice ?? null)
+    ) {
+      changed = true;
+    }
+    const serials =
+      item.serials && item.serials.length > quantity
+        ? item.serials.slice(0, Math.floor(quantity))
+        : item.serials;
+    out.push({ ...item, product: fresh, variant, quantity, ...(serials ? { serials } : {}) });
+  }
+  return { cart: out, changed, removed, clamped };
 }

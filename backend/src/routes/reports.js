@@ -36,6 +36,19 @@ router.get('/gstr1.csv', wrap(async (req, res) => {
   res.type('text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="gstr1-${report.month}-${section}.csv"`).send(csv);
 }));
 
+router.get('/by-cashier', wrap(async (req, res) => res.json(await reports.salesByCashier(req.query.from, req.query.to))));
+
+router.get('/by-product', wrap(async (req, res) => res.json(await reports.salesByProduct(req.query.from, req.query.to, req.query.limit))));
+
+router.get('/payment-reconciliation', wrap(async (req, res) => res.json(await reports.paymentReconciliation(req.query.from, req.query.to))));
+
+router.get('/inventory-valuation', wrap(async (req, res) => res.json(await reports.inventoryValuation())));
+
+router.get('/inventory-export.csv', wrap(async (req, res) => {
+  const csv = await reports.inventoryExportCsv();
+  res.type('text/csv; charset=utf-8').set('Content-Disposition', 'attachment; filename="inventory-export.csv"').send(csv);
+}));
+
 router.get('/tax-summary.csv', wrap(async (req, res) => {
   const csv = await reports.taxSummaryCsv(req.query.from, req.query.to);
   res.type('text/csv; charset=utf-8').set('Content-Disposition', 'attachment; filename="tax-summary.csv"').send(csv);

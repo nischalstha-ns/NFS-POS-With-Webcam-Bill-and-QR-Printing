@@ -15,6 +15,7 @@ import { ProductLookupModal } from "@/components/ProductLookupModal";
 import { productImageSrc } from "@/lib/productImage";
 import { lookupBarcode } from "@/lib/productLookup";
 import { StockAdjustModal } from "@/components/StockAdjustModal";
+import { InventoryOpsPanel } from "@/components/InventoryOpsPanel";
 import { BarcodeLabelModal } from "@/components/BarcodeLabelModal";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useDeleteProduct, useProducts } from "@/hooks/useProducts";
@@ -237,7 +238,7 @@ export default function InventoryPage() {
                 </span>
                 <span className="text-lg font-semibold text-foreground">{product.name}</span>
                 <span className="text-xl font-bold text-brand">{money(effectivePrice(product))}</span>
-                <span className={product.stock <= lowStockThreshold ? "font-semibold text-warning" : "text-foreground/70"}>
+                <span className={product.stock <= (product.lowStockThreshold ?? lowStockThreshold) ? "font-semibold text-warning" : "text-foreground/70"}>
                   {t("inventory.colStock")}: {Math.round(product.stock * 1000) / 1000}
                 </span>
                 {product.variants && product.variants.length > 0 && (
@@ -296,7 +297,7 @@ export default function InventoryPage() {
               </thead>
               <tbody className="divide-y divide-border">
                 {sortedProducts.map((product) => {
-                  const low = product.stock <= lowStockThreshold;
+                  const low = product.stock <= (product.lowStockThreshold ?? lowStockThreshold);
                   return (
                     <tr key={product.id} data-kb-row tabIndex={-1} className="transition-colors hover:bg-surface-muted/60">
                       {canEdit && (
@@ -453,6 +454,8 @@ export default function InventoryPage() {
           </div>
         )}
       </Card>
+
+      {canEdit && <InventoryOpsPanel sym={sym} isAdminUser={isAdmin(me)} />}
 
       {modal?.mode === "add" && (
         <ProductModal mode="add" initialBarcode={modal.initialBarcode} prefill={modal.prefill} canSeeNfs={isAdmin(me)} onClose={() => setModal(null)} />

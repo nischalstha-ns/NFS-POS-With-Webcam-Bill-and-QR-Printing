@@ -12,7 +12,11 @@ const {
   requirePasswordConfirm,
   verifyPassword,
   PERMISSIONS,
+  ROLES,
+  MANAGER_PERMISSIONS,
+  CASHIER_DEFAULT_PERMISSIONS,
 } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
 
 const router = express.Router();
 
@@ -117,7 +121,11 @@ router.post('/login', loginAccountLimiter, loginLimiter, async (req, res) => {
   // not the account exists, and never reveal which of the two was wrong.
   const hash = user?.password || '$2a$12$0000000000000000000000000000000000000000000000000000';
   const ok = await bcrypt.compare(password, hash);
-  if (!user || !user.active || !ok) return res.status(401).json(genericError);
+  if (!user || !user.active || !ok) {
+    audit({ user: user ? { id: user.id, name: user.name, role: user.role } : null, ip: req.ip }, 'auth.login-failed', 'User', user?.id, { email });
+    return res.status(401).json(genericError);
+  }
+  audit({ user, ip: req.ip }, 'auth.login', 'User', user.id);
 
   const token = issueToken(user);
   setSessionCookie(res, token);
@@ -152,6 +160,7 @@ router.post('/change-password', requireAuth, async (req, res) => {
   // Every other session for this account ends; this one continues on a fresh token.
   const user = await prisma.user.update({ where: { id: req.user.id }, data: { password: passwordHash, tokenVersion: { increment: 1 } } });
   setSessionCookie(res, issueToken(user));
+  audit(req, 'auth.password-change', 'User', req.user.id);
   res.status(204).end();
 });
 
@@ -166,8 +175,8 @@ const createUserSchema = z.object({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().toLowerCase().email().max(200),
   password: z.string().min(8).max(200),
-  role: z.enum(['admin', 'cashier', 'franchisor']).default('cashier'),
-  permissions: z.array(z.enum(PERMISSIONS)).default(['discount', 'returns', 'customers', 'orders']),
+  role: z.enum(ROLES).default('cashier'),
+  permissions: z.array(z.enum(PERMISSIONS)).default(CASHIER_DEFAULT_PERMISSIONS),
   maxDiscountPercent: z.number().min(0).max(100).nullable().optional(),
 });
 router.post('/users', requireAuth, requireAdmin, requirePasswordConfirm, async (req, res) => {
@@ -179,15 +188,18 @@ router.post('/users', requireAuth, requireAdmin, requirePasswordConfirm, async (
   if (exists) return res.status(409).json({ error: 'A user with that email already exists' });
 
   const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+  // Manager matrix is fixed (SEC-001): ignore any per-user permission list.
+  const permissions = parsed.data.role === 'manager' ? MANAGER_PERMISSIONS : parsed.data.permissions;
   const user = await prisma.user.create({
-    data: { ...parsed.data, permissions: parsed.data.permissions.join(','), password: passwordHash },
+    data: { ...parsed.data, permissions: permissions.join(','), password: passwordHash },
   });
+  audit(req, 'user.create', 'User', user.id, { email: user.email, role: user.role });
   res.status(201).json(publicUser(user));
 });
 
 const updateUserSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
-  role: z.enum(['admin', 'cashier', 'franchisor']).optional(),
+  role: z.enum(ROLES).optional(),
   permissions: z.array(z.enum(PERMISSIONS)).optional(),
   maxDiscountPercent: z.number().min(0).max(100).nullable().optional(),
   active: z.boolean().optional(),
@@ -219,11 +231,26 @@ router.put('/users/:id', requireAuth, requireAdmin, requirePasswordConfirm, asyn
     data.tokenVersion = { increment: 1 };
   }
   if (data.permissions) data.permissions = data.permissions.join(',');
+  // Manager matrix is fixed; demoting a manager to cashier without an
+  // explicit permission list resets to cashier defaults so the wider
+  // manager rights never silently survive the demotion (SEC-001).
+  const nextRole = data.role || target.role;
+  if (nextRole === 'manager') data.permissions = MANAGER_PERMISSIONS.join(',');
+  else if (target.role === 'manager' && nextRole === 'cashier' && !parsed.data.permissions) {
+    data.permissions = CASHIER_DEFAULT_PERMISSIONS.join(',');
+  }
   // Disabling an account ends its sessions for good, so re-enabling it later
   // does not bring old cookies back to life.
   if (data.active === false) data.tokenVersion = { increment: 1 };
 
   const updated = await prisma.user.update({ where: { id }, data });
+  audit(req, 'user.update', 'User', updated.id, {
+    email: updated.email,
+    roleFrom: target.role,
+    roleTo: updated.role,
+    active: updated.active,
+    passwordReset: Boolean(parsed.data.password),
+  });
   res.json(publicUser(updated));
 });
 

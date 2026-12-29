@@ -13,12 +13,21 @@ const dayKey = (d) => {
 };
 
 // Local-midnight bounds from YYYY-MM-DD strings; `to` is inclusive.
+// Strict YYYY-MM-DD: rejects rollover dates like 2026-02-30, which
+// `new Date()` would silently turn into 2026-03-02 (SEC-004 spot-audit).
+function parseDay(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return null;
+  const d = new Date(`${value}T00:00:00`);
+  return dayKey(d) === value ? d : null;
+}
+
 function parseRange(from, to, defaultDays = 30) {
-  const re = /^\d{4}-\d{2}-\d{2}$/;
-  const end = to && re.test(to) ? new Date(`${to}T00:00:00`) : new Date(new Date().setHours(0, 0, 0, 0));
+  if (from && !parseDay(from)) throw httpError('"from" must be a valid YYYY-MM-DD date', 400);
+  if (to && !parseDay(to)) throw httpError('"to" must be a valid YYYY-MM-DD date', 400);
+  const end = to ? parseDay(to) : new Date(new Date().setHours(0, 0, 0, 0));
   end.setDate(end.getDate() + 1); // exclusive upper bound
   let start;
-  if (from && re.test(from)) start = new Date(`${from}T00:00:00`);
+  if (from) start = parseDay(from);
   else {
     start = new Date(end);
     start.setDate(start.getDate() - defaultDays);
@@ -361,4 +370,191 @@ async function deadStock(days = 60, { limit = 200, includeNfsCode = false } = {}
   };
 }
 
-module.exports = { overview, compare, gstr1, gstr1Csv, taxSummaryCsv, totalsFor, dayKey, parseRange, deadStock, suggestedDiscountPct };
+// ---------------- Sales by cashier / product (REPORT) ----------------
+// Cashier is the name snapshot stored on the invoice at checkout
+// (Invoice.cashierName); API/storefront bills have none and group under
+// "API / online". Cancelled bills never count.
+async function salesByCashier(from, to) {
+  const { start, end } = parseRange(from, to);
+  const rows = await prisma.$queryRaw`
+    SELECT COALESCE(NULLIF(i.cashierName,''), 'API / online') AS cashier,
+           COUNT(*) AS bills, COALESCE(SUM(i.totalAmount),0) AS revenue,
+           COALESCE(SUM(i.discountAmount),0) AS discounts,
+           COALESCE(SUM(i.returnValue),0) AS returns,
+           COALESCE(SUM(i.refundValue),0) AS refunds
+    FROM Invoice i
+    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED'
+    GROUP BY COALESCE(NULLIF(i.cashierName,''), 'API / online') ORDER BY revenue DESC`;
+  const cashiers = rows.map((r) => {
+    const bills = Number(r.bills);
+    const revenue = round2(Number(r.revenue));
+    return {
+      cashier: r.cashier, bills, revenue,
+      discounts: round2(Number(r.discounts)), returns: round2(Number(r.returns)),
+      refunds: round2(Number(r.refunds)), avgBill: bills ? round2(revenue / bills) : 0,
+    };
+  });
+  return { range: { from: dayKey(start), to: dayKey(new Date(end.getTime() - 1)) }, cashiers };
+}
+
+// Full product margin list (overview only shows top 15). Capped.
+async function salesByProduct(from, to, limit = 100) {
+  const { start, end } = parseRange(from, to);
+  const cap = Math.min(500, Math.max(1, Math.floor(Number(limit) || 100)));
+  const rows = await prisma.$queryRaw`
+    SELECT ii.productId AS id, ii.name AS name, SUM(ii.quantity) AS qty,
+           SUM(ii.total - ii.taxAmount) AS net, SUM(ii.costPrice * ii.quantity) AS cost
+    FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
+    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED'
+    GROUP BY ii.productId, ii.name ORDER BY net DESC LIMIT ${cap}`;
+  const products = rows.map((r) => {
+    const net = round2(Number(r.net));
+    const cost = round2(Number(r.cost));
+    const profit = round2(net - cost);
+    return { id: r.id, name: r.name, qty: Number(r.qty), net, cost, profit, marginPct: net > 0 ? round2((profit / net) * 100) : 0 };
+  });
+  return { range: { from: dayKey(start), to: dayKey(new Date(end.getTime() - 1)) }, products };
+}
+
+// ---------------- Payment reconciliation (REPORT) ----------------
+// What was billed vs what was actually collected, per tender, for a range.
+// Collected comes from InvoicePayment rows (split bills included); legacy
+// bills without payment rows fall back to paymentMethod/amountPaid, the
+// same rule day-summary uses. Refunds are Return rows by refundMethod
+// (DUE_ADJUST/BILL_OFFSET are not cash out of a tender and are reported
+// separately). The gap billed-vs-collected is explained, not hidden:
+// new udharo due + store credit applied + returns netted on bills.
+const TENDERS = ['CASH', 'CARD', 'ESEWA', 'FONEPAY', 'QR'];
+async function paymentReconciliation(from, to) {
+  const { start, end } = parseRange(from, to);
+  const [invoices, returns, duePayments] = await Promise.all([
+    prisma.invoice.findMany({
+      where: { createdAt: { gte: start, lt: end }, status: { not: 'CANCELLED' } },
+      select: {
+        totalAmount: true, amountPaid: true, previousDuePaid: true, dueAmount: true,
+        creditApplied: true, returnValue: true, paymentMethod: true,
+        payments: { select: { method: true, amount: true } },
+      },
+    }),
+    prisma.return.findMany({
+      where: { createdAt: { gte: start, lt: end } },
+      select: { totalRefund: true, refundMethod: true },
+    }),
+    prisma.customerDuePayment.findMany({
+      where: { createdAt: { gte: start, lt: end } },
+      select: { amount: true, method: true },
+    }),
+  ]);
+  const collected = {};
+  const add = (map, k, v) => { map[k] = round2((map[k] || 0) + v); };
+  let billed = 0, newDue = 0, creditApplied = 0, returnValue = 0, previousDuePaid = 0;
+  for (const i of invoices) {
+    billed = round2(billed + i.totalAmount);
+    newDue = round2(newDue + i.dueAmount);
+    creditApplied = round2(creditApplied + i.creditApplied);
+    returnValue = round2(returnValue + i.returnValue);
+    previousDuePaid = round2(previousDuePaid + i.previousDuePaid);
+    if (i.payments.length > 0) {
+      for (const p of i.payments) add(collected, p.method, p.amount);
+    } else if (i.amountPaid + i.previousDuePaid > 0) {
+      add(collected, i.paymentMethod, i.amountPaid + i.previousDuePaid);
+    }
+  }
+  const refunds = {};
+  const nonTenderRefunds = {};
+  for (const r of returns) {
+    if (TENDERS.includes(r.refundMethod)) add(refunds, r.refundMethod, r.totalRefund);
+    else add(nonTenderRefunds, r.refundMethod, r.totalRefund);
+  }
+  const dueCollectedByMethod = {};
+  for (const d of duePayments) add(dueCollectedByMethod, d.method || 'UNSPECIFIED', d.amount);
+  const methods = [...new Set([...TENDERS, ...Object.keys(collected), ...Object.keys(refunds)])];
+  const byMethod = methods.map((method) => ({
+    method,
+    collected: round2(collected[method] || 0),
+    refunds: round2(refunds[method] || 0),
+    net: round2((collected[method] || 0) - (refunds[method] || 0)),
+  }));
+  const totalCollected = round2(byMethod.reduce((s, m) => s + m.collected, 0));
+  const totalRefunds = round2(byMethod.reduce((s, m) => s + m.refunds, 0));
+  return {
+    range: { from: dayKey(start), to: dayKey(new Date(end.getTime() - 1)) },
+    bills: invoices.length,
+    billed,
+    byMethod,
+    totalCollected,
+    totalRefunds,
+    netCollected: round2(totalCollected - totalRefunds),
+    nonTenderRefunds,
+    // Why collected != billed, in the open:
+    explainedGap: { newDue, creditApplied, returnValue, previousDuePaid },
+    dueCollected: round2(duePayments.reduce((s, d) => s + d.amount, 0)),
+    dueCollectedByMethod,
+  };
+}
+
+// ---------------- Inventory valuation (REPORT) ----------------
+// Money sitting on the shelf at cost and at retail, by category. Variant
+// rows carry the stock for variant products (Product.stock is their sum),
+// so they are counted once — same rule as deadStock(). Damaged stock is
+// valued separately and never mixed into sellable value.
+async function inventoryValuation() {
+  const products = await prisma.product.findMany({ include: { variants: true } });
+  const byCategory = new Map();
+  let units = 0, costValue = 0, retailValue = 0, damagedUnits = 0, damagedCostValue = 0, lowStock = 0;
+  const addRow = (category, stock, cost, retail) => {
+    const c = byCategory.get(category) || { category, units: 0, costValue: 0, retailValue: 0 };
+    c.units = round2(c.units + stock);
+    c.costValue = round2(c.costValue + stock * cost);
+    c.retailValue = round2(c.retailValue + stock * retail);
+    byCategory.set(category, c);
+    units = round2(units + stock);
+    costValue = round2(costValue + stock * cost);
+    retailValue = round2(retailValue + stock * retail);
+  };
+  for (const p of products) {
+    const category = p.category || 'Uncategorised';
+    const cost = p.purchasePrice || 0;
+    if (p.variants.length > 0) {
+      for (const v of p.variants) {
+        if (v.stock > 0) addRow(category, v.stock, cost, v.sellingPrice ?? p.sellingPrice);
+        damagedUnits = round2(damagedUnits + (v.damagedStock || 0));
+        damagedCostValue = round2(damagedCostValue + (v.damagedStock || 0) * cost);
+      }
+    } else if (p.stock > 0) {
+      addRow(category, p.stock, cost, p.sellingPrice);
+    }
+    damagedUnits = round2(damagedUnits + (p.damagedStock || 0));
+    damagedCostValue = round2(damagedCostValue + (p.damagedStock || 0) * cost);
+    const threshold = p.lowStockThreshold ?? p.reorderPoint ?? 0;
+    if (threshold > 0 && p.stock <= threshold) lowStock += 1;
+  }
+  const potentialProfit = round2(retailValue - costValue);
+  return {
+    generatedAt: new Date().toISOString(),
+    productCount: products.length,
+    units, costValue, retailValue, potentialProfit,
+    marginPct: retailValue > 0 ? round2((potentialProfit / retailValue) * 100) : 0,
+    damagedUnits, damagedCostValue,
+    lowStockCount: lowStock,
+    byCategory: [...byCategory.values()].sort((a, b) => b.costValue - a.costValue),
+  };
+}
+
+// Product catalog export (FEATURE-006): the import format's mirror, so a
+// shop can bulk-edit in a spreadsheet and re-import. Cost price included —
+// this route sits behind the reports permission like every report.
+async function inventoryExportCsv() {
+  const products = await prisma.product.findMany({ orderBy: { name: 'asc' }, take: 20000 });
+  const rows = [['barcode', 'sku', 'name', 'category', 'purchasePrice', 'sellingPrice', 'taxRate', 'stock', 'unit']];
+  for (const p of products) {
+    rows.push([p.barcode, p.sku || '', p.name, p.category || '', p.purchasePrice, p.sellingPrice, p.taxRate, p.stock, p.unit || '']);
+  }
+  return toCsv(rows);
+}
+
+module.exports = {
+  overview, compare, gstr1, gstr1Csv, taxSummaryCsv, totalsFor, dayKey, parseRange, parseDay,
+  deadStock, suggestedDiscountPct, salesByCashier, salesByProduct, paymentReconciliation,
+  inventoryValuation, inventoryExportCsv,
+};

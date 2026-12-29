@@ -115,7 +115,7 @@ export function CheckoutSidebar({
         className={clsx(
           // Drawer (below lg): fixed slide-in, single DOM node.
           "fixed inset-y-0 right-0 z-50 flex w-[min(92vw,430px)] flex-col border-l border-border bg-surface shadow-2xl transition-transform duration-300",
-          drawerOpen ? "translate-x-0" : "translate-x-full",
+          drawerOpen ? "translate-x-0" : "invisible translate-x-full lg:visible",
           // Desktop: sticky column, always in viewport, width from prefs.
           "lg:relative lg:z-auto lg:h-full lg:shrink-0 lg:translate-x-0 lg:shadow-none",
           collapsed ? "lg:w-14" : "lg:w-[min(var(--pos-sidebar-width),34vw)]"

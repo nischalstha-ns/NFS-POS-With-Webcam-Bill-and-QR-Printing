@@ -8,6 +8,9 @@ const { checkoutSchema, performCheckout } = require('../lib/checkout');
 
 const { invoiceFor } = require('../lib/serialize');
 const { csvCell } = require('../lib/format');
+const { recordMovement } = require('../lib/stockMovements');
+const { normalizeHeldItems, holdExpiry, serializeHold, MAX_HELD_PER_USER } = require('../lib/heldCarts');
+const { audit } = require('../lib/audit');
 const router = express.Router();
 router.use(requireAuth);
 
@@ -41,20 +44,86 @@ router.post('/', async (req, res) => {
   }
 });
 
-// GET /api/invoices?q=&from=&to=
+// GET /api/invoices — advanced sales filters (SALES-005), all combinable:
+// q (invoice/customer/phone/PAN), invoice, customer, cashier, product
+// (name or productId), payment method, status, from/to dates, dueOnly,
+// minTotal/maxTotal, limit/offset. Plain array reply (existing clients);
+// totals ride along when ?withTotals=1 as { invoices, total, totals }.
+function salesWhere(query) {
+  const and = [];
+  const q = (query.q || '').toString().trim();
+  if (q) {
+    and.push({
+      OR: [
+        { invoiceNumber: { contains: q } },
+        { customerName: { contains: q } },
+        { customerPhone: { contains: q } },
+        { customerPan: { contains: q } },
+      ],
+    });
+  }
+  if (query.invoice) and.push({ invoiceNumber: { contains: String(query.invoice).trim() } });
+  if (query.customer) {
+    const c = String(query.customer).trim();
+    and.push({ OR: [{ customerName: { contains: c } }, { customerPhone: { contains: c } }] });
+  }
+  if (query.customerId) and.push({ customerId: Number(query.customerId) || -1 });
+  if (query.cashier) and.push({ cashierName: { contains: String(query.cashier).trim() } });
+  if (query.payment) and.push({ paymentMethod: String(query.payment).trim().toUpperCase() });
+  if (query.status) and.push({ status: String(query.status).trim().toUpperCase() });
+  if (query.product) {
+    const prod = String(query.product).trim();
+    and.push({
+      items: {
+        some: /^\d+$/.test(prod)
+          ? { OR: [{ productId: Number(prod) }, { name: { contains: prod } }] }
+          : { name: { contains: prod } },
+      },
+    });
+  }
+  if (query.from || query.to) {
+    const createdAt = {};
+    if (query.from) createdAt.gte = new Date(String(query.from));
+    if (query.to) {
+      const to = new Date(String(query.to));
+      // A bare date means "through that day", not midnight at its start.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(query.to))) to.setHours(23, 59, 59, 999);
+      createdAt.lte = to;
+    }
+    and.push({ createdAt });
+  }
+  if (['1', 'true'].includes(String(query.dueOnly))) and.push({ dueAmount: { gt: 0 } });
+  const minTotal = Number(query.minTotal);
+  const maxTotal = Number(query.maxTotal);
+  if (query.minTotal !== undefined && Number.isFinite(minTotal)) and.push({ totalAmount: { gte: minTotal } });
+  if (query.maxTotal !== undefined && Number.isFinite(maxTotal)) and.push({ totalAmount: { lte: maxTotal } });
+  return and.length ? { AND: and } : undefined;
+}
+
 router.get('/', async (req, res) => {
-  const q = (req.query.q || '').toString().trim();
-  const where = q
-    ? {
-        OR: [
-          { invoiceNumber: { contains: q } },
-          { customerName: { contains: q } },
-          { customerPhone: { contains: q } },
-          { customerPan: { contains: q } },
-        ],
-      }
-    : undefined;
-  const invoices = await prisma.invoice.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
+  const where = salesWhere(req.query);
+  const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 300));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const invoices = await prisma.invoice.findMany({
+    where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit, skip: offset,
+  });
+  if (['1', 'true'].includes(String(req.query.withTotals))) {
+    const [total, agg] = await Promise.all([
+      prisma.invoice.count({ where }),
+      prisma.invoice.aggregate({
+        where: { AND: [where || {}, { status: { not: 'CANCELLED' } }] },
+        _sum: { totalAmount: true, dueAmount: true, amountPaid: true },
+      }),
+    ]);
+    return res.json({
+      invoices, total, limit, offset,
+      totals: {
+        totalAmount: round2(agg._sum.totalAmount || 0),
+        dueAmount: round2(agg._sum.dueAmount || 0),
+        amountPaid: round2(agg._sum.amountPaid || 0),
+      },
+    });
+  }
   res.json(invoices);
 });
 
@@ -234,11 +303,27 @@ router.post('/:id/cancel', requireAdmin, requirePasswordConfirm, async (req, res
           { status: 409 }
         );
       }
-      // Restock sold lines (product + variant).
+      // Restock sold lines (product + variant), with movement history.
       for (const item of invoice.items) {
+        const beforeProduct = await tx.product.findUnique({ where: { id: item.productId }, select: { name: true, stock: true } });
         await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } });
+        let beforeVariantStock = null;
         if (item.variantId) {
+          const bv = await tx.productVariant.findUnique({ where: { id: item.variantId }, select: { stock: true } });
+          beforeVariantStock = bv?.stock ?? null;
           await tx.productVariant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
+        }
+        if (beforeProduct) {
+          await recordMovement(tx, {
+            productId: item.productId, productName: beforeProduct.name,
+            variantId: item.variantId ?? null, variantLabel: item.variantLabel ?? null,
+            type: 'CANCEL', previousStock: beforeProduct.stock, newStock: beforeProduct.stock + item.quantity,
+            previousVariantStock: beforeVariantStock,
+            newVariantStock: beforeVariantStock == null ? null : beforeVariantStock + item.quantity,
+            reason: `Bill cancelled: ${parsed.data.reason}`,
+            referenceType: 'INVOICE', referenceId: invoice.id, referenceLabel: invoice.invoiceNumber,
+            user: req.user,
+          });
         }
       }
       // Serials sold on this bill go back to RETURNED with an audit event.
@@ -279,6 +364,7 @@ router.post('/:id/cancel', requireAdmin, requirePasswordConfirm, async (req, res
         include: { items: true },
       });
     });
+    audit(req, 'invoice.cancel', 'Invoice', cancelled.id, { invoiceNumber: cancelled.invoiceNumber, totalAmount: cancelled.totalAmount, reason: parsed.data.reason });
     res.json(invoiceFor(req.user, cancelled));
   } catch (err) {
     const status = err.status || 500;
@@ -286,6 +372,129 @@ router.post('/:id/cancel', requireAdmin, requirePasswordConfirm, async (req, res
     res.status(status).json({ error: err.message || 'Cancel failed' });
   }
 });
+
+
+// ---- Held / parked carts (SALES-001) -------------------------------------
+// Multiple named holds per till user (admins see all). Resume is a claim:
+// only one resume wins, expired holds cannot resume, and the returned items
+// are re-priced/re-checked against live catalog + stock so the POS never
+// bills stale prices or vanished products.
+const wrapHeld = (fn) => async (req, res) => {
+  try { await fn(req, res); } catch (err) {
+    if (!err.status) console.error(err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Held cart request failed' });
+  }
+};
+const heldId = (req) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) throw Object.assign(new Error('Invalid held cart id'), { status: 400 });
+  return id;
+};
+async function findOwnHold(req, id) {
+  const hold = await prisma.heldCart.findUnique({ where: { id } });
+  if (!hold) throw Object.assign(new Error('Held cart not found'), { status: 404 });
+  if (req.user.role !== 'admin' && hold.createdById !== req.user.id) {
+    throw Object.assign(new Error('This held cart belongs to another cashier'), { status: 403 });
+  }
+  return hold;
+}
+
+router.post('/held-carts', wrapHeld(async (req, res) => {
+  const items = normalizeHeldItems(req.body?.items);
+  const name = typeof req.body?.name === 'string' && req.body.name.trim()
+    ? req.body.name.trim().slice(0, 80)
+    : (req.body?.customerName ? String(req.body.customerName).trim().slice(0, 80) : `Hold ${new Date().toLocaleTimeString()}`);
+  const active = await prisma.heldCart.count({
+    where: { createdById: req.user.id, status: 'HELD', expiresAt: { gt: new Date() } },
+  });
+  if (active >= MAX_HELD_PER_USER) {
+    throw Object.assign(new Error(`You already have ${MAX_HELD_PER_USER} held carts — resume or discard one first`), { status: 409 });
+  }
+  // Estimated total from live catalog prices (display only).
+  const products = await prisma.product.findMany({
+    where: { id: { in: items.map((i) => i.productId) } },
+    include: { variants: true },
+  });
+  const byId = new Map(products.map((p) => [p.id, p]));
+  let estimatedTotal = 0;
+  for (const it of items) {
+    const product = byId.get(it.productId);
+    if (!product) throw Object.assign(new Error(`Product ${it.productId} not found`), { status: 404 });
+    const variant = it.variantId ? product.variants.find((v) => v.id === it.variantId) : null;
+    if (it.variantId && !variant) throw Object.assign(new Error(`Variant ${it.variantId} does not belong to "${product.name}"`), { status: 400 });
+    estimatedTotal = round2(estimatedTotal + (variant?.sellingPrice ?? product.sellingPrice) * it.quantity);
+  }
+  const hold = await prisma.heldCart.create({
+    data: {
+      name,
+      customerName: typeof req.body?.customerName === 'string' ? req.body.customerName.trim().slice(0, 160) || null : null,
+      customerPhone: typeof req.body?.customerPhone === 'string' ? req.body.customerPhone.trim().slice(0, 30) || null : null,
+      itemsJson: JSON.stringify(items),
+      itemCount: items.reduce((sum, i) => sum + i.quantity, 0),
+      estimatedTotal,
+      note: typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 300) || null : null,
+      expiresAt: holdExpiry(req.body?.holdHours),
+      createdById: req.user.id, createdByName: req.user.name,
+    },
+  });
+  res.status(201).json(serializeHold(hold));
+}));
+
+router.get('/held-carts', wrapHeld(async (req, res) => {
+  const includeExpired = ['1', 'true'].includes(String(req.query.includeExpired));
+  const holds = await prisma.heldCart.findMany({
+    where: {
+      status: 'HELD',
+      ...(req.user.role === 'admin' ? {} : { createdById: req.user.id }),
+      ...(includeExpired ? {} : { expiresAt: { gt: new Date() } }),
+    },
+    orderBy: { createdAt: 'desc' }, take: 200,
+  });
+  res.json({ holds: holds.map((h) => serializeHold(h)), count: holds.length });
+}));
+
+// POST /api/invoices/held-carts/:id/resume — claim + revalidate.
+router.post('/held-carts/:id/resume', wrapHeld(async (req, res) => {
+  const id = heldId(req);
+  const hold = await findOwnHold(req, id);
+  if (hold.status !== 'HELD') throw Object.assign(new Error(`This cart was already ${hold.status.toLowerCase()}`), { status: 409 });
+  if (new Date(hold.expiresAt).getTime() <= Date.now()) {
+    throw Object.assign(new Error('This held cart has expired — start a fresh bill'), { status: 409, code: 'HOLD_EXPIRED' });
+  }
+  const claimed = await prisma.heldCart.updateMany({
+    where: { id, status: 'HELD', expiresAt: { gt: new Date() } },
+    data: { status: 'RESUMED', resumedById: req.user.id, resumedByName: req.user.name, resumedAt: new Date() },
+  });
+  if (claimed.count !== 1) throw Object.assign(new Error('This held cart was just resumed or expired'), { status: 409 });
+  const items = JSON.parse(hold.itemsJson);
+  const products = await prisma.product.findMany({
+    where: { id: { in: items.map((i) => i.productId) } }, include: { variants: true },
+  });
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const lines = items.map((it) => {
+    const product = byId.get(it.productId);
+    if (!product) return { ...it, available: false, problem: 'Product no longer exists' };
+    const variant = it.variantId ? product.variants.find((v) => v.id === it.variantId) : null;
+    if (it.variantId && !variant) return { ...it, name: product.name, available: false, problem: 'Variant no longer exists' };
+    const stock = variant ? variant.stock : product.stock;
+    return {
+      ...it, name: product.name,
+      price: variant?.sellingPrice ?? product.sellingPrice,
+      stock, available: stock >= it.quantity,
+      problem: stock >= it.quantity ? null : `Only ${stock} in stock`,
+    };
+  });
+  const fresh = await prisma.heldCart.findUnique({ where: { id } });
+  res.json({ hold: serializeHold(fresh), items: lines, allAvailable: lines.every((l) => l.available) });
+}));
+
+router.delete('/held-carts/:id', wrapHeld(async (req, res) => {
+  const id = heldId(req);
+  const hold = await findOwnHold(req, id);
+  if (hold.status !== 'HELD') throw Object.assign(new Error(`This cart was already ${hold.status.toLowerCase()}`), { status: 409 });
+  const discarded = await prisma.heldCart.update({ where: { id }, data: { status: 'DISCARDED' } });
+  res.json(serializeHold(discarded));
+}));
 
 router.get('/:id', async (req, res) => {
   const id = Number(req.params.id);

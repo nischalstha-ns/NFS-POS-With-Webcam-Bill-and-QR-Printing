@@ -6,7 +6,9 @@ import { Button } from "@/components/ui/Button";
 import { useUpdateProduct } from "@/hooks/useProducts";
 import { useTranslation } from "@/components/I18nProvider";
 import { useToast } from "@/components/Toast";
-import { ApiError } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
+import { tx } from "@/lib/advanced";
+import { useQueryClient } from "@tanstack/react-query";
 import type { Product } from "@/lib/types";
 import { variantLabel } from "@/lib/variants";
 import { useFocusTrap } from "@/hooks/useKeyboard";
@@ -24,6 +26,11 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
     Object.fromEntries(variants.map((v) => [v.id, String(v.stock)]))
   );
   const updateProduct = useUpdateProduct();
+  const qc = useQueryClient();
+  const [damageQty, setDamageQty] = useState("");
+  const [damageReason, setDamageReason] = useState("");
+  const [damageVariantId, setDamageVariantId] = useState<number | null>(variants[0]?.id ?? null);
+  const [damageBusy, setDamageBusy] = useState(false);
   const { show } = useToast();
   const { t } = useTranslation();
 
@@ -77,6 +84,30 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
       onClose();
     } catch (err) {
       show(err instanceof ApiError ? err.message : t("stockAdjust.failed"), "error");
+    }
+  }
+
+  async function markDamaged() {
+    const quantity = Number(damageQty);
+    if (!Number.isFinite(quantity) || quantity <= 0 || !damageReason.trim()) {
+      show(tx(t, "inventoryOps.damageInvalid", "Enter a quantity and a reason for the damaged stock."), "error");
+      return;
+    }
+    setDamageBusy(true);
+    try {
+      await api.post(`/products/${product.id}/damage`, {
+        action: "mark", quantity, reason: damageReason.trim(),
+        variantId: hasVariants ? damageVariantId : undefined,
+      });
+      show(tx(t, "inventoryOps.damageMarked", "Marked {count} damaged — held aside from sellable stock.", { count: quantity }), "success");
+      qc.invalidateQueries({ queryKey: ["products"] });
+      qc.invalidateQueries({ queryKey: ["damaged-stock"] });
+      qc.invalidateQueries({ queryKey: ["stock-movements"] });
+      onClose();
+    } catch (err) {
+      show(err instanceof ApiError ? err.message : tx(t, "inventoryOps.failed", "Request failed."), "error");
+    } finally {
+      setDamageBusy(false);
     }
   }
 
@@ -192,6 +223,43 @@ export function StockAdjustModal({ product, onClose }: { product: Product; onClo
             </Button>
           </div>
         </form>
+
+        <div className="mt-5 border-t border-border pt-4">
+          <p className="mb-2 text-sm font-medium text-foreground">
+            {tx(t, "inventoryOps.markDamaged", "Mark damaged / unsellable")}
+          </p>
+          <div className="flex flex-col gap-2">
+            {hasVariants && (
+              <select
+                aria-label={tx(t, "inventoryOps.damageVariant", "Damaged variant")}
+                value={damageVariantId ?? ""}
+                onChange={(e) => setDamageVariantId(Number(e.target.value))}
+                className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+              >
+                {variants.map((v) => (
+                  <option key={v.id} value={v.id}>{variantLabel(v) ?? `#${v.id}`}</option>
+                ))}
+              </select>
+            )}
+            <input
+              type="number" min={0} inputMode="decimal" value={damageQty}
+              aria-label={tx(t, "inventoryOps.damageQty", "Quantity:")}
+              placeholder={tx(t, "inventoryOps.damageQty", "Quantity:")}
+              onChange={(e) => setDamageQty(e.target.value)}
+              className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            />
+            <input
+              type="text" value={damageReason}
+              aria-label={tx(t, "inventoryOps.damageReason", "Reason (broken, expired, torn…):")}
+              placeholder={tx(t, "inventoryOps.damageReason", "Reason (broken, expired, torn…):")}
+              onChange={(e) => setDamageReason(e.target.value)}
+              className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground"
+            />
+            <Button type="button" variant="danger" disabled={damageBusy} onClick={markDamaged}>
+              {tx(t, "inventoryOps.markDamaged", "Mark damaged / unsellable")}
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   );

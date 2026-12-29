@@ -205,7 +205,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         data-open={navOpen}
         className={clsx(
           "app-sidebar fixed inset-y-0 left-0 z-50 flex w-[232px] flex-col border-r border-border-subtle bg-surface lg:static lg:z-auto lg:translate-x-0",
-          navOpen ? "translate-x-0" : "-translate-x-full"
+          navOpen ? "translate-x-0" : "invisible -translate-x-full lg:visible"
         )}
       >
         <div className="flex items-center gap-2.5 border-b border-border-subtle px-5 py-5">
@@ -287,12 +287,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <header className="hidden items-center gap-4 border-b border-border-subtle bg-surface/80 px-6 py-3 backdrop-blur-md lg:flex">
           <Link
             href={isAdmin(me) ? "/settings" : "#"}
+            aria-label={t("nav.settings")}
             className={clsx(
               "flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-medium text-foreground transition-colors",
               isAdmin(me) && "hover:bg-surface-muted"
             )}
           >
-            <span className="truncate">{shop?.shopName || "NFS-POS"}</span>
+            <Settings className="h-4 w-4 text-foreground-muted" aria-hidden="true" />
             {isAdmin(me) && <ChevronDown className="h-3.5 w-3.5 text-foreground-muted" aria-hidden="true" />}
           </Link>
 

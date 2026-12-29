@@ -11,6 +11,7 @@ import { formatMoney } from "@/lib/format";
 import { queryKeys } from "@/lib/queryKeys";
 import type { Customer } from "@/lib/types";
 import { useTranslation } from "@/components/I18nProvider";
+import { parseCreditLimit } from "@/lib/credit";
 import {
   normalizeCustomerHistory,
   tx,
@@ -42,6 +43,8 @@ export function CustomerEditModal({
   const [name, setName] = useState(customer.name);
   const [phone, setPhone] = useState(customer.phone);
   const [address, setAddress] = useState(customer.address ?? "");
+  const [creditLimit, setCreditLimit] = useState(customer.creditLimit == null ? "" : String(customer.creditLimit));
+  const [creditDueDays, setCreditDueDays] = useState(customer.creditDueDays == null ? "" : String(customer.creditDueDays));
   const [errors, setErrors] = useState<ReturnType<typeof validateCustomerEdit>>({});
 
   const save = useMutation({
@@ -50,6 +53,8 @@ export function CustomerEditModal({
         name: name.trim(),
         phone: phone.trim(),
         address: address.trim(),
+        creditLimit: parseCreditLimit(creditLimit) ?? null,
+        creditDueDays: creditDueDays.trim() === "" ? null : Number(creditDueDays),
       }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.customers });
@@ -107,6 +112,24 @@ export function CustomerEditModal({
           autoComplete="street-address"
           error={errorText(errors.address)}
           onChange={(e) => setAddress(e.target.value)}
+          className="min-h-12 text-base"
+        />
+        <Field
+          label={tx(t, "customers.creditLimit", "Credit (udharo) limit — empty = unlimited, 0 = no credit")}
+          value={creditLimit}
+          type="number"
+          inputMode="decimal"
+          min={0}
+          onChange={(e) => setCreditLimit(e.target.value)}
+          className="min-h-12 text-base"
+        />
+        <Field
+          label={tx(t, "customers.creditDueDays", "Credit due days — empty = 30")}
+          value={creditDueDays}
+          type="number"
+          inputMode="numeric"
+          min={0}
+          onChange={(e) => setCreditDueDays(e.target.value)}
           className="min-h-12 text-base"
         />
         <div className="flex flex-wrap gap-2">

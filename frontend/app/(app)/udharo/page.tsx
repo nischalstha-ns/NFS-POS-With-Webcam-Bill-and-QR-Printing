@@ -16,6 +16,7 @@ import { Button, buttonClasses } from "@/components/ui/Button";
 import { Badge, StatCard } from "@/components/ui/Bits";
 import { useToast } from "@/components/Toast";
 import { useShopSettings } from "@/hooks/useShopSettings";
+import { CreditPanel } from "@/components/CreditPanel";
 import { useEasyMode } from "@/hooks/useEasyMode";
 import { currencySymbolOf, formatMoney } from "@/lib/format";
 import {
@@ -214,6 +215,8 @@ export default function UdharoPage() {
           </ul>
         )}
       </Card>
+
+      <CreditPanel sym={sym} />
 
       {payTarget && (
         <PaymentModal

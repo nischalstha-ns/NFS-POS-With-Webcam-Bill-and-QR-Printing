@@ -79,6 +79,9 @@ export function roleKey(role: string): TranslationKey | null {
   switch (role) {
     case "admin":
       return "role.admin";
+    case "manager":
+      // i18n key pending integrator: role.manager
+      return "role.manager" as TranslationKey;
     case "cashier":
       return "role.cashier";
     case "franchisor":

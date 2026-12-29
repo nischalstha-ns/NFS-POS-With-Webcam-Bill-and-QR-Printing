@@ -90,7 +90,11 @@ test('bulk edit + inventory search by NFS/size/color, low-stock, sort', async ()
   const after1 = await admin.get('/api/products?q=Festival%20Collection&limit=500');
   assert.equal(after1.data.length, 2);
   const low = await admin.get('/api/products?lowStock=1&limit=500');
-  assert.ok(low.data.every((p) => p.stock <= 5));
+  // Threshold-aware (point 66): a product is low when its stock — or any
+  // variant's stock — is at/below its threshold (shop default 5 here).
+  assert.ok(low.data.every((p) =>
+    p.stock <= (p.lowStockThreshold ?? 5) ||
+    (p.variants || []).some((v) => v.stock <= (v.lowStockThreshold ?? p.lowStockThreshold ?? 5))));
   const sorted = await admin.get('/api/products?sort=priceDesc&limit=5');
   assert.ok(sorted.data[0].sellingPrice >= sorted.data[1].sellingPrice);
 });

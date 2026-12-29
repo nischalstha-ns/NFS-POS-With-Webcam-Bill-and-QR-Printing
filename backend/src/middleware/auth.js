@@ -106,15 +106,44 @@ function requireAdmin(req, res, next) {
   next();
 }
 
+// Roles (SEC-001), least to most privileged:
+//   franchisor — read-only hub viewer (reports only, hub routes only)
+//   cashier    — sells; granular rights only as granted in User.permissions,
+//                discount capped by maxDiscountPercent when set
+//   manager    — runs the shop day to day: every granular right below
+//                (discount/returns/reports/inventory/customers/orders/
+//                purchasing), so refunds, price & stock changes, reports
+//                and purchasing are theirs — but NOT admin-only powers:
+//                staff accounts, shop/tax/payment settings, payment QR,
+//                backend connection, API keys, Codes Center, bill cancel,
+//                expense edit/delete, backup/restore, app update.
+//                A manager's discount is still capped when
+//                maxDiscountPercent is set (checkout enforces it for every
+//                non-admin); leave it null for uncapped.
+//   admin      — everything, including the powers above.
 // Granular rights for non-admins (see User.permissions). Admins pass every
 // check; a franchisor is read-only everywhere and so only ever passes
 // 'reports'. Usage: router.post('/x', requirePerm('returns'), handler).
 const PERMISSIONS = ['discount', 'returns', 'reports', 'inventory', 'customers', 'orders', 'purchasing'];
+const ROLES = ['admin', 'manager', 'cashier', 'franchisor'];
+// The manager matrix is fixed, not per-user editable: promoting to manager
+// grants exactly these, demoting to cashier resets to the cashier defaults
+// (routes/auth.js) so rights never silently survive a demotion.
+const MANAGER_PERMISSIONS = [...PERMISSIONS];
+const CASHIER_DEFAULT_PERMISSIONS = ['discount', 'returns', 'customers', 'orders'];
 function hasPerm(user, perm) {
   if (!user) return false;
   if (user.role === 'admin') return true;
+  if (user.role === 'manager') return MANAGER_PERMISSIONS.includes(perm);
   if (user.role === 'franchisor') return perm === 'reports';
   return user.permissions.includes(perm);
+}
+const isManagerOrAdmin = (user) => user?.role === 'admin' || user?.role === 'manager';
+function requireManagerOrAdmin(req, res, next) {
+  if (!isManagerOrAdmin(req.user)) {
+    return res.status(403).json({ error: 'Manager or admin access required' });
+  }
+  next();
 }
 function requirePerm(perm) {
   return (req, res, next) => {
@@ -196,9 +225,14 @@ module.exports = {
   clearSessionCookie,
   requireAuth,
   requireAdmin,
+  requireManagerOrAdmin,
+  isManagerOrAdmin,
   requirePerm,
   hasPerm,
   PERMISSIONS,
+  ROLES,
+  MANAGER_PERMISSIONS,
+  CASHIER_DEFAULT_PERMISSIONS,
   requirePasswordConfirm,
   verifyPassword,
   readSession,

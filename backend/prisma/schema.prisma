@@ -11,7 +11,7 @@ model User {
   name      String
   email     String   @unique
   password  String
-  role      String   @default("admin") // "admin" | "cashier" | "franchisor" (read-only, hub)
+  role      String   @default("admin") // "admin" | "manager" | "cashier" | "franchisor" (read-only, hub)
   active    Boolean  @default(true)
   // Granular rights for non-admins, comma separated: discount,returns,reports,
   // inventory,customers,orders. Admins implicitly have everything.
@@ -198,6 +198,10 @@ model Product {
   imageFile     String?
   warrantyMonths Int          @default(0)
   reorderPoint  Float         @default(0) // suggest a purchase order at or below this stock
+  // Per-product low-stock alert threshold; null = shop ShopSettings.lowStockAlert.
+  lowStockThreshold Float?
+  // Damaged / unsellable units held aside (not part of sellable `stock`).
+  damagedStock  Float         @default(0)
   supplierId    Int?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
@@ -209,6 +213,8 @@ model Product {
   poItems       PurchaseOrderItem[]
   codes          ProductCode[]
   printJobItems  PrintJobItem[]
+  stockMovements StockMovement[]
+  countLines     StockCountLine[]
 
   @@index([name])
   @@index([category])
@@ -265,10 +271,15 @@ model Customer {
   // UID of an NFC loyalty card / tag — tapping it on a USB or phone reader
   // identifies the customer at checkout.
   cardUid       String?   @unique
+  // Credit (udharo) controls: null creditLimit = no limit; 0 = no credit.
+  creditLimit   Float?
+  // Default days after a credit sale before it is due; null = shop default (30).
+  creditDueDays Int?
   createdAt     DateTime  @default(now())
   invoices      Invoice[]
   duePayments   CustomerDuePayment[]
   returns       Return[]
+  creditAdjustments CustomerCreditAdjustment[]
 }
 
 // A record of each payment a customer makes against their running due
@@ -281,8 +292,12 @@ model CustomerDuePayment {
   // How the due was settled: CASH | CARD | ESEWA | FONEPAY | QR (null = legacy/unspecified).
   method     String?
   note       String?
+  createdById   Int?
+  createdByName String?
   createdAt  DateTime @default(now())
   customer   Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
 }
 
 model Invoice {
@@ -305,6 +320,7 @@ model Invoice {
   amountPaid     Float         @default(0)
   changeDue      Float         @default(0)
   dueAmount      Float         @default(0) // unpaid shortfall added to the customer's running due ("udhaar")
+  dueDate        DateTime? // when dueAmount is payable by (credit sale); null = legacy/no due
   previousDuePaid Float        @default(0) // old due the customer cleared as part of this same bill
   returnValue    Float         @default(0) // value of items returned on this bill, netted against the sale
   creditApplied  Float         @default(0) // store credit the customer spent on this bill
@@ -777,6 +793,8 @@ model ProductVariant {
   barcode      String?       @unique // optional per-variant scan code
   sellingPrice Float? // null = product sellingPrice
   stock        Float         @default(0)
+  damagedStock Float         @default(0) // unsellable units of this variant, held aside
+  lowStockThreshold Float? // null = product threshold, else shop default
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   product      Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
@@ -1017,4 +1035,136 @@ model SupplierPayment {
 
   @@index([supplierId, createdAt])
   @@index([purchaseOrderId])
+}
+
+// ---- Area 3: inventory / credit / sales (migration 20270103000000, additive) ----
+
+// Append-only stock movement history: every sellable-stock change records
+// previous/new levels, delta, reason, originating transaction and user.
+// productId is nullable + name snapshot so history survives product deletion.
+model StockMovement {
+  id            Int      @id @default(autoincrement())
+  productId     Int?
+  productName   String
+  variantId     Int?
+  variantLabel  String?
+  type          String // SALE|RETURN|PURCHASE|MANUAL_ADJUST|COUNT_ADJUST|DAMAGE|DAMAGE_RESTORE|DAMAGE_WRITEOFF|CANCEL|ORDER|OPENING|VARIANT_EDIT|EXTERNAL
+  quantityDelta Float // signed change to sellable stock
+  previousStock Float
+  newStock      Float
+  previousVariantStock Float?
+  newVariantStock      Float?
+  damagedDelta  Float    @default(0) // signed change to damaged/unsellable stock
+  reason        String?
+  referenceType String? // INVOICE|RETURN|PURCHASE_ORDER|STOCK_COUNT|ORDER|PRODUCT
+  referenceId   Int?
+  referenceLabel String? // e.g. invoice number
+  userId        Int?
+  userName      String?
+  createdAt     DateTime @default(now())
+  product       Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([productId, createdAt])
+  @@index([type, createdAt])
+  @@index([createdAt])
+}
+
+// Physical stock counting: a session snapshots expected stock per product
+// (or variant); staff enter counted quantities; completing the session
+// (admin/inventory perm) applies discrepancies as COUNT_ADJUST movements.
+model StockCountSession {
+  id            Int      @id @default(autoincrement())
+  name          String?
+  status        String   @default("OPEN") // OPEN|COMPLETED|CANCELLED
+  note          String?
+  createdById   Int?
+  createdByName String?
+  completedById Int?
+  completedByName String?
+  completedAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  lines         StockCountLine[]
+
+  @@index([status, createdAt])
+}
+
+model StockCountLine {
+  id            Int      @id @default(autoincrement())
+  sessionId     Int
+  productId     Int?
+  productName   String
+  variantId     Int?
+  variantLabel  String?
+  expectedStock Float
+  countedStock  Float? // null = not counted yet
+  applied       Boolean  @default(false) // discrepancy written to stock on complete
+  session       StockCountSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  product       Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId])
+  @@index([productId])
+}
+
+// Manual credit (udharo) balance adjustment by an admin (e.g. write-off,
+// correction). amount is the signed delta applied to Customer.totalDue.
+model CustomerCreditAdjustment {
+  id            Int      @id @default(autoincrement())
+  customerId    Int
+  amount        Float
+  reason        String
+  createdById   Int?
+  createdByName String?
+  createdAt     DateTime @default(now())
+  customer      Customer @relation(fields: [customerId], references: [id])
+
+  @@index([customerId, createdAt])
+}
+
+// A named held/parked POS cart. itemsJson is the client cart snapshot
+// (productId/variantId/quantity + display fields); prices are re-read from
+// the catalog on resume/checkout, never trusted from the hold. Holds expire.
+model HeldCart {
+  id            Int      @id @default(autoincrement())
+  name          String
+  customerName  String?
+  customerPhone String?
+  itemsJson     String
+  itemCount     Int      @default(0)
+  estimatedTotal Float   @default(0)
+  note          String?
+  status        String   @default("HELD") // HELD|RESUMED|DISCARDED
+  expiresAt     DateTime
+  createdById   Int?
+  createdByName String?
+  resumedById   Int?
+  resumedByName String?
+  resumedAt     DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([status, expiresAt])
+  @@index([createdById, status])
+}
+
+// Append-only audit trail for sensitive actions (SEC-003): who did what,
+// when, against which record. Written best-effort by lib/audit.js — a failed
+// audit write never blocks the sale/action it describes. Snapshot fields
+// (userName/userRole) survive the user being renamed or disabled. detail is
+// a small JSON string; secrets/passwords are stripped before it is stored.
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  userId     Int?
+  userName   String?
+  userRole   String?
+  action     String // e.g. "user.create", "return.create", "invoice.cancel", "backup.create"
+  entity     String? // e.g. "User", "Invoice", "Product"
+  entityId   String?
+  detail     String? // JSON, sanitized + truncated
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([action, createdAt])
+  @@index([userId, createdAt])
 }

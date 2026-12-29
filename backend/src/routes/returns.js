@@ -12,6 +12,8 @@ const { TENDER_METHODS } = require('../lib/nepalPayments');
 const { getSettings } = require('../lib/settings');
 const { assertExchangeValidity } = require('../lib/exchangeValidity');
 const { httpError } = require('../lib/http');
+const { audit } = require('../lib/audit');
+const { recordMovement } = require('../lib/stockMovements');
 const router = express.Router();
 router.use(requireAuth, requirePerm('returns'));
 
@@ -133,14 +135,29 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
           await tx.serialUnit.update({ where: { id: u.id }, data: { status: 'RETURNED' } });
           await tx.serialEvent.create({ data: { serialId: u.id, type: 'RETURNED', invoiceId: invoice.id, note: `Return #${created.id}` } });
         }
+        const beforeProduct = await tx.product.findUnique({ where: { id: l.invoiceItem.productId }, select: { name: true, stock: true } });
         await tx.product.update({
           where: { id: l.invoiceItem.productId },
           data: { stock: { increment: l.quantity } },
         });
+        let beforeVariantStock = null;
         if (l.invoiceItem.variantId) {
+          const bv = await tx.productVariant.findUnique({ where: { id: l.invoiceItem.variantId }, select: { stock: true } });
+          beforeVariantStock = bv?.stock ?? null;
           await tx.productVariant.update({
             where: { id: l.invoiceItem.variantId },
             data: { stock: { increment: l.quantity } },
+          });
+        }
+        if (beforeProduct) {
+          await recordMovement(tx, {
+            productId: l.invoiceItem.productId, productName: beforeProduct.name,
+            variantId: l.invoiceItem.variantId ?? null, variantLabel: l.invoiceItem.variantLabel ?? null,
+            type: 'RETURN', previousStock: beforeProduct.stock, newStock: beforeProduct.stock + l.quantity,
+            previousVariantStock: beforeVariantStock,
+            newVariantStock: beforeVariantStock == null ? null : beforeVariantStock + l.quantity,
+            reason: 'Return restock', referenceType: 'RETURN', referenceId: created.id,
+            referenceLabel: invoice.invoiceNumber, user: req.user,
           });
         }
       }
@@ -163,6 +180,12 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
         .catch((err) => console.error('post-return stock webhook lookup failed', err));
     }
 
+    audit(req, 'return.create', 'Return', result.created.id, {
+      invoiceId: body.invoiceId,
+      totalRefund: result.created.totalRefund,
+      refundMethod: body.refundMethod,
+      exchangeOverride: Boolean(body.exchangeOverride),
+    });
     res.status(201).json(result.created);
   } catch (err) {
     const status = err.status || 500;

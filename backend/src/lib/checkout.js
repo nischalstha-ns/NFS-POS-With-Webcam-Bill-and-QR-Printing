@@ -17,6 +17,8 @@ const { TENDER_METHODS, assertNepalMethodsEnabled } = require('./nepalPayments')
 const { httpError } = require('./http');
 const { assertExchangeValidity } = require('./exchangeValidity');
 const { billingMode, allocateBillNumber, isValidNepalPan } = require('./nepalBilling');
+const { recordMovement } = require('./stockMovements');
+const { creditLimitBreach, creditLimitError, resolveDueDate } = require('./credit');
 const checkoutSchema = z
   .object({
     customerName: z.string().trim().max(200).optional().or(z.literal('')),
@@ -85,6 +87,9 @@ const checkoutSchema = z
     exchangeOverride: z.boolean().default(false),
     // Existing store credit the customer spends on this bill.
     creditApplied: z.number().min(0).default(0),
+    // Optional explicit due date for the udharo part of this bill; default
+    // is the customer's creditDueDays (else 30 days) from today.
+    dueDate: z.string().trim().max(40).optional(),
     // Idempotency key for API/webhook bills — the same ref never bills twice.
     externalRef: z.string().trim().min(1).max(120).optional(),
     customerGstin: z.string().trim().toUpperCase().regex(/^[0-9A-Z]{15}$/, 'GSTIN must be 15 characters').optional().or(z.literal('')),
@@ -97,6 +102,12 @@ const checkoutSchema = z
     // Card terminal: id of a payment the reader reports as completed. The
     // server re-verifies it with the provider before trusting it.
     terminalPaymentId: z.string().trim().max(100).optional(),
+  })
+  .refine((d) => d.discountType !== 'percent' || d.discountValue <= 100, {
+    message: 'Percent discount cannot exceed 100%',
+  })
+  .refine((d) => d.items.every((i) => i.discountType !== 'percent' || i.discountValue <= 100), {
+    message: 'Percent discount cannot exceed 100%',
   })
   .refine((d) => d.items.length > 0 || d.returns.length > 0 || d.duePaid > 0, {
     message: 'Add an item to sell, a return, or a previous due to collect',
@@ -437,18 +448,96 @@ async function persistReturns(tx, { returnRecords, refundValue, refundMode, invo
   }
 }
 
-// Returned units go back on the shelf; sold units come off it.
-async function moveStock(tx, { sold, restock, restockVariants }) {
-  for (const [productId, qty] of restock) {
-    await tx.product.update({ where: { id: productId }, data: { stock: { increment: qty } } });
-  }
+// Returned units go back on the shelf; sold units come off it. Each change
+// leaves a StockMovement row (INV-002) with previous/new levels; sold lines
+// are aggregated per product/variant so previous/new are unambiguous.
+async function moveStock(tx, { sold, restock, restockVariants, invoiceId, invoiceNumber, user }) {
+  const ref = { referenceType: 'INVOICE', referenceId: invoiceId ?? null, referenceLabel: invoiceNumber ?? null, user };
+  // Variant restocks first (their product totals are part of `restock`).
+  const variantBefore = new Map();
   for (const [variantId, qty] of restockVariants || []) {
+    const before = await tx.productVariant.findUnique({ where: { id: variantId } });
+    if (before) variantBefore.set(variantId, { stock: before.stock, productId: before.productId, label: variantLabel(before) });
     await tx.productVariant.update({ where: { id: variantId }, data: { stock: { increment: qty } } });
   }
+  for (const [productId, qty] of restock) {
+    const before = await tx.product.findUnique({ where: { id: productId }, select: { name: true, stock: true } });
+    await tx.product.update({ where: { id: productId }, data: { stock: { increment: qty } } });
+    if (before) {
+      const variantsHere = [...(restockVariants || [])].filter(([vid]) => variantBefore.get(vid)?.productId === productId);
+      if (variantsHere.length === 0) {
+        await recordMovement(tx, {
+          productId, productName: before.name, type: 'RETURN',
+          previousStock: before.stock, newStock: before.stock + qty,
+          reason: 'Return/exchange restock', ...ref,
+        });
+      } else {
+        let running = before.stock;
+        for (const [variantId, vQty] of variantsHere) {
+          const info = variantBefore.get(variantId);
+          await recordMovement(tx, {
+            productId, productName: before.name, variantId, variantLabel: info.label, type: 'RETURN',
+            previousStock: running, newStock: running + vQty,
+            previousVariantStock: info.stock, newVariantStock: info.stock + vQty,
+            reason: 'Return/exchange restock', ...ref,
+          });
+          running += vQty;
+        }
+        const plainQty = qty - variantsHere.reduce((sum, [, vQty]) => sum + vQty, 0);
+        if (plainQty > 0) {
+          await recordMovement(tx, {
+            productId, productName: before.name, type: 'RETURN',
+            previousStock: running, newStock: running + plainQty,
+            reason: 'Return/exchange restock', ...ref,
+          });
+        }
+      }
+    }
+  }
+  const soldByProduct = new Map();
+  const soldByVariant = new Map();
   for (const item of sold) {
-    await tx.product.update({ where: { id: item.productId }, data: { stock: { decrement: item.quantity } } });
-    if (item.variantId) {
-      await tx.productVariant.update({ where: { id: item.variantId }, data: { stock: { decrement: item.quantity } } });
+    soldByProduct.set(item.productId, (soldByProduct.get(item.productId) || 0) + item.quantity);
+    if (item.variantId) soldByVariant.set(item.variantId, (soldByVariant.get(item.variantId) || 0) + item.quantity);
+  }
+  const variantInfo = new Map();
+  for (const [variantId, qty] of soldByVariant) {
+    const before = await tx.productVariant.findUnique({ where: { id: variantId } });
+    if (before) variantInfo.set(variantId, { before: before.stock, productId: before.productId, label: variantLabel(before) });
+    await tx.productVariant.update({ where: { id: variantId }, data: { stock: { decrement: qty } } });
+  }
+  for (const [productId, qty] of soldByProduct) {
+    const before = await tx.product.findUnique({ where: { id: productId }, select: { name: true, stock: true } });
+    await tx.product.update({ where: { id: productId }, data: { stock: { decrement: qty } } });
+    if (before) {
+      const variantsHere = [...soldByVariant.entries()].filter(([vid]) => variantInfo.get(vid)?.productId === productId);
+      if (variantsHere.length === 0) {
+        await recordMovement(tx, {
+          productId, productName: before.name, type: 'SALE',
+          previousStock: before.stock, newStock: before.stock - qty,
+          reason: 'Sale', ...ref,
+        });
+      } else {
+        // One row per variant, product previous/new running sequentially.
+        let running = before.stock;
+        for (const [variantId, vQty] of variantsHere) {
+          const info = variantInfo.get(variantId);
+          await recordMovement(tx, {
+            productId, productName: before.name, variantId, variantLabel: info.label, type: 'SALE',
+            previousStock: running, newStock: running - vQty,
+            previousVariantStock: info.before, newVariantStock: info.before - vQty,
+            reason: 'Sale', ...ref,
+          });
+          running -= vQty;
+        }
+        const plainQty = qty - variantsHere.reduce((sum, [, vQty]) => sum + vQty, 0);
+        if (plainQty > 0) {
+          await recordMovement(tx, {
+            productId, productName: before.name, type: 'SALE',
+            previousStock: running, newStock: running - plainQty, reason: 'Sale', ...ref,
+          });
+        }
+      }
     }
   }
 }
@@ -646,6 +735,17 @@ async function performCheckoutOnce(body, ctx = {}) {
           { status: 400 }
         );
       }
+      // Credit limit (CREDIT-001): enforced server-side on every udharo
+      // sale, POS and API alike. Admins are bound too — raise the limit
+      // on the customer instead of overriding at the till.
+      if (dueAmount > 0 && customer) {
+        const newTotalDue = round2(customer.totalDue + dueAmount - previousDuePaid);
+        const breach = creditLimitBreach(customer, customer.totalDue, newTotalDue);
+        if (breach) throw creditLimitError(customer, breach);
+      }
+      const dueDate = dueAmount > 0 && customer
+        ? resolveDueDate({ explicit: body.dueDate, customer })
+        : null;
 
       const openShift = ctx.user ? await tx.shift.findFirst({ where: { userId: ctx.user.id, closedAt: null }, select: { id: true } }) : null;
       const { invoiceNumber, fiscalYear, billSeq } = await nextInvoiceNumber(tx, settings);
@@ -676,6 +776,7 @@ async function performCheckoutOnce(body, ctx = {}) {
           amountPaid,
           changeDue,
           dueAmount,
+          dueDate,
           previousDuePaid,
           returnValue,
           creditApplied,
@@ -708,12 +809,12 @@ async function performCheckoutOnce(body, ctx = {}) {
 
       if (previousDuePaid > 0) {
         await tx.customerDuePayment.create({
-          data: { customerId: customer.id, amount: previousDuePaid, note: `Bill ${invoiceNumber}` },
+          data: { customerId: customer.id, amount: previousDuePaid, note: `Bill ${invoiceNumber}`, createdById: ctx.user?.id ?? null, createdByName: ctx.user?.name ?? ctx.cashierName ?? null },
         });
       }
 
       await persistReturns(tx, { returnRecords, refundValue, refundMode, invoiceNumber, settings });
-      await moveStock(tx, { sold: body.items, restock, restockVariants });
+      await moveStock(tx, { sold: body.items, restock, restockVariants, invoiceId: created.id, invoiceNumber, user: ctx.user || null });
 
       if (customer) {
         await updateCustomerBalances(tx, { customer, computed, dueAmount, previousDuePaid, refundMode, refundValue, creditApplied });

@@ -17,6 +17,7 @@ const { round2, effectivePrice } = require('./pricing');
 const { r3 } = require('./qty');
 const { performCheckout, checkoutSchema } = require('./checkout');
 const { notifyEvent, notifyStockChange } = require('./webhooks');
+const { recordMovement } = require('./stockMovements');
 
 const { getSettings } = require('./settings');
 const { lacksStock, quantityByProduct } = require('./stock');
@@ -180,6 +181,12 @@ async function handOverWithoutBill(o) {
         throw httpError(`Not enough stock for "${p.name}" to hand over (have ${p.stock})`, 409);
       }
       const after = await tx.product.update({ where: { id: p.id }, data: { stock: { decrement: it.quantity } } });
+      await recordMovement(tx, {
+        productId: p.id, productName: p.name, type: 'ORDER',
+        previousStock: p.stock, newStock: after.stock,
+        reason: 'Online order handed over (paid online, no POS bill)',
+        referenceType: 'ORDER', referenceId: id, referenceLabel: o.pickupCode ?? null,
+      });
       if (after.sku) changed.push({ sku: after.sku, stock: after.stock });
     }
     return tx.order.findUnique({ where: { id }, include: { items: true } });

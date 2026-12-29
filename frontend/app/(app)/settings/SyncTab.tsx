@@ -11,6 +11,7 @@ import { usePasswordConfirm } from "@/components/PasswordConfirm";
 import { useTranslation } from "@/components/I18nProvider";
 import { api, describeApiError } from "@/lib/api";
 import { queryKeys } from "@/lib/queryKeys";
+import { OfflinePanel } from "./OfflinePanel";
 
 interface Cfg { role: "none" | "branch" | "hub"; hubUrl: string; branchCode: string; secretSet: boolean; lastSyncAt: string | null }
 
@@ -41,6 +42,7 @@ export function SyncTab() {
   const set = (patch: Partial<typeof cur>) => setF({ ...cur, ...patch });
 
   return (
+    <>
     <Card className="max-w-2xl p-6">
       <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       <h2 className="text-base font-semibold">{t("settings.sync.title")}</h2>
@@ -61,5 +63,7 @@ export function SyncTab() {
       </div>
       </form>
     </Card>
+    <OfflinePanel />
+    </>
   );
 }

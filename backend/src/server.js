@@ -1,3 +1,7 @@
+// A staged backup restore (Settings > Sync & backup) applies here, before
+// Prisma opens the database — replacing a live SQLite file would corrupt it.
+require('./lib/offline').applyStagedRestore();
+
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -40,6 +44,9 @@ const { startScheduler } = require('./lib/scheduler');
 const { startSubmitter } = require('./lib/verifactu/service');
 const verifactuRoutes = require('./routes/verifactu');
 const { requireApiKey } = require('./middleware/apiKeyAuth');
+const { auditMutations } = require('./lib/audit');
+const auditRoutes = require('./routes/audit');
+const offlineRoutes = require('./routes/offline');
 const { handleMcp } = require('./mcp/http');
 
 const app = express();
@@ -99,6 +106,9 @@ app.get('/api/health', (req, res) =>
   res.json({ status: 'ok', version: require('../package.json').version, ...(process.env.NODEDR_INSTANCE_NONCE ? { instance: process.env.NODEDR_INSTANCE_NONCE } : {}) })
 );
 
+// Attribute sensitive mutations centrally (SEC-003); explicit audit()
+// calls in routes cover refunds/cancels/users/backup with richer detail.
+app.use(auditMutations);
 app.use('/api/auth', authRoutes);
 app.use('/api/settings', settingsRoutes);
 app.use('/api/update', updateRoutes);
@@ -116,6 +126,8 @@ app.use('/api/public', publicRoutes);
 app.use('/api/shifts', shiftRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/audit', auditRoutes);
+app.use('/api/offline', offlineRoutes);
 app.use('/api/email-reports', emailReportRoutes);
 app.use('/api/purchasing', purchasingRoutes);
 app.use('/api/expenses', expenseRoutes);

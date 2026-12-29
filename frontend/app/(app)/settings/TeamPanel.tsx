@@ -15,6 +15,8 @@ import { roleLabel } from "@/lib/enumLabels";
 import type { TranslationKey } from "@/lib/i18n";
 import type { AuthUser, Permission, Role } from "@/lib/types";
 import { useRovingNavigation } from "@/hooks/useKeyboard";
+import { AuditLogPanel } from "./AuditLogPanel";
+import { isAdmin } from "@/lib/perm";
 
 const PERMS: { key: Permission; label: TranslationKey; hint: TranslationKey | "" }[] = [
   { key: "discount", label: "team.perm.discount", hint: "team.perm.discountHint" },
@@ -59,17 +61,18 @@ export function TeamPanel() {
                 </div>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                <Badge tone={u.role === "admin" ? "brand" : u.role === "franchisor" ? "warn" : "neutral"}>{roleLabel(t, u.role)}</Badge>
+                <Badge tone={u.role === "admin" ? "brand" : u.role === "manager" ? "good" : u.role === "franchisor" ? "warn" : "neutral"}>{roleLabel(t, u.role)}</Badge>
                 {!u.active && <Badge tone="bad">{t("team.badgeDisabled")}</Badge>}
                 {u.role === "cashier" && u.permissions.length === 0 && <Badge>{t("team.badgeSellOnly")}</Badge>}
-                {u.role === "cashier" && u.maxDiscountPercent != null && <Badge tone="warn">{t("team.badgeDiscount", { percent: u.maxDiscountPercent })}</Badge>}
+                {(u.role === "cashier" || u.role === "manager") && u.maxDiscountPercent != null && <Badge tone="warn">{t("team.badgeDiscount", { percent: u.maxDiscountPercent })}</Badge>}
               </div>
-              <p className="mt-auto text-xs text-foreground-muted">{u.role === "admin" ? t("team.fullAccess") : u.role === "franchisor" ? t("team.franchisorAccess") : t(u.permissions.length === 1 ? "team.extraPermissionOne" : "team.extraPermissionMany", { count: u.permissions.length })}</p>
+              <p className="mt-auto text-xs text-foreground-muted">{u.role === "admin" ? t("team.fullAccess") : u.role === "manager" ? t("team.managerAccess" as TranslationKey) : u.role === "franchisor" ? t("team.franchisorAccess") : t(u.permissions.length === 1 ? "team.extraPermissionOne" : "team.extraPermissionMany", { count: u.permissions.length })}</p>
             </button>
           </li>
         ))}
       </ul>
       {!isLoading && !isError && users.length === 0 && <EmptyState title={t("team.empty")} />}
+      {isAdmin(me) && <AuditLogPanel />}
       {open && <MemberDrawer user={open === "new" ? null : open} isSelf={open !== "new" && open.id === me?.id} onClose={() => setOpen(null)} />}
     </div>
   );
@@ -118,10 +121,18 @@ function MemberDrawer({ user, isSelf, onClose }: { user: AuthUser | null; isSelf
         <label className="flex flex-col gap-1.5 text-sm font-medium">{t("team.roleLabel")}
           <select value={role} disabled={isSelf} onChange={(e) => setRole(e.target.value as Role)} className="rounded-lg border border-border bg-surface px-3 py-2.5 text-sm">
             <option value="cashier">{t("team.roleCashier")}</option>
+            <option value="manager">{t("team.roleManager" as TranslationKey)}</option>
             <option value="admin">{t("team.roleAdmin")}</option>
             <option value="franchisor">{t("team.roleFranchisor")}</option>
           </select>
         </label>
+        {role === "manager" && (
+          <fieldset className="flex flex-col gap-2.5 rounded-xl border border-border p-4">
+            <legend className="px-1 text-sm font-semibold">{t("team.permissions")}</legend>
+            <p className="text-sm text-foreground-muted">{t("team.managerAccess" as TranslationKey)}</p>
+            <Field label={t("team.discountLimit")} type="number" min={0} max={100} step="0.5" value={cap} onChange={(e) => setCap(e.target.value)} />
+          </fieldset>
+        )}
         {role === "cashier" && (
           <fieldset className="flex flex-col gap-2.5 rounded-xl border border-border p-4">
             <legend className="px-1 text-sm font-semibold">{t("team.permissions")}</legend>

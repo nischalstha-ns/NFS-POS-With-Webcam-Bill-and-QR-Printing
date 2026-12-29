@@ -6,7 +6,11 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ReceiptActions } from "@/components/ReceiptActions";
 import { ShareActions } from "@/components/pos/ShareActions";
-import { useInvoices, useInvoice } from "@/hooks/useInvoices";
+import { useInvoice } from "@/hooks/useInvoices";
+import { useQuery } from "@tanstack/react-query";
+import { tx } from "@/lib/advanced";
+import { emptySalesFilters, salesFilterQuery, type SalesFilterState } from "@/lib/salesFilters";
+import type { Invoice } from "@/lib/types";
 import { useCreateReturn, useReturnsForInvoice } from "@/hooks/useReturns";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { usePasswordConfirm } from "@/components/PasswordConfirm";
@@ -21,9 +25,20 @@ import type { RefundMethod } from "@/lib/types";
 import { focusFirstKeyboardRow, useFocusTrap, useRovingNavigation } from "@/hooks/useKeyboard";
 
 export default function SalesPage() {
-  const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState<SalesFilterState>(emptySalesFilters);
+  const [showFilters, setShowFilters] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const { data: invoices, isLoading, isError, refetch } = useInvoices(search);
+  const salesQuery = useQuery({
+    queryKey: ["invoices", "filtered", filters],
+    queryFn: () =>
+      api.get<{ invoices: Invoice[]; total: number; totals: { totalAmount: number; dueAmount: number } }>(
+        `/invoices?${salesFilterQuery(filters)}`
+      ),
+  });
+  const invoices = salesQuery.data?.invoices;
+  const { isLoading, isError, refetch } = salesQuery;
+  const setFilter = (key: keyof SalesFilterState, value: string | boolean) =>
+    setFilters((prev) => ({ ...prev, [key]: value }));
   const { data: shop } = useShopSettings();
   const { t } = useTranslation();
   const sym = currencySymbolOf(shop);
@@ -41,14 +56,82 @@ export default function SalesPage() {
           <Search className="h-4 w-4 text-foreground/40" aria-hidden="true" />
           <input
             type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            value={filters.q}
+            onChange={(e) => setFilter("q", e.target.value)}
             placeholder={t("sales.searchPlaceholder")}
             aria-label={t("sales.searchAria")}
             onKeyDown={(e) => { if (e.key === "ArrowDown" && focusFirstKeyboardRow()) e.preventDefault(); }}
             className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
           />
         </div>
+
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <Button variant="secondary" onClick={() => setShowFilters((v) => !v)} aria-expanded={showFilters}>
+            {tx(t, "sales.filters", "Filters")}
+          </Button>
+          {salesQuery.data && (
+            <span className="text-sm text-foreground/60">
+              {tx(t, "sales.filterSummary", "{count} bill(s) · {total} · due {due}", {
+                count: salesQuery.data.total,
+                total: formatMoney(salesQuery.data.totals.totalAmount, sym),
+                due: formatMoney(salesQuery.data.totals.dueAmount, sym),
+              })}
+            </span>
+          )}
+        </div>
+        {showFilters && (
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+            {(
+              [
+                ["invoice", tx(t, "sales.filterInvoice", "Invoice no.")],
+                ["customer", tx(t, "sales.filterCustomer", "Customer / phone")],
+                ["cashier", tx(t, "sales.filterCashier", "Cashier")],
+                ["product", tx(t, "sales.filterProduct", "Product")],
+              ] as [keyof SalesFilterState, string][]
+            ).map(([key, label]) => (
+              <label key={key} className="flex flex-col gap-1 text-sm">
+                {label}
+                <input
+                  value={String(filters[key])}
+                  onChange={(e) => setFilter(key, e.target.value)}
+                  className="rounded-lg border border-border bg-surface px-3 py-2 text-sm"
+                />
+              </label>
+            ))}
+            <label className="flex flex-col gap-1 text-sm">
+              {tx(t, "sales.filterPayment", "Payment")}
+              <select value={filters.payment} onChange={(e) => setFilter("payment", e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm">
+                <option value="">{tx(t, "sales.filterAny", "Any")}</option>
+                {["CASH", "CARD", "ESEWA", "FONEPAY", "QR", "SPLIT"].map((m) => (
+                  <option key={m} value={m}>{paymentMethodLabel(t, m)}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              {tx(t, "sales.filterStatus", "Status")}
+              <select value={filters.status} onChange={(e) => setFilter("status", e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm">
+                <option value="">{tx(t, "sales.filterAny", "Any")}</option>
+                <option value="COMPLETED">{tx(t, "sales.filterCompleted", "Completed")}</option>
+                <option value="CANCELLED">{t("sales.cancelled")}</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              {tx(t, "sales.filterFrom", "From")}
+              <input type="date" value={filters.from} onChange={(e) => setFilter("from", e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" />
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              {tx(t, "sales.filterTo", "To")}
+              <input type="date" value={filters.to} onChange={(e) => setFilter("to", e.target.value)} className="rounded-lg border border-border bg-surface px-3 py-2 text-sm" />
+            </label>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={filters.dueOnly} onChange={(e) => setFilter("dueOnly", e.target.checked)} className="h-4 w-4 accent-brand" />
+              {tx(t, "sales.filterDueOnly", "Udharo (due) only")}
+            </label>
+            <Button variant="secondary" onClick={() => setFilters(emptySalesFilters)}>
+              {tx(t, "sales.filterClear", "Clear filters")}
+            </Button>
+          </div>
+        )}
 
         {isLoading ? (
           <p className="py-10 text-center text-sm text-foreground/50">{t("sales.loading")}</p>

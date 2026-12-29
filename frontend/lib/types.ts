@@ -1,4 +1,4 @@
-export type Role = "admin" | "cashier" | "franchisor";
+export type Role = "admin" | "manager" | "cashier" | "franchisor";
 
 export type Permission = "discount" | "returns" | "reports" | "inventory" | "customers" | "orders" | "purchasing";
 
@@ -93,6 +93,8 @@ export interface ProductVariant {
   barcode: string | null;
   sellingPrice: number | null; // null = product sellingPrice
   stock: number;
+  damagedStock?: number;
+  lowStockThreshold?: number | null;
 }
 
 export interface Product {
@@ -119,6 +121,8 @@ export interface Product {
   imageFile: string | null;
   warrantyMonths: number;
   reorderPoint: number;
+  lowStockThreshold?: number | null; // null = shop default
+  damagedStock?: number;
   supplierId: number | null;
   createdAt: string;
   updatedAt: string;
@@ -162,6 +166,8 @@ export interface Customer {
   gstin: string | null;
   panNumber?: string | null;
   address?: string | null;
+  creditLimit?: number | null; // null = unlimited, 0 = no credit
+  creditDueDays?: number | null;
   cardUid: string | null;
   createdAt: string;
 }
@@ -207,6 +213,7 @@ export interface Invoice {
   amountPaid: number;
   changeDue: number;
   dueAmount: number;
+  dueDate?: string | null;
   previousDuePaid: number;
   returnValue: number;
   creditApplied: number;
