@@ -34,7 +34,7 @@ router.use(requireAuth);
 // minus cash paid out as refunds, plus/minus manual pay-in / pay-out.
 async function shiftTotals(shift) {
   const invoices = await prisma.invoice.findMany({
-    where: { shiftId: shift.id },
+    where: { shiftId: shift.id, status: { not: 'CANCELLED' } },
     select: {
       id: true, paymentMethod: true, amountPaid: true, previousDuePaid: true,
       refundValue: true, refundMode: true, totalAmount: true,
@@ -127,7 +127,7 @@ router.get('/day-summary', async (req, res) => {
   const { start, end, date } = dayRange(typeof req.query.date === 'string' ? req.query.date : new Date());
   const [invoices, returns, expenseRows, duePayments, shifts, totals] = await Promise.all([
     prisma.invoice.findMany({
-      where: { createdAt: { gte: start, lt: end } },
+      where: { createdAt: { gte: start, lt: end }, status: { not: 'CANCELLED' } },
       select: {
         id: true, paymentMethod: true, amountPaid: true, previousDuePaid: true,
         refundValue: true, refundMode: true, totalAmount: true, dueAmount: true,

@@ -6,7 +6,7 @@
 //   authenticated by the ?key= link, not by a staff session.
 // - "/me/<token>" customer loyalty portal — the signed link is the
 //   credential.
-const PUBLIC_EXACT = ["/", "/display"];
+const PUBLIC_EXACT = ["/", "/display", "/mobile-scanner"];
 const PUBLIC_PREFIXES = ["/me/"];
 
 export function isPublicPath(pathname: string): boolean {

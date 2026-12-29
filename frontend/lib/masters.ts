@@ -116,11 +116,17 @@ export const GENERIC_PRODUCT_CATEGORIES = [
 // that algorithm is easy to get subtly wrong from memory and a false
 // "invalid" on a real GSTIN is worse than not checking it. Treat these as
 // advisory hints in the UI, not hard blockers.
-const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+// Nepal PAN is exactly 9 digits (the VAT number is the same PAN).
+const NEPAL_PAN_RE = /^[0-9]{9}$/;
+const INDIAN_PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 
 export function isValidPanFormat(pan: string): boolean {
-  return PAN_RE.test(pan.trim().toUpperCase());
+  return NEPAL_PAN_RE.test(pan.trim());
+}
+
+export function isValidIndianPanFormat(pan: string): boolean {
+  return INDIAN_PAN_RE.test(pan.trim().toUpperCase());
 }
 
 export function isValidGstinFormat(gstin: string): boolean {

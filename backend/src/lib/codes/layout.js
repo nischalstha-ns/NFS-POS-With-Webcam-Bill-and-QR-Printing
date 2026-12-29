@@ -21,7 +21,46 @@ const DEFAULT_LAYOUT = {
   rotation: 0, border: true, paddingMm: 2,
   show: { name: true, sku: true, nfs: true, barcodeText: true, price: true, variant: true, logo: false },
   header: '', footer: '', scale100: true,
+  // QR size: preset (small|medium|large|xlarge, default large — the old
+  // fixed 38%-of-width QR was too small to scan comfortably) plus an
+  // optional explicit size in mm (0 = use the preset). Persisted in the
+  // layout JSON, so templates and print jobs carry it.
+  qrSizePreset: 'large', qrSizeMm: 0,
 };
+
+const QR_PRESETS = {
+  small: { both: 0.3, qr: 0.5 },
+  medium: { both: 0.4, qr: 0.65 },
+  large: { both: 0.5, qr: 0.82 },
+  xlarge: { both: 0.6, qr: 0.95 },
+};
+const QR_GAP_MM = 1.5;
+
+// Resolve the printed QR size in mm for a label. `innerWmm`/`innerHmm` are
+// the label area inside padding; `codeHmm` is the height left for codes in
+// QR-only mode (after name/text). In both mode the QR takes a full-height
+// column on the right, capped so the barcode keeps a scannable width.
+function resolveQrSizeMm({ layout, mode, innerWmm, innerHmm, codeHmm }) {
+  const preset = QR_PRESETS[layout?.qrSizePreset] || QR_PRESETS.large;
+  const explicit = Number(layout?.qrSizeMm) > 0 ? Number(layout.qrSizeMm) : 0;
+  if (mode === 'both') {
+    const minBarcodeMm = layout?.qrSizePreset === 'xlarge' ? 20 : 24;
+    const cap = Math.max(8, Math.min(innerHmm, innerWmm - minBarcodeMm - QR_GAP_MM));
+    const target = explicit || innerWmm * preset.both;
+    return Math.max(6, Math.min(target, cap));
+  }
+  const cap = Math.max(6, Math.min(codeHmm ?? innerHmm, innerWmm));
+  const target = explicit || innerWmm * preset.qr;
+  return Math.max(6, Math.min(target, cap));
+}
+
+// Estimated QR module (single cell) size in mm — below ~0.33mm most
+// phone cameras struggle. Modules estimate by payload length at EC M/Q.
+function qrModuleMm(sizeMm, payloadLength = 12) {
+  const table = [[14, 21], [26, 25], [42, 29], [62, 33], [84, 37], [106, 41], [122, 45], [152, 49]];
+  const modules = (table.find(([max]) => payloadLength <= max) || [0, 57])[1];
+  return sizeMm / (modules + 8); // + 4-module quiet zone each side
+}
 
 // Normalise + validate a layout object from the API/template. Throws an
 // Error with a user-facing message on impossible geometry.
@@ -54,6 +93,8 @@ function normalizeLayout(input = {}) {
     header: String(src.header || '').slice(0, 120),
     footer: String(src.footer || '').slice(0, 120),
     scale100: src.scale100 !== false,
+    qrSizePreset: QR_PRESETS[src.qrSizePreset] ? src.qrSizePreset : 'large',
+    qrSizeMm: num(src.qrSizeMm, 0, 0, 200),
   };
   if (src.show && typeof src.show === 'object') {
     for (const k of Object.keys(layout.show)) {
@@ -127,4 +168,4 @@ function computeLayout(input, totalLabels = 0) {
 
 const normalizeMode = (m, fallback = 'both') => (MODES.includes(String(m || '').toLowerCase()) ? String(m).toLowerCase() : fallback);
 
-module.exports = { PAPER_MM, MODES, MAX_LABELS_PER_JOB, DEFAULT_LAYOUT, normalizeLayout, paperSizeMm, computeLayout, normalizeMode };
+module.exports = { PAPER_MM, MODES, MAX_LABELS_PER_JOB, DEFAULT_LAYOUT, QR_PRESETS, QR_GAP_MM, resolveQrSizeMm, qrModuleMm, normalizeLayout, paperSizeMm, computeLayout, normalizeMode };

@@ -7,12 +7,14 @@ const { paymentMethodLabel } = require('./nepalPayments');
 
 const { formatMoney, esc } = require('./format');
 const { usesSpanishInvoices } = require('./region');
+const { billView } = require('./nepalBilling');
 // Builds a standalone, self-printing HTML receipt. Loaded into a hidden
 // same-page iframe (see frontend/lib/print.ts) rather than a new tab, it
 // calls window.print() on load — the browser's own print dialog lets the
 // user pick any printer (thermal, laser, PDF virtual printer, whatever the
 // OS/CUPS has configured) instead of us talking to a USB device directly.
-function buildReceiptHtml({ shop, invoice }) {
+function buildReceiptHtml({ shop, invoice, copy = false }) {
+  const bill = billView(shop, invoice, { copy });
   const es = usesSpanishInvoices(shop); // Spain: IVA wording and the NIF instead of India's GST
   const sym = shop.currencySymbol || 'Rs.';
   const money = (n) => formatMoney(sym, n);
@@ -21,16 +23,18 @@ function buildReceiptHtml({ shop, invoice }) {
 
   const itemRows = invoice.items
     .map(
-      (it) => `
+      (it, i) => `
         <tr>
-          <td>${esc(it.name)}${it.variantLabel ? `<div class="sub">${esc(it.variantLabel)}</div>` : ''}${
-            shop.gstEnabled && shop.showGst && it.taxRate > 0
-              ? `<div class="sub">${es ? 'IVA' : 'GST'} @ ${it.taxRate}%</div>`
-              : ''
-          }${(it.serials || []).map((s) => `<div class="sub">S/N ${esc(s.serial)}</div>`).join('')}</td>
+          <td>${bill.isNepal ? `${i + 1}. ` : ''}${esc(it.name)}${it.variantLabel ? `<div class="sub">${esc(it.variantLabel)}</div>` : ''}${
+            bill.isVat && it.taxRate > 0
+              ? `<div class="sub">VAT @ ${it.taxRate}%</div>`
+              : shop.gstEnabled && shop.showGst && it.taxRate > 0 && !bill.isNepal
+                ? `<div class="sub">${es ? 'IVA' : 'GST'} @ ${it.taxRate}%</div>`
+                : ''
+          }${bill.isNepal && (it.hsCode || it.product?.hsn) ? `<div class="sub">HS ${esc(it.hsCode || it.product.hsn)}</div>` : ''}${(it.serials || []).map((s) => `<div class="sub">S/N ${esc(s.serial)}</div>`).join('')}</td>
           <td class="num">${it.quantity}${it.unit ? ` ${esc(it.unit)}` : ''}</td>
           <td class="num">${money(it.price)}</td>
-          <td class="num">${money(it.price * it.quantity)}</td>
+          <td class="num">${money(bill.isNepal ? it.total : it.price * it.quantity)}</td>
         </tr>`
     )
     .join('');
@@ -41,7 +45,13 @@ function buildReceiptHtml({ shop, invoice }) {
     const label = invoice.discountType === 'percent' ? `Discount (${invoice.discountValue}%)` : 'Discount';
     totalRows.push([label, `- ${money(invoice.discountAmount)}`]);
   }
-  if (shop.gstEnabled && invoice.taxAmount > 0) {
+  if (bill.isVat) {
+    // Nepal tax invoice: discount first, then taxable value and the VAT
+    // amount shown separately. Prices are VAT-inclusive, so taxable =
+    // total - VAT portion (VAT is inside the total, never added on top).
+    totalRows.push(['Taxable Amount', money(bill.taxableAmount)]);
+    totalRows.push([`VAT ${bill.vatRate}%`, money(bill.vatAmount)]);
+  } else if (shop.gstEnabled && invoice.taxAmount > 0 && !bill.isNepal) {
     // Prices are MRP — GST-inclusive by law — so these are a breakup of
     // tax already inside the total above, not additional charges. Labelled
     // "(incl.)" so the receipt doesn't read as if they should be added.
@@ -61,7 +71,7 @@ function buildReceiptHtml({ shop, invoice }) {
 
   // With returns/credit, the customer pays (or is refunded) the net, not the
   // raw sale total. Decide the bold bottom line accordingly.
-  const payable = Math.max(0, Math.round((invoice.totalAmount - invoice.returnValue - invoice.creditApplied) * 100) / 100);
+  const payable = Math.max(0, Math.round((invoice.totalAmount - (invoice.returnValue || 0) - (invoice.creditApplied || 0)) * 100) / 100);
   const hasRefund = invoice.refundValue > 0;
   // On a refund-outcome bill, an old due cleared out of that refund is part
   // of the same netting story (Returns → Old Due Cleared → REFUND), so it
@@ -148,13 +158,23 @@ function buildReceiptHtml({ shop, invoice }) {
       ${esc(shop.address1)}${shop.address2 ? `, ${esc(shop.address2)}` : ''}<br>
       ${[shop.city, shop.state].filter(Boolean).map(esc).join(', ')}
       ${shop.phone ? `<br>Ph: ${esc(shop.phone)}` : ''}
-      ${es && shop.vfNif ? `<br>NIF: ${esc(shop.vfNif)}` : shop.gstEnabled && shop.gstNumber ? `<br>GSTIN: ${esc(shop.gstNumber)}` : ''}
+      ${es && shop.vfNif ? `<br>NIF: ${esc(shop.vfNif)}` : bill.isNepal && bill.sellerPan ? `<br>${esc(bill.sellerPanLabel)}: ${esc(bill.sellerPan)}` : shop.gstEnabled && shop.gstNumber ? `<br>GSTIN: ${esc(shop.gstNumber)}` : ''}
     </p>
+    ${bill.isNepal ? `<p class="center" style="font-weight:700;font-size:13px">${esc(bill.titleEn)} / ${esc(bill.titleNe)}</p>` : ''}
+    ${bill.cancelled ? `<p class="center" style="font-weight:700;font-size:14px;border:2px solid #111;padding:2px">CANCELLED${invoice.cancelReason ? ` — ${esc(invoice.cancelReason)}` : ''}</p>` : ''}
+    ${bill.copy ? `<p class="center" style="font-weight:700">COPY OF ORIGINAL</p>` : ''}
     <hr class="rule">
     <p class="muted">
-      ${esc(dateStr)}<br>
+      ${
+        bill.isNepal
+          ? `Bill No: ${esc(invoice.invoiceNumber)}<br>
+      Date: ${bill.bsDate ? `${esc(bill.bsDate)} BS · ` : ''}${esc(bill.adDate)} AD · ${esc(bill.time)}<br>
+      Buyer: ${esc(bill.buyerName)}${invoice.customerPhone ? ` · ${esc(invoice.customerPhone)}` : ''}${bill.buyerAddress ? `<br>Address: ${esc(bill.buyerAddress)}` : ''}${bill.buyerPan ? `<br>Buyer PAN: ${esc(bill.buyerPan)}` : ''}<br>
+      Payment: ${esc(paymentMethodLabel(invoice.paymentMethod))}${invoice.cashierName ? ` · Issued by: ${esc(invoice.cashierName)}` : ''}`
+          : `${esc(dateStr)}<br>
       Bill: #${esc(invoice.invoiceNumber)}<br>
-      Cust: ${esc(invoice.customerName || 'Walk-in Customer')}${invoice.customerPhone ? ` · ${esc(invoice.customerPhone)}` : ''}
+      Cust: ${esc(invoice.customerName || 'Walk-in Customer')}${invoice.customerPhone ? ` · ${esc(invoice.customerPhone)}` : ''}`
+      }
     </p>
     <hr class="rule">
     <table>
@@ -192,6 +212,14 @@ function buildReceiptHtml({ shop, invoice }) {
     ${
       invoice.verifactu
         ? `<hr class="rule"><div class="vf"><strong>Factura simplificada ${esc(invoice.verifactu.invoiceNumber)}</strong><div>${esc(invoice.verifactu.heading)}</div>${qrSvg(invoice.verifactu.url, '35mm')}<div>${esc(invoice.verifactu.legend)}</div><strong>${esc(invoice.verifactu.short)}</strong></div>`
+        : ''
+    }
+    ${
+      bill.isNepal
+        ? `<hr class="rule">
+    <p class="muted">In words: Rupees ${esc(bill.wordsEn)}<br>अक्षरमा: रुपैयाँ ${esc(bill.wordsNe)}</p>
+    ${shop.exchangeValidityDays > 0 ? `<p class="muted">Exchange within ${shop.exchangeValidityDays} days with this bill.</p>` : ''}
+    <p class="muted" style="margin-top:14px">Signature: ______________________${shop.signatoryName ? `<br>${esc(shop.signatoryName)}` : ''}</p>`
         : ''
     }
     <hr class="rule">

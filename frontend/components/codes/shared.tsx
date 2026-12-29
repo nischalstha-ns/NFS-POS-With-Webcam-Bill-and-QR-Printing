@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { ApiError } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18n";
-import { mmToInch, inchToMm, round2, type PrintLayout, type PrintMode, type SelectedProduct } from "./logic";
+import { mmToInch, inchToMm, round2, estimateQrMm, type PrintLayout, type PrintMode, type SelectedProduct } from "./logic";
 
 // ------------------------------------------------------------ blob downloads
 // lib/api.ts parses JSON only, so PDF/CSV downloads use fetch directly with
@@ -272,15 +272,38 @@ export function BarcodePreview({ value, className }: { value: string; className?
   return <canvas ref={ref} className={clsx("max-w-full bg-white", className)} role="img" aria-label={value} />;
 }
 
-export function QrPreview({ value, className }: { value: string; className?: string }) {
+export function QrPreview({
+  value,
+  className,
+  sizePx,
+}: {
+  value: string;
+  className?: string;
+  sizePx?: number;
+}) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas || !value) return;
-    QRCode.toCanvas(canvas, value, { width: 160, margin: 1 }).catch(() => undefined);
+    // 4-module quiet zone, pure black on white, EC Q for short payloads —
+    // same as the PDF label engine so preview == print.
+    QRCode.toCanvas(canvas, value, {
+      width: 320,
+      margin: 4,
+      errorCorrectionLevel: value.length <= 80 ? "Q" : "M",
+      color: { dark: "#000000", light: "#ffffff" },
+    }).catch(() => undefined);
   }, [value]);
   if (!value) return <span className="text-foreground-muted">—</span>;
-  return <canvas ref={ref} className={clsx("bg-white", className)} role="img" aria-label={value} />;
+  return (
+    <canvas
+      ref={ref}
+      className={clsx("bg-white", className)}
+      style={sizePx ? { width: sizePx, height: sizePx } : undefined}
+      role="img"
+      aria-label={value}
+    />
+  );
 }
 
 /**
@@ -304,12 +327,39 @@ export function LabelArt({
   const show = layout.show;
   const barcodeValue = item.barcode || item.nfsCode || "";
   const showBarcode = (mode === "barcode" || mode === "both" || mode === "full") && item.barcodeOn && !!barcodeValue;
-  const showQr = (mode === "qr" || mode === "both" || mode === "full") && item.qrOn && !!(qrValue || item.nfsCode || item.barcode);
+  const qrVal = qrValue || item.nfsCode || item.barcode || "";
+  const showQr = (mode === "qr" || mode === "both" || mode === "full") && item.qrOn && !!qrVal;
   const w = layout.labelWidthMm * scale;
   const h = layout.labelHeightMm * scale;
   const pad = Math.max(1, layout.paddingMm * scale);
   const font = Math.max(5, Math.min(13, h * 0.11));
   const small = Math.max(4.5, font * 0.82);
+  // Printed QR size from the same formula as the PDF engine.
+  const qrPx = estimateQrMm(layout, mode) * scale;
+  const nameLine = show.name && item.name ? (
+    <div className="w-full truncate" style={{ fontSize: font, fontWeight: 600 }}>{item.name}</div>
+  ) : null;
+  const skuLine = (show.sku && item.sku) || (show.variant && item.variant) ? (
+    <div className="w-full truncate" style={{ fontSize: small }}>
+      {[show.sku ? item.sku : null, show.variant ? item.variant : null].filter(Boolean).join(" · ")}
+    </div>
+  ) : null;
+  const nfsPrice = (
+    <div className="flex w-full items-center justify-center gap-2">
+      {show.nfs && item.nfsCode && (
+        <span className="font-mono" style={{ fontSize: font, fontWeight: 700 }}>{item.nfsCode}</span>
+      )}
+      {show.price && item.price != null && <span style={{ fontSize: font, fontWeight: 600 }}>{item.price}</span>}
+    </div>
+  );
+  const barcodeBlock = showBarcode ? (
+    <>
+      <BarcodePreview value={barcodeValue} className="min-h-0 w-full flex-1 object-contain" />
+      {show.barcodeText && (
+        <div className="font-mono" style={{ fontSize: small }}>{barcodeValue}</div>
+      )}
+    </>
+  ) : null;
   return (
     <div
       className="flex flex-col items-center justify-center overflow-hidden bg-white text-center text-black"
@@ -327,33 +377,37 @@ export function LabelArt({
         // eslint-disable-next-line @next/next/no-img-element
         <img src="/logo.png" alt="" style={{ height: h * 0.18, objectFit: "contain" }} />
       )}
-      {show.name && item.name && (
-        <div className="w-full truncate" style={{ fontSize: font, fontWeight: 600 }}>
-          {item.name}
+      {showQr && showBarcode ? (
+        // Both: QR gets a full-height right column (big, scannable);
+        // name/barcode/text stack in the left column. Mirrors PDF labels.
+        <div className="flex min-h-0 w-full flex-1 items-stretch" style={{ gap: 1.5 * scale }}>
+          <div className="flex min-w-0 flex-1 flex-col items-center justify-center">
+            {nameLine}
+            {barcodeBlock}
+            {nfsPrice}
+            {skuLine}
+          </div>
+          <div className="flex shrink-0 items-center">
+            <QrPreview value={qrVal} sizePx={qrPx} />
+          </div>
         </div>
+      ) : showQr ? (
+        <>
+          {nameLine}
+          <div className="flex min-h-0 flex-1 items-center justify-center">
+            <QrPreview value={qrVal} sizePx={qrPx} />
+          </div>
+          {nfsPrice}
+          {skuLine}
+        </>
+      ) : (
+        <>
+          {nameLine}
+          {skuLine}
+          <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center">{barcodeBlock}</div>
+          {nfsPrice}
+        </>
       )}
-      {(show.sku && item.sku) || (show.variant && item.variant) ? (
-        <div className="w-full truncate" style={{ fontSize: small }}>
-          {[show.sku ? item.sku : null, show.variant ? item.variant : null].filter(Boolean).join(" · ")}
-        </div>
-      ) : null}
-      <div className="flex min-h-0 w-full flex-1 items-center justify-center gap-1">
-        {showBarcode && <BarcodePreview value={barcodeValue} className="max-h-full min-w-0 flex-1 object-contain" />}
-        {showQr && <QrPreview value={qrValue || item.nfsCode || item.barcode || ""} className="max-h-full shrink-0" />}
-      </div>
-      {show.barcodeText && showBarcode && (
-        <div className="font-mono" style={{ fontSize: small }}>
-          {barcodeValue}
-        </div>
-      )}
-      <div className="flex w-full items-center justify-center gap-2">
-        {show.nfs && item.nfsCode && (
-          <span className="font-mono" style={{ fontSize: font, fontWeight: 700 }}>
-            {item.nfsCode}
-          </span>
-        )}
-        {show.price && item.price != null && <span style={{ fontSize: font, fontWeight: 600 }}>{item.price}</span>}
-      </div>
       {layout.footer && <div style={{ fontSize: small }}>{layout.footer}</div>}
     </div>
   );

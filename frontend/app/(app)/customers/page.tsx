@@ -30,7 +30,7 @@ import {
   type CustomerWithAddress,
 } from "./CustomerPanels";
 
-type Form = { name: string; phone: string; email?: string; gstin?: string };
+type Form = { name: string; phone: string; email?: string; gstin?: string; panNumber?: string; address?: string };
 
 export default function CustomersPage() {
   const [search, setSearch] = useState("");
@@ -50,6 +50,8 @@ export default function CustomersPage() {
         phone: z.string().trim().min(3, t("customers.errPhoneRequired")),
         email: z.string().trim().optional(),
         gstin: z.string().trim().toUpperCase().optional(),
+        panNumber: z.string().trim().regex(/^(|[0-9]{9})$/, t("pos.buyerErrorPanInvalid")).optional(),
+        address: z.string().trim().max(300).optional(),
       }),
     [t]
   );
@@ -133,7 +135,9 @@ export default function CustomersPage() {
             <Field label={t("customers.name")} error={errors.name?.message} {...register("name")} />
             <Field label={t("customers.phone")} error={errors.phone?.message} {...register("phone")} />
             <Field label={t("customers.emailOptional")} {...register("email")} />
-            {shop?.gstEnabled && <Field label={t("customers.gstinOptional")} {...register("gstin")} />}
+            {shop?.gstEnabled && !shop?.vatRegistered && <Field label={t("customers.gstinOptional")} {...register("gstin")} />}
+            {(shop?.vatRegistered || shop?.panNumber) && <Field label={t("customers.panOptional")} inputMode="numeric" maxLength={9} error={errors.panNumber?.message} {...register("panNumber")} />}
+            {(shop?.vatRegistered || shop?.panNumber) && <Field label={t("customers.addressOptional")} {...register("address")} />}
             <div className="flex items-end gap-2 sm:col-span-3">
               <Button type="submit" disabled={isSubmitting}>{t("customers.saveCustomer")}</Button>
               <Button type="button" variant="ghost" onClick={() => setShowForm(false)}>

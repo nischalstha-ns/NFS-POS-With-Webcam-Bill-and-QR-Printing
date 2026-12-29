@@ -9,7 +9,7 @@ import { api, ApiError } from "@/lib/api";
 // WhatsApp the receipt (no WhatsApp Business account needed — it opens the
 // cashier's own WhatsApp with the bill and a signed PDF link pre-filled) and
 // download the A4 tax invoice.
-export function ShareActions({ invoiceId, phone }: { invoiceId: number; phone?: string | null }) {
+export function ShareActions({ invoiceId, phone, copy = false }: { invoiceId: number; phone?: string | null; copy?: boolean }) {
   const { show } = useToast();
   const { t } = useTranslation();
 
@@ -29,7 +29,7 @@ export function ShareActions({ invoiceId, phone }: { invoiceId: number; phone?: 
         <MessageCircle className="h-4 w-4" aria-hidden="true" />
         {t("share.whatsapp")}
       </Button>
-      <a href={`/api/print/${invoiceId}/pdf?layout=a4`} download className={buttonClasses("secondary")}>
+      <a href={`/api/print/${invoiceId}/pdf?layout=a4${copy ? "&copy=1" : ""}`} download className={buttonClasses("secondary")}>
         <FileText className="h-4 w-4" aria-hidden="true" />
         {t("share.a4")}
       </a>

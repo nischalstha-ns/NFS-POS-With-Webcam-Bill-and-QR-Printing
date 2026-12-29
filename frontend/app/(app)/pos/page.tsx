@@ -10,6 +10,8 @@ import { Field } from "@/components/ui/Field";
 import { ReceiptActions } from "@/components/ReceiptActions";
 import { ReturnPanel, type ReturnDraftLine } from "@/components/ReturnPanel";
 import { CameraScannerModal } from "@/components/CameraScannerModal";
+import { MobileScannerPanel } from "@/components/MobileScannerPanel";
+import { MobileScannerListener } from "@/components/pos/MobileScannerListener";
 import { useBarcodeScanner } from "@/hooks/useBarcodeScanner";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useToast } from "@/components/Toast";
@@ -19,6 +21,7 @@ import { api, ApiError, describeApiError } from "@/lib/api";
 import { formatMoney, round2, currencySymbolOf } from "@/lib/format";
 import { openReceiptPrint } from "@/lib/print";
 import { effectivePrice, quoteSale } from "@/lib/quote";
+import { buyerDetailsError } from "@/lib/nepalBilling";
 import { postDisplay } from "@/lib/display";
 import { paymentSoundEnabled, playPaymentConfirmation, playScanFeedback, scanBeepEnabled, setPaymentSoundEnabled, setScanBeepEnabled } from "@/lib/paymentSound";
 import { transition, isReviewState, isPaymentState, type CheckoutEvent, type CheckoutState } from "@/lib/checkoutMachine";
@@ -146,9 +149,12 @@ export default function PosPage() {
     null
   );
   const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
+  const [mobileScannerOpen, setMobileScannerOpen] = useState(false);
   const [serialFor, setSerialFor] = useState<Product | null>(null);
   const [variantFor, setVariantFor] = useState<Product | null>(null);
   const [gstin, setGstin] = useState("");
+  const [buyerPan, setBuyerPan] = useState("");
+  const [buyerAddress, setBuyerAddress] = useState("");
   const [payCurrency, setPayCurrency] = useState("");
   const [terminalPaymentId, setTerminalPaymentId] = useState<string | null>(null);
   const [scaleBusy, setScaleBusy] = useState<number | null>(null);
@@ -335,6 +341,8 @@ export default function PosPage() {
         setCustomer(r.customer);
         setCustomerName(r.customer.name);
         setCustomerPhone(r.customer.phone);
+        if (r.customer.panNumber) setBuyerPan(r.customer.panNumber);
+        if (r.customer.address) setBuyerAddress(r.customer.address);
         show(t("pos.pointsToast", { name: r.customer.name, points: r.customer.loyaltyPoints }), "success");
       } else {
         // Invalid code: clear error, cart untouched.
@@ -354,6 +362,8 @@ export default function PosPage() {
       const c = await api.get<Customer>(`/customers/phone/${encodeURIComponent(phone)}`);
       setCustomer(c);
       setCustomerName(c.name);
+      if (c.panNumber) setBuyerPan(c.panNumber);
+      if (c.address) setBuyerAddress(c.address);
       setDuePaid("");
       show(t("pos.pointsToast", { name: c.name, points: c.loyaltyPoints }), "success");
     } catch (err) {
@@ -392,6 +402,8 @@ export default function PosPage() {
     setPaymentMethod("CASH");
     setAmountPaid("");
     setGstin("");
+    setBuyerPan("");
+    setBuyerAddress("");
     setPayCurrency("");
     setTerminalPaymentId(null);
     setSplitAmounts({ CASH: "", CARD: "", ESEWA: "", FONEPAY: "", QR: "" });
@@ -416,6 +428,19 @@ export default function PosPage() {
 
   const finalizeSale = useCallback(async () => {
     if (!canFinalize || isCheckingOut) return;
+    // Nepal VAT buyer rule (server enforces the same): >= Rs 10,000 needs
+    // buyer name + address + PAN; a PAN once entered needs name + address.
+    const buyerErr = buyerDetailsError({
+      vatRegistered: Boolean(shop?.vatRegistered),
+      total: quote.total,
+      buyerName: customerName,
+      buyerAddress,
+      buyerPan,
+    });
+    if (buyerErr) {
+      show(t(buyerErr === "fullInvoice" ? "pos.buyerErrorFull" : buyerErr === "panNeedsDetails" ? "pos.buyerErrorPanDetails" : "pos.buyerErrorPanInvalid"), "error");
+      return;
+    }
     setIsCheckingOut(true);
     try {
       // Group the flat return lines back by their original invoice.
@@ -436,7 +461,7 @@ export default function PosPage() {
       // Idempotency: one key per bill content. A retry after a lost
       // response reuses it (server returns the original invoice, stock
       // deducted once); editing the bill mints a fresh key.
-      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, payCurrency, terminalPaymentId });
+      const fingerprint = JSON.stringify({ cart: cart.map((i) => [i.product.id, i.variant?.id ?? 0, i.quantity, i.discountType ?? null, i.discountValue ?? 0]), returnLines, customerPhone, discountType, discountValue, paymentMethod, amountPaid, splitPayments, dueToClear, creditUse, pointsRedeemed, refundMode, gstin, buyerPan, buyerAddress, payCurrency, terminalPaymentId });
       if (!checkoutKeyRef.current || checkoutKeyRef.current.fingerprint !== fingerprint) {
         checkoutKeyRef.current = {
           key: `pos-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`,
@@ -465,6 +490,8 @@ export default function PosPage() {
                   : Number(amountPaid) || 0
                 : 0,
           ...(gstin.trim() ? { customerGstin: gstin.trim().toUpperCase() } : {}),
+          ...(buyerPan.trim() ? { customerPan: buyerPan.trim() } : {}),
+          ...(buyerAddress.trim() ? { customerAddress: buyerAddress.trim() } : {}),
           ...(payCurrency && fxRate ? { payCurrency } : {}),
           ...(terminalPaymentId ? { terminalPaymentId } : {}),
           duePaid: dueToClear,
@@ -548,7 +575,7 @@ export default function PosPage() {
       setIsCheckingOut(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gstin, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
+  }, [quote.total, shop?.vatRegistered, gstin, buyerPan, buyerAddress, payCurrency, fxRate, terminalPaymentId, shop?.cashDrawer, cart, returnLines, refundMode, creditUse, customerName, customerPhone, discountType, discountValue, pointsRedeemed, paymentMethod, amountPaid, splitAmounts, splitPayments, dueToClear, canFinalize, isCheckingOut, queryClient, show, withPasswordConfirm, shop?.autoPrintReceipt, shop?.autoPrintMethod, t, dispatch, focusSearch]);
 
   // Enter / Continue: advance exactly one step. Empty bill only shows the
   // scan-to-begin hint; invalid split blocks Step 3 -> 4 in place.
@@ -738,6 +765,8 @@ export default function PosPage() {
       setCustomerName(draft.customerName);
       setCustomerPhone(draft.customerPhone);
       setGstin(draft.gstin);
+      setBuyerPan(draft.buyerPan ?? "");
+      setBuyerAddress(draft.buyerAddress ?? "");
       setDiscountType(draft.discountType);
       setDiscountValue(draft.discountValue);
       setPaymentMethod(draft.paymentMethod);
@@ -766,13 +795,13 @@ export default function PosPage() {
   useEffect(() => {
     if (!draftReadyRef.current || checkoutStateRef.current === "PAYMENT_PROCESSING") return;
     const input = {
-      cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin,
+      cart, customerId: customer?.id ?? null, customerName, customerPhone, gstin, buyerPan, buyerAddress,
       discountType, discountValue, paymentMethod, amountPaid,
       payments: splitPayments ?? [], returnLines, pointsRedeemed, useCredit, refundMode,
     };
     if (hasDraftContent({ ...input, version: 1, savedAt: Date.now() } as never)) saveCartDraft(input);
     else clearCartDraft();
-  }, [cart, customer, customerName, customerPhone, gstin, discountType, discountValue, paymentMethod, amountPaid, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode]);
+  }, [cart, customer, customerName, customerPhone, gstin, buyerPan, buyerAddress, discountType, discountValue, paymentMethod, amountPaid, splitPayments, returnLines, pointsRedeemed, useCredit, refundMode]);
 
   // Customer search by name or phone (autofill; walk-in stays the default).
   const customerQuery = useDebouncedValue((customerPhone || customerName).trim(), 250);
@@ -1000,6 +1029,10 @@ export default function PosPage() {
             <Camera className="h-4 w-4" aria-hidden="true" />
             {t("pos.scanWithCamera")}
           </Button>
+          <Button type="button" variant="secondary" onClick={() => setMobileScannerOpen(true)}>
+            <Smartphone className="h-4 w-4" aria-hidden="true" />
+            {t("mobileScanner.title")}
+          </Button>
         </div>
       </div>
 
@@ -1079,6 +1112,17 @@ export default function PosPage() {
         />
       )}
       {displayLinkOpen && <CustomerDisplayLink onClose={() => { setDisplayLinkOpen(false); focusSearch(); }} />}
+      {mobileScannerOpen && <MobileScannerPanel onClose={() => { setMobileScannerOpen(false); focusSearch(); }} />}
+      {/* Paired phones scan straight into this cart (WebSocket, polling fallback). */}
+      <MobileScannerListener
+        onScan={(code) => { void handleScan(code); }}
+        onUnknown={(code) => {
+          const msg = t("mobileScanner.unknownCode", { code });
+          setScanError(msg);
+          playScanFeedback(false);
+          show(msg, "error");
+        }}
+      />
       {cameraScannerOpen && (
         <CameraScannerModal
           onClose={() => { setCameraScannerOpen(false); focusSearch(); }}
@@ -1590,6 +1634,8 @@ export default function PosPage() {
                       setCustomer(c);
                       setCustomerName(c.name);
                       setCustomerPhone(c.phone);
+                      if (c.panNumber) setBuyerPan(c.panNumber);
+                      if (c.address) setBuyerAddress(c.address);
                       setDuePaid("");
                       show(t("pos.pointsToast", { name: c.name, points: c.loyaltyPoints }), "success");
                     }}
@@ -1610,8 +1656,15 @@ export default function PosPage() {
                 })}
               </p>
             )}
-            {shop?.gstEnabled && (
+            {shop?.gstEnabled && !shop?.vatRegistered && (
               <Field label={t("pos.customerGstin")} value={gstin} maxLength={15} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="22AAAAA0000A1Z5" />
+            )}
+            {(shop?.vatRegistered || shop?.panNumber) && (
+              <>
+                <Field label={t("pos.buyerPan")} value={buyerPan} inputMode="numeric" maxLength={9} placeholder="123456789" onChange={(e) => setBuyerPan(e.target.value.replace(/\D/g, "").slice(0, 9))} />
+                <Field label={t("pos.buyerAddress")} value={buyerAddress} maxLength={300} onChange={(e) => setBuyerAddress(e.target.value)} />
+                {shop?.vatRegistered && <p className="text-xs text-foreground-muted">{t("pos.buyerPanHint")}</p>}
+              </>
             )}
         </CheckoutSection>
 

@@ -22,6 +22,7 @@ const { paymentMethodLabel } = require('./nepalPayments');
 
 const { formatMoney } = require('./format');
 const { usesSpanishInvoices } = require('./region');
+const { billView } = require('./nepalBilling');
 const ESC = 0x1b;
 const GS = 0x1d;
 
@@ -109,7 +110,8 @@ function wrap(text, width) {
 // "open cash drawer" kick wired through the receipt printer's RJ11 port.
 const DRAWER_KICK = Buffer.from([ESC, 0x70, 0x00, 0x19, 0xfa]);
 
-function buildReceiptEscPos({ shop, invoice, width = 42 }) {
+function buildReceiptEscPos({ shop, invoice, width = 42, copy = false }) {
+  const bill = billView(shop, invoice, { copy });
   const es = usesSpanishInvoices(shop); // Spain: IVA wording and the NIF instead of India's GST
   // Only fall back to the currency CODE (e.g. "EUR") instead of the symbol
   // when the symbol itself isn't plain ASCII (€, £, ﷼, ₱, ...) — a generic
@@ -134,12 +136,25 @@ function buildReceiptEscPos({ shop, invoice, width = 42 }) {
   if (cityState) push(center(toPrinterText(cityState), width));
   if (shop.phone) push(center(toPrinterText(`Ph: ${shop.phone}`), width));
   if (es && shop.vfNif) push(center(toPrinterText(`NIF: ${shop.vfNif}`), width));
+  else if (bill.isNepal && bill.sellerPan) push(center(toPrinterText(`${bill.sellerPanLabel} ${bill.sellerPan}`), width));
   else if (shop.gstEnabled && shop.gstNumber) push(center(toPrinterText(`GSTIN: ${shop.gstNumber}`), width));
+  if (bill.isNepal) push(center(`${bill.titleEn} / ${bill.titleRoman}`, width), { bold: true });
+  if (bill.cancelled) push(center('*** CANCELLED ***', width), { bold: true });
+  if (bill.copy) push(center('COPY OF ORIGINAL', width), { bold: true });
   push(rule(width));
-  push(toPrinterText(date.toLocaleString()));
-  push(toPrinterText(`Bill: #${invoice.invoiceNumber}`));
-  const cust = `Cust: ${invoice.customerName || 'Walk-in Customer'}${invoice.customerPhone ? ` - ${invoice.customerPhone}` : ''}`;
-  for (const l of wrap(cust, width)) push(l);
+  if (bill.isNepal) {
+    push(toPrinterText(`Bill No: ${invoice.invoiceNumber}`));
+    push(toPrinterText(`Date: ${bill.bsDate ? `${bill.bsDate} BS - ` : ''}${bill.adDate} AD ${bill.time}`));
+    for (const l of wrap(`Buyer: ${bill.buyerName}${invoice.customerPhone ? ` - ${invoice.customerPhone}` : ''}`, width)) push(l);
+    if (bill.buyerAddress) for (const l of wrap(`Address: ${bill.buyerAddress}`, width)) push(l);
+    if (bill.buyerPan) push(`Buyer PAN: ${bill.buyerPan}`);
+    push(toPrinterText(`Payment: ${paymentMethodLabel(invoice.paymentMethod)}${invoice.cashierName ? ` - Issued by: ${invoice.cashierName}` : ''}`));
+  } else {
+    push(toPrinterText(date.toLocaleString()));
+    push(toPrinterText(`Bill: #${invoice.invoiceNumber}`));
+    const cust = `Cust: ${invoice.customerName || 'Walk-in Customer'}${invoice.customerPhone ? ` - ${invoice.customerPhone}` : ''}`;
+    for (const l of wrap(cust, width)) push(l);
+  }
   push(rule(width));
 
   // Two lines per item rather than a 4-column table: "qty x rate" columns
@@ -149,15 +164,19 @@ function buildReceiptEscPos({ shop, invoice, width = 42 }) {
   // line amount right-aligned — the same information as the HTML/PDF
   // receipts' table, just laid out for a narrow fixed-width strip instead
   // of a wide proportional-font table.
-  for (const item of invoice.items) {
-    for (const l of wrap(item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name, width)) push(l);
+  invoice.items.forEach((item, idx) => {
+    const itemName = `${bill.isNepal ? `${idx + 1}. ` : ''}${item.variantLabel ? `${item.name} (${item.variantLabel})` : item.name}`;
+    for (const l of wrap(itemName, width)) push(l);
     const qty = `${item.quantity}${item.unit ? ` ${item.unit}` : ''}`;
-    push(row(`  ${qty} x ${money(item.price)}`, money(item.price * item.quantity), width));
-    if (shop.gstEnabled && shop.showGst && item.taxRate > 0) {
+    push(row(`  ${qty} x ${money(item.price)}`, money(bill.isNepal ? item.total : item.price * item.quantity), width));
+    if (bill.isVat && item.taxRate > 0) {
+      push(`  VAT @ ${item.taxRate}%`);
+    } else if (shop.gstEnabled && shop.showGst && item.taxRate > 0 && !bill.isNepal) {
       push(`  ${es ? 'IVA' : 'GST'} @ ${item.taxRate}%`);
     }
+    if (bill.isNepal && (item.hsCode || item.product?.hsn)) push(`  HS ${item.hsCode || item.product.hsn}`);
     for (const s of item.serials || []) push(`  S/N ${s.serial}`);
-  }
+  });
   push(rule(width));
 
   push(row('Subtotal', money(invoice.subtotal), width));
@@ -165,7 +184,10 @@ function buildReceiptEscPos({ shop, invoice, width = 42 }) {
     const label = invoice.discountType === 'percent' ? `Discount (${invoice.discountValue}%)` : 'Discount';
     push(row(label, `-${money(invoice.discountAmount)}`, width));
   }
-  if (shop.gstEnabled && invoice.taxAmount > 0) {
+  if (bill.isVat) {
+    push(row('Taxable Amount', money(bill.taxableAmount), width));
+    push(row(`VAT ${bill.vatRate}%`, money(bill.vatAmount), width));
+  } else if (shop.gstEnabled && invoice.taxAmount > 0 && !bill.isNepal) {
     if (es) {
       push(row('IVA (incl.)', money(invoice.taxAmount), width));
     } else {
@@ -180,7 +202,7 @@ function buildReceiptEscPos({ shop, invoice, width = 42 }) {
   if (invoice.returnValue > 0) push(row('Returns', `-${money(invoice.returnValue)}`, width));
   if (invoice.creditApplied > 0) push(row('Store credit used', `-${money(invoice.creditApplied)}`, width));
 
-  const payable = Math.max(0, Math.round((invoice.totalAmount - invoice.returnValue - invoice.creditApplied) * 100) / 100);
+  const payable = Math.max(0, Math.round((invoice.totalAmount - (invoice.returnValue || 0) - (invoice.creditApplied || 0)) * 100) / 100);
   const hasRefund = invoice.refundValue > 0;
   if (hasRefund && invoice.previousDuePaid > 0) {
     push(row('Old Due Cleared', `-${money(invoice.previousDuePaid)}`, width));
@@ -216,6 +238,13 @@ function buildReceiptEscPos({ shop, invoice, width = 42 }) {
     push('', { raw: escposQr(vf.url) });
     push(center(toPrinterText(vf.legend), width));
     push(center(toPrinterText(vf.short), width), { bold: true });
+  }
+  if (bill.isNepal) {
+    push(rule(width));
+    for (const l of wrap(`In words: Rupees ${bill.wordsEn}`, width)) push(l);
+    if (shop.exchangeValidityDays > 0) push(`Exchange within ${shop.exchangeValidityDays} days with this bill.`);
+    push('');
+    push(toPrinterText(`Signature: ______________${shop.signatoryName ? ` ${shop.signatoryName}` : ''}`));
   }
   push(rule(width));
   for (const l of wrap(shop.receiptFooter || 'Thank You! Visit Again.', width)) push(center(l, width));

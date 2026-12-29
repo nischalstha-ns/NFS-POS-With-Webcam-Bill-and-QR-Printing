@@ -1,6 +1,8 @@
 const express = require('express');
+const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, verifyPassword, hasPerm } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requirePasswordConfirm, verifyPassword, hasPerm } = require('../middleware/auth');
+const { getSettings } = require('../lib/settings');
 const { round2 } = require('../lib/pricing');
 const { checkoutSchema, performCheckout } = require('../lib/checkout');
 
@@ -43,7 +45,14 @@ router.post('/', async (req, res) => {
 router.get('/', async (req, res) => {
   const q = (req.query.q || '').toString().trim();
   const where = q
-    ? { OR: [{ invoiceNumber: { contains: q } }, { customerName: { contains: q } }, { customerPhone: { contains: q } }] }
+    ? {
+        OR: [
+          { invoiceNumber: { contains: q } },
+          { customerName: { contains: q } },
+          { customerPhone: { contains: q } },
+          { customerPan: { contains: q } },
+        ],
+      }
     : undefined;
   const invoices = await prisma.invoice.findMany({ where, orderBy: { createdAt: 'desc' }, take: 300 });
   res.json(invoices);
@@ -53,9 +62,10 @@ router.get('/', async (req, res) => {
 router.get('/summary', async (req, res) => {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
+  // Cancelled bills keep their number in the list but never count as sales.
   const [todays, all] = await Promise.all([
-    prisma.invoice.findMany({ where: { createdAt: { gte: start } } }),
-    prisma.invoice.aggregate({ _sum: { totalAmount: true }, _count: true }),
+    prisma.invoice.findMany({ where: { createdAt: { gte: start }, status: { not: 'CANCELLED' } } }),
+    prisma.invoice.aggregate({ where: { status: { not: 'CANCELLED' } }, _sum: { totalAmount: true }, _count: true }),
   ]);
   const todaysRevenue = round2(todays.reduce((s, i) => s + i.totalAmount, 0));
   res.json({
@@ -87,17 +97,19 @@ router.get('/analytics', async (req, res) => {
 
   const [recent, topItems, byMethod] = await Promise.all([
     prisma.invoice.findMany({
-      where: { createdAt: { gte: since } },
+      where: { createdAt: { gte: since }, status: { not: 'CANCELLED' } },
       select: { createdAt: true, totalAmount: true, paymentMethod: true },
     }),
     prisma.invoiceItem.groupBy({
       by: ['productId', 'name'],
+      where: { invoice: { status: { not: 'CANCELLED' } } },
       _sum: { quantity: true, total: true },
       orderBy: { _sum: { quantity: 'desc' } },
       take: 10,
     }),
     prisma.invoice.groupBy({
       by: ['paymentMethod'],
+      where: { status: { not: 'CANCELLED' } },
       _sum: { totalAmount: true },
       _count: true,
     }),
@@ -158,6 +170,9 @@ router.get('/export.csv', async (req, res) => {
     'Total',
     'Amount Paid',
     'Change Due',
+    'Status',
+    'Buyer PAN',
+    'Fiscal Year',
   ];
   const rows = invoices.map((inv) => [
     inv.invoiceNumber,
@@ -172,12 +187,104 @@ router.get('/export.csv', async (req, res) => {
     inv.totalAmount,
     inv.amountPaid,
     inv.changeDue,
+    inv.status || 'COMPLETED',
+    inv.customerPan || '',
+    inv.fiscalYear || '',
   ]);
   const csv = [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="sales-export-${new Date().toISOString().slice(0, 10)}.csv"`);
   res.send(csv);
+});
+
+// POST /api/invoices/:id/cancel — cancel a bill (admin + password + reason).
+// Nepal billing rule: the bill number is never reused or deleted; the bill
+// stays in the sales list marked CANCELLED and drops out of sales totals.
+// Stock, variant stock, serials and customer balances/loyalty are reversed
+// in the same transaction. Bills that already carry returns, store credit,
+// a refund or an old-due clearance cannot be cancelled (use the return
+// flow) because unwinding those would corrupt the audit trail.
+const cancelSchema = z.object({ reason: z.string().trim().min(3).max(300) });
+router.post('/:id/cancel', requireAdmin, requirePasswordConfirm, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid invoice id' });
+  const parsed = cancelSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'A cancellation reason is required' });
+  try {
+    const settings = await getSettings();
+    if (settings?.vfEnabled) {
+      return res.status(409).json({ error: 'VERI*FACTU bills cannot be cancelled here' });
+    }
+    const cancelled = await prisma.$transaction(async (tx) => {
+      const invoice = await tx.invoice.findUnique({
+        where: { id },
+        include: { items: true, returns: { select: { id: true } } },
+      });
+      if (!invoice) throw Object.assign(new Error('Invoice not found'), { status: 404 });
+      if (invoice.status === 'CANCELLED') {
+        throw Object.assign(new Error(`Bill ${invoice.invoiceNumber} is already cancelled`), { status: 409 });
+      }
+      if (invoice.returns.length > 0) {
+        throw Object.assign(new Error('This bill already has returns — it cannot be cancelled'), { status: 409 });
+      }
+      if (invoice.returnValue > 0 || invoice.creditApplied > 0 || invoice.refundValue > 0 || invoice.previousDuePaid > 0) {
+        throw Object.assign(
+          new Error('This bill includes a return, store credit, refund or old-due clearance — use the return flow instead of cancelling'),
+          { status: 409 }
+        );
+      }
+      // Restock sold lines (product + variant).
+      for (const item of invoice.items) {
+        await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } });
+        if (item.variantId) {
+          await tx.productVariant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
+        }
+      }
+      // Serials sold on this bill go back to RETURNED with an audit event.
+      const itemIds = invoice.items.map((i) => i.id);
+      const serials = itemIds.length
+        ? await tx.serialUnit.findMany({ where: { invoiceItemId: { in: itemIds }, status: 'SOLD' } })
+        : [];
+      for (const unit of serials) {
+        await tx.serialUnit.update({ where: { id: unit.id }, data: { status: 'RETURNED' } });
+        await tx.serialEvent.create({
+          data: { serialId: unit.id, type: 'CANCEL', invoiceId: invoice.id, note: `Bill ${invoice.invoiceNumber} cancelled` },
+        });
+      }
+      // Reverse customer running balances + loyalty (JS-rounded, same as
+      // checkout, so no float residue is left behind).
+      if (invoice.customerId) {
+        const customer = await tx.customer.findUnique({ where: { id: invoice.customerId } });
+        if (customer) {
+          await tx.customer.update({
+            where: { id: customer.id },
+            data: {
+              loyaltyPoints: Math.max(0, customer.loyaltyPoints - invoice.pointsEarned + invoice.pointsRedeemed),
+              totalSpent: round2(Math.max(0, customer.totalSpent - invoice.totalAmount)),
+              totalDue: round2(Math.max(0, customer.totalDue - invoice.dueAmount)),
+              visits: Math.max(0, customer.visits - 1),
+            },
+          });
+        }
+      }
+      return tx.invoice.update({
+        where: { id: invoice.id },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelledBy: req.user.name,
+          cancelReason: parsed.data.reason,
+        },
+        include: { items: true },
+      });
+    });
+    res.json(invoiceFor(req.user, cancelled));
+  } catch (err) {
+    const status = err.status || 500;
+    if (status === 500) console.error(err);
+    res.status(status).json({ error: err.message || 'Cancel failed' });
+  }
 });
 
 router.get('/:id', async (req, res) => {

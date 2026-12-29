@@ -29,6 +29,7 @@ const { startSync } = require('./lib/sync');
 const { backfillNfs } = require('./lib/nfs');
 const orderRoutes = require('./routes/orders');
 const displayRoutes = require('./routes/display');
+const mobileScannerRoutes = require('./routes/mobileScanner');
 const codesRoutes = require('./routes/codes');
 const searchRoutes = require('./routes/search');
 const announcementRoutes = require('./routes/announcements');
@@ -126,6 +127,7 @@ app.use('/api/integrations', integrationRoutes.admin);
 app.use('/api/webhooks', integrationRoutes.hook);
 app.use('/api/announcements', announcementRoutes);
 app.use('/api/display', displayRoutes);
+app.use('/api/mobile-scanner', mobileScannerRoutes.router);
 app.use('/api/codes', codesRoutes);
 app.use('/api/search', searchRoutes);
 app.use('/api/verifactu', verifactuRoutes);
@@ -185,7 +187,7 @@ function ensureFirewallRules() {
 // the historical all-interfaces behaviour; the Windows Store edition sets
 // 127.0.0.1 so the API is never reachable from the network.
 const listenArgs = process.env.HOST ? [PORT, process.env.HOST] : [PORT];
-app.listen(...listenArgs, () => {
+const httpServer = app.listen(...listenArgs, () => {
   console.log(`nfs-pos backend listening on ${process.env.HOST || '0.0.0.0'}:${PORT}`);
   // Fill NFS codes for any product that predates the column (idempotent).
   backfillNfs().catch((err) => console.error('NFS backfill failed:', err.message));
@@ -194,3 +196,6 @@ app.listen(...listenArgs, () => {
   startSync();
   ensureFirewallRules();
 });
+// Wireless mobile scanner WebSocket (pairing-token authenticated phones +
+// signed-in POS clients). HTTP polling fallback lives in the same router.
+mobileScannerRoutes.attachWebSocket(httpServer);

@@ -68,7 +68,7 @@ function ean13Svg(code, { width = 240, height = 80 } = {}) {
 }
 
 async function htmlLabelPage({ nfsCode, barcode, name, symbol = '' }) {
-  const qrDataUrl = await QRCode.toDataURL(String(nfsCode), { margin: 1, width: 220, errorCorrectionLevel: 'M' });
+  const qrDataUrl = await QRCode.toDataURL(String(nfsCode), { margin: 4, width: 480, errorCorrectionLevel: 'Q' });
   const barcodeSvg = ean13Svg(barcode || nfsCode);
   return `<!doctype html>
 <html lang="en">
@@ -80,7 +80,7 @@ async function htmlLabelPage({ nfsCode, barcode, name, symbol = '' }) {
   .label { width: 240px; border: 1px dashed #888; padding: 10px; text-align: center; margin: 0 auto; }
   .nfs { font-size: 20px; font-weight: 700; letter-spacing: 1px; margin: 8px 0 4px; }
   .name { font-size: 11px; margin: 6px 0 8px; word-break: break-word; }
-  img.qr { width: 120px; height: 120px; }
+  img.qr { width: 170px; height: 170px; image-rendering: pixelated; }
   .barcode { margin-top: 6px; }
   .actions { text-align: center; margin-bottom: 12px; }
   @media print { .actions { display: none; } body { padding: 0; } .label { border: none; } }

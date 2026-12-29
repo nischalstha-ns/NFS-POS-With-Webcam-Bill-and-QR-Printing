@@ -15,13 +15,14 @@ const customerSchema = z.object({
   address: z.string().trim().max(300).optional().or(z.literal('')),
   email: z.string().trim().max(200).optional().or(z.literal('')),
   gstin: z.string().trim().toUpperCase().regex(/^[0-9A-Z]{15}$/, 'GSTIN must be 15 characters').optional().or(z.literal('')),
+  panNumber: z.string().trim().regex(/^[0-9]{9}$/, 'PAN must be exactly 9 digits').optional().or(z.literal('')),
 });
 
 // GET /api/customers?q=search
 router.get('/', async (req, res) => {
   const q = (req.query.q || '').toString().trim();
   const customers = await prisma.customer.findMany({
-    where: q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }] } : undefined,
+    where: q ? { OR: [{ name: { contains: q } }, { phone: { contains: q } }, { panNumber: { contains: q } }] } : undefined,
     orderBy: { createdAt: 'desc' },
     take: 500,
   });
@@ -215,7 +216,7 @@ router.post('/', requirePerm('customers'), async (req, res) => {
   const existing = await prisma.customer.findUnique({ where: { phone: parsed.data.phone } });
   if (existing) return res.status(409).json({ error: 'A customer with that phone already exists', customer: existing });
 
-  const data = { ...parsed.data, address: parsed.data.address || null, email: parsed.data.email || null };
+  const data = { ...parsed.data, address: parsed.data.address || null, email: parsed.data.email || null, gstin: parsed.data.gstin || null, panNumber: parsed.data.panNumber || null };
   const customer = await prisma.customer.create({ data });
   res.status(201).json(customer);
 });
@@ -310,6 +311,8 @@ async function updateCustomer(req, res) {
   const data = { ...parsed.data };
   if (data.address === '') data.address = null;
   if (data.email === '') data.email = null;
+  if (data.gstin === '') data.gstin = null;
+  if (data.panNumber === '') data.panNumber = null;
   if (Object.keys(data).length === 0) return res.status(400).json({ error: 'Nothing to update' });
   try {
     res.json(await prisma.customer.update({ where: { id }, data }));

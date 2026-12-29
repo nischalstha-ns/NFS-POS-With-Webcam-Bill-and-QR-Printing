@@ -30,7 +30,7 @@ function getPrintFrame(): HTMLIFrameElement {
   return frame;
 }
 
-export function openReceiptPrint(invoiceId: number) {
+export function openReceiptPrint(invoiceId: number, copy = false) {
   const frame = getPrintFrame();
   // Print from the PARENT once the receipt has loaded, rather than relying on
   // an inline `onload="window.print()"` inside the receipt document:
@@ -52,5 +52,5 @@ export function openReceiptPrint(invoiceId: number) {
     }
   };
   // Force a reload even if printing the same invoice twice in a row.
-  frame.src = `/api/print/${invoiceId}/receipt?t=${Date.now()}`;
+  frame.src = `/api/print/${invoiceId}/receipt?t=${Date.now()}${copy ? "&copy=1" : ""}`;
 }

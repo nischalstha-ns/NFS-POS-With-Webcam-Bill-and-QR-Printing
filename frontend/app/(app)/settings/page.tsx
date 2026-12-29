@@ -11,7 +11,7 @@ import { Button, buttonClasses } from "@/components/ui/Button";
 import { useToast } from "@/components/Toast";
 import { useCurrencies, useShopSettings } from "@/hooks/useShopSettings";
 import { api, ApiError } from "@/lib/api";
-import { gstStateFromGstin, isValidGstinFormat, isValidPanFormat } from "@/lib/masters";
+import { gstStateFromGstin, isValidGstinFormat } from "@/lib/masters";
 import type { PinCodeRecord } from "@/hooks/useMasters";
 import type { ShopSettings } from "@/lib/types";
 import { useTranslation } from "@/components/I18nProvider";
@@ -20,6 +20,7 @@ import { TeamPanel } from "./TeamPanel";
 import { ReferenceDataTab } from "./ReferenceDataTab";
 import { useSaver } from "./useSaver";
 import { PaymentsTab } from "./PaymentsTab";
+import { NepalBillingTab } from "./NepalBillingTab";
 import { InvoiceTab } from "./InvoiceTab";
 import { OnlineTab } from "./OnlineTab";
 import { EmailTab } from "./EmailTab";
@@ -41,6 +42,7 @@ import {
 const TABS = [
   "Company",
   "Tax & Loyalty",
+  "Nepal Billing",
   "Receipt",
   "Features",
   "Invoice & signature",
@@ -61,6 +63,7 @@ type Tab = (typeof TABS)[number];
 const TAB_LABELS: Record<Tab, TranslationKey> = {
   Company: "settings.tabs.company",
   "Tax & Loyalty": "settings.tabs.taxLoyalty",
+  "Nepal Billing": "settings.tabs.nepalBilling",
   Receipt: "settings.tabs.receipt",
   Features: "settings.tabs.features",
   "Invoice & signature": "settings.tabs.invoiceSignature",
@@ -171,6 +174,7 @@ export default function SettingsPage() {
       <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${TABS.indexOf(tab)}`}>
       {tab === "Company" && <CompanyTab settings={settings} advanced={advanced} />}
       {tab === "Tax & Loyalty" && <TaxLoyaltyTab settings={settings} />}
+      {tab === "Nepal Billing" && <NepalBillingTab settings={settings} />}
       {tab === "Receipt" && <ReceiptTab settings={settings} />}
       {tab === "Features" && <FeaturesTab settings={settings} />}
       {tab === "Invoice & signature" && <InvoiceTab settings={settings} />}
@@ -316,7 +320,7 @@ function TaxLoyaltyTab({ settings }: { settings: ShopSettings }) {
     <div className="flex max-w-2xl flex-col gap-6">
       <Card className="p-6">
         <h2 className="mb-4 text-base font-semibold text-foreground">{t("settings.tax.title")}</h2>
-        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save({ gstEnabled: form.gstEnabled, showGst: form.showGst, gstNumber: form.gstNumber || "", panNumber: form.panNumber || "", defaultTaxRate: form.defaultTaxRate }); }}>
+        <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save({ gstEnabled: form.gstEnabled, showGst: form.showGst, gstNumber: form.gstNumber || "", defaultTaxRate: form.defaultTaxRate }); }}>
           <Toggle
             label={t("settings.tax.enableGst")}
             description={t("settings.tax.enableGstDesc")}
@@ -355,18 +359,6 @@ function TaxLoyaltyTab({ settings }: { settings: ShopSettings }) {
                   value={form.defaultTaxRate}
                   onChange={(e) => setForm((f) => ({ ...f, defaultTaxRate: Number(e.target.value) }))}
                 />
-              </div>
-              <div>
-                <Field
-                  label={t("settings.tax.pan")}
-                  value={form.panNumber ?? ""}
-                  onChange={(e) => setForm((f) => ({ ...f, panNumber: e.target.value.toUpperCase() }))}
-                />
-                {form.panNumber && (
-                  <p className={`mt-1 text-xs ${isValidPanFormat(form.panNumber) ? "text-success" : "text-warning"}`}>
-                    {isValidPanFormat(form.panNumber) ? t("settings.tax.panValid") : t("settings.tax.panInvalid")}
-                  </p>
-                )}
               </div>
             </>
           )}

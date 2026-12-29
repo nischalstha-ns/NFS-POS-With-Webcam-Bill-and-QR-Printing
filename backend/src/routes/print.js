@@ -156,7 +156,9 @@ router.get('/:invoiceId/receipt', async (req, res) => {
   if (!shop) return res.status(400).json({ error: 'Shop settings not configured' });
 
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.send(buildReceiptHtml({ shop, invoice }));
+  // Reprints (from Sales) are marked COPY OF ORIGINAL; the first print
+  // straight after the sale is the original.
+  res.send(buildReceiptHtml({ shop, invoice, copy: req.query.copy === '1' }));
 });
 
 // GET /api/print/:invoiceId/pdf — downloads the receipt as a PDF file.
@@ -169,9 +171,13 @@ router.get('/:invoiceId/pdf', async (req, res) => {
   if (!shop) return res.status(400).json({ error: 'Shop settings not configured' });
 
   try {
-    // ?layout=a4 | receipt — defaults to the shop's chosen invoice layout.
-    const layout = req.query.layout === 'a4' || req.query.layout === 'receipt' ? req.query.layout : shop.invoiceLayout;
-    const pdf = layout === 'a4' ? await buildInvoicePdf({ shop, invoice }) : await buildReceiptPdf({ shop, invoice });
+    // ?layout=a4 | a5 | receipt — defaults to the shop's chosen layout.
+    const layout = ['a4', 'a5', 'receipt'].includes(req.query.layout) ? req.query.layout : shop.invoiceLayout;
+    const copy = req.query.copy === '1';
+    const pdf =
+      layout === 'a4' || layout === 'a5'
+        ? await buildInvoicePdf({ shop, invoice, copy, pageSize: layout.toUpperCase() })
+        : await buildReceiptPdf({ shop, invoice, copy });
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber}.pdf"`);
     res.send(pdf);
@@ -195,7 +201,7 @@ router.post('/:invoiceId/usb', async (req, res) => {
 
   try {
     const width = shop.usbPrinterWidth === 58 ? 32 : 42;
-    const buffer = buildReceiptEscPos({ shop, invoice, width });
+    const buffer = buildReceiptEscPos({ shop, invoice, width, copy: req.body?.copy === true });
     await sendRaw(buffer);
     res.json({ ok: true });
   } catch (err) {

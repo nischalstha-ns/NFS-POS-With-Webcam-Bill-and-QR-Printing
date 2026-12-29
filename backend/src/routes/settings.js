@@ -37,7 +37,25 @@ const fields = {
   currencyCode: z.enum(Object.keys(CURRENCIES)),
   gstEnabled: z.boolean(),
   gstNumber: z.string().trim().max(20).optional().or(z.literal('')),
-  panNumber: z.string().trim().max(10).optional().or(z.literal('')),
+  // Nepal PAN is exactly 9 digits; a legacy Indian PAN (AAAAA9999A) is
+  // still accepted so existing GST shops are not locked out of saving.
+  panNumber: z
+    .string()
+    .trim()
+    .regex(/^([0-9]{9}|[A-Za-z]{5}[0-9]{4}[A-Za-z])$/, 'PAN must be a 9-digit Nepal PAN')
+    .optional()
+    .or(z.literal('')),
+  // Nepal billing (Settings > Nepal Billing / PAN).
+  vatRegistered: z.boolean(),
+  billPrefix: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9]{1,12}$/, 'Bill prefix must be letters/digits, max 12')
+    .optional()
+    .or(z.literal('')),
+  billStartNumber: z.number().int().min(1).max(999999).nullable().optional(),
+  billStartFiscalYear: z.string().trim().regex(/^[0-9]{4}\/[0-9]{2}$/).optional().or(z.literal('')),
+  showBsDate: z.boolean(),
   defaultTaxRate: z.number().min(0).max(100),
   loyaltyEnabled: z.boolean(),
   pointsPerUnit: z.number().min(0).max(1000),
@@ -51,7 +69,7 @@ const fields = {
   lowStockAlert: z.number().int().min(0).max(100000),
   allowNegativeStock: z.boolean(),
   signatoryName: z.string().trim().max(100).optional().or(z.literal('')),
-  invoiceLayout: z.enum(['receipt', 'a4']),
+  invoiceLayout: z.enum(['receipt', 'a4', 'a5']),
   // No upiId field: UPI was removed as a tender method. The DB column is
   // kept for legacy rows, but writes naming upiId are stripped by zod
   // (unknown key) and never persist or change the stored value.
@@ -107,6 +125,8 @@ const createSchema = z.object({
   qrEnabled: fields.qrEnabled.default(false),
   exchangeValidityDays: fields.exchangeValidityDays.default(7),
   advancedFeaturesEnabled: fields.advancedFeaturesEnabled.default(false),
+  vatRegistered: fields.vatRegistered.default(false),
+  showBsDate: fields.showBsDate.default(true),
 });
 
 // PUT (partial update): no defaults anywhere, so an omitted key is simply
@@ -116,6 +136,37 @@ const updateSchema = z.object(fields).partial();
 // Derive the currency symbol from the code so the two never drift apart.
 function withSymbol(data) {
   return { ...data, currencySymbol: symbolFor(data.currencyCode) };
+}
+
+const { isValidNepalPan } = require('../lib/nepalBilling');
+
+// Nepal billing normalization, shared by create + update. `existing` is the
+// stored row (null on create) so partial updates validate the merged state.
+// Returns an error string, or null after mutating `data` into shape:
+//  - VAT-registered requires a 9-digit PAN (the VAT number is the PAN),
+//    turns tax computation on, and defaults the tax rate to 13%.
+//  - Saving Nepal billing as PAN-only (VAT off, 9-digit PAN, no explicit
+//    gstEnabled in the payload) turns GST/VAT charging off — a PAN-only
+//    business must not charge VAT. An explicit gstEnabled (Tax tab) wins.
+function normalizeNepalBilling(data, existing) {
+  const merged = { ...existing, ...data };
+  if (merged.vatRegistered && !isValidNepalPan(merged.panNumber)) {
+    return 'VAT registration needs a 9-digit Nepal PAN (the VAT number is the same PAN)';
+  }
+  if (data.vatRegistered === true) {
+    data.gstEnabled = true;
+    if (data.defaultTaxRate == null && !(existing?.defaultTaxRate > 0)) data.defaultTaxRate = 13;
+  } else if (
+    data.vatRegistered === false &&
+    isValidNepalPan(merged.panNumber) &&
+    data.gstEnabled == null
+  ) {
+    data.gstEnabled = false;
+  }
+  if (data.billPrefix) data.billPrefix = data.billPrefix.toUpperCase();
+  if (data.billPrefix === '') data.billPrefix = null;
+  if (data.billStartFiscalYear === '') data.billStartFiscalYear = null;
+  return null;
 }
 
 // GET /api/settings/currencies — currency options for the settings UI
@@ -132,7 +183,7 @@ router.get('/currencies', (req, res) => {
 // (the Settings tabs show "stored" instead).
 const SECRET_COLUMNS = ['terminalConfigEnc', 'smtpConfigEnc', 'syncSecretEnc', 'vfCertEnc', 'vfCertPassEnc', 'backendConfigEnc'];
 // What an anonymous caller (login / onboarding / QR-menu screens) may see.
-const PUBLIC_COLUMNS = ['id', 'shopName', 'legalName', 'address1', 'address2', 'city', 'state', 'phone', 'currencyCode', 'currencySymbol', 'receiptFooter', 'loyaltyEnabled', 'invoiceLayout', 'gstEnabled', 'showGst', 'exchangeValidityDays', 'advancedFeaturesEnabled'];
+const PUBLIC_COLUMNS = ['id', 'shopName', 'legalName', 'address1', 'address2', 'city', 'state', 'phone', 'currencyCode', 'currencySymbol', 'receiptFooter', 'loyaltyEnabled', 'invoiceLayout', 'gstEnabled', 'showGst', 'exchangeValidityDays', 'advancedFeaturesEnabled', 'vatRegistered', 'showBsDate'];
 
 function clientView(settings, authed) {
   if (!authed) return Object.fromEntries(PUBLIC_COLUMNS.map((k) => [k, settings[k]]));
@@ -156,6 +207,8 @@ router.post('/', async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
+  const nepalError = normalizeNepalBilling(parsed.data, null);
+  if (nepalError) return res.status(400).json({ error: nepalError });
   // Count+create in one transaction (same create-once race as /auth/register):
   // two concurrent onboarding posts must not leave two ShopSettings rows for
   // getSettings() to choose between.
@@ -180,6 +233,8 @@ router.put('/', requireAuth, requireAdmin, requirePasswordConfirm, async (req, r
   }
   const data = { ...parsed.data };
   if (data.currencyCode) data.currencySymbol = symbolFor(data.currencyCode);
+  const nepalError = normalizeNepalBilling(data, existing);
+  if (nepalError) return res.status(400).json({ error: nepalError });
 
   const updated = await prisma.shopSettings.update({ where: { id: existing.id }, data });
   res.json(clientView(updated, true));

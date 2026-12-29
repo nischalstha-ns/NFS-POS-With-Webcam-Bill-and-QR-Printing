@@ -778,6 +778,32 @@ the app:
   to reach the till from staff phones/tablets without touching per-device
   browser settings.
 
+#### Wireless mobile camera scanner
+
+An Android phone can act as a wireless barcode/QR scanner for the till —
+no app to install, works offline on the shop Wi-Fi:
+
+1. On the till, open **POS Checkout → Mobile scanner** and tap
+   **Generate pairing QR**. Set the *Phone link address* to the address the
+   phone uses to reach the till. For the phone camera this must be an
+   **https** LAN address (the Caddy profile above, e.g.
+   `https://192.168.1.10`) — phone browsers block the camera on plain
+   `http://<ip>:1994`. Manual code typing still works over http.
+2. Scan the pairing QR with the phone camera, name the phone, tap
+   **Connect scanner**. The pairing code expires (10 minutes by default)
+   and is single-use unless you allow more phones.
+3. Point the phone at barcodes/QR codes (EAN-13/8, UPC-A/E, Code 128/39,
+   QR, NFS codes). Each scan lands in the active POS cart instantly;
+   scanning the same item again raises its quantity (duplicate protection
+   window is configurable in the panel). Unknown codes show an error on
+   both phone and till.
+4. Paired phones are listed in the panel with connected status; remove
+   (revoke) any phone there. Sessions expire after 12 hours by default.
+
+Phones only ever get scan + minimal product lookup — never admin APIs,
+purchase prices, or database access. Pairing/session tokens are stored
+hashed on the till (`data/mobile-scanner.json`).
+
 ### Barcode & QR label generator
 
 Not every product arrives with a scannable barcode — loose produce, house

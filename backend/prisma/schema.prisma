@@ -73,7 +73,7 @@ model ShopSettings {
   // the file name lives here, so settings reads stay small and fast.
   signatureFile  String?
   signatoryName  String?
-  // "receipt" = 80mm thermal-style PDF, "a4" = full tax invoice PDF.
+  // "receipt" = 80mm thermal-style PDF, "a4"/"a5" = full tax invoice PDF.
   invoiceLayout  String   @default("receipt")
   // LEGACY ONLY: merchant UPI id (VPA) from before UPI was removed as a
   // tender method. Column kept so old rows keep their value; the settings
@@ -155,6 +155,18 @@ model ShopSettings {
   // Advanced features (bloat hiding): when false the frontend hides
   // Verifactu/masters/integrations/API-keys/announcements etc. Admin-only.
   advancedFeaturesEnabled Boolean @default(false)
+  // Nepal billing (Settings > Nepal Billing): PAN is the existing
+  // panNumber column (9 digits). vatRegistered = VAT-registered, in which
+  // case the VAT number IS the same PAN and bills are TAX INVOICE
+  // (कर बीजक) with a 13% VAT breakup; PAN-only bills charge no VAT.
+  // billPrefix/billStartNumber shape the sequential per-fiscal-year bill
+  // number (see lib/nepalBilling.js + BillCounter). Format follows the
+  // IRD-prescribed fields; this is not IRD-approved software.
+  vatRegistered       Boolean @default(false)
+  billPrefix          String?
+  billStartNumber     Int?
+  billStartFiscalYear String?
+  showBsDate          Boolean @default(true)
 }
 
 model Product {
@@ -248,6 +260,8 @@ model Customer {
   creditBalance Float     @default(0) // store credit owed TO the customer (e.g. from a return kept as balance)
   visits        Int       @default(0)
   gstin         String?
+  // Nepal buyer PAN (9 digits) for VAT tax invoices; autofilled at POS.
+  panNumber     String?
   // UID of an NFC loyalty card / tag — tapping it on a USB or phone reader
   // identifies the customer at checkout.
   cardUid       String?   @unique
@@ -308,6 +322,22 @@ model Invoice {
   // Customer's signature captured at the till (file under data/signatures/).
   customerSignature String?
   customerGstin  String?
+  // Nepal billing snapshot at issue time, so a reprint stays correct even
+  // after settings change: buyer address/PAN, seller PAN, VAT-invoice flag,
+  // fiscal year + sequence of the bill number.
+  customerAddress String?
+  customerPan    String?
+  sellerPan      String?
+  isVatInvoice   Boolean  @default(false)
+  fiscalYear     String?
+  billSeq        Int?
+  // COMPLETED | CANCELLED. A cancelled bill keeps its number (never
+  // reused), stays in the sales list marked CANCELLED, and is excluded
+  // from sales totals. Cancellation reverses stock/customer balances.
+  status         String   @default("COMPLETED")
+  cancelledAt    DateTime?
+  cancelledBy    String?
+  cancelReason   String?
   shiftId        Int?
   // Multi-currency sale: what the customer actually handed over, in their
   // currency, at the rate in force (base units per 1 foreign unit).
@@ -353,6 +383,7 @@ model InvoiceItem {
   variantId      Int?
   variantLabel   String?
   name      String
+  hsCode    String? // snapshot of the product's HS/HSN code at time of sale
   unit      String? // snapshot of the product's UQC at time of sale
   quantity  Float
   price     Float // unit selling price at time of sale
@@ -668,6 +699,14 @@ model AppliedTransfer {
 model NfsCounter {
   id      Int    @id @default(1)
   nextSeq Int    @default(1)
+}
+
+// Sequential Nepal bill numbers: one row per fiscal year ("2083/84"),
+// allocated atomically inside the checkout transaction (lib/nepalBilling).
+// Never rolled back or reused — cancelled bills keep their number.
+model BillCounter {
+  fiscalYear String @id
+  nextSeq    Int    @default(1)
 }
 
 // An NFS code allocated ahead of product entry (admin sidebar QR / pre-

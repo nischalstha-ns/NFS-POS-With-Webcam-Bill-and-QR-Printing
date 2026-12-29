@@ -16,6 +16,7 @@ const { variantLabel } = require('./variants');
 const { TENDER_METHODS, assertNepalMethodsEnabled } = require('./nepalPayments');
 const { httpError } = require('./http');
 const { assertExchangeValidity } = require('./exchangeValidity');
+const { billingMode, allocateBillNumber, isValidNepalPan } = require('./nepalBilling');
 const checkoutSchema = z
   .object({
     customerName: z.string().trim().max(200).optional().or(z.literal('')),
@@ -87,6 +88,9 @@ const checkoutSchema = z
     // Idempotency key for API/webhook bills — the same ref never bills twice.
     externalRef: z.string().trim().min(1).max(120).optional(),
     customerGstin: z.string().trim().toUpperCase().regex(/^[0-9A-Z]{15}$/, 'GSTIN must be 15 characters').optional().or(z.literal('')),
+    // Nepal buyer details for the tax invoice / PAN bill snapshot.
+    customerPan: z.string().trim().regex(/^[0-9]{9}$/, 'Buyer PAN must be exactly 9 digits').optional().or(z.literal('')),
+    customerAddress: z.string().trim().max(300).optional().or(z.literal('')),
     // Multi-currency: the currency the customer pays in. The RATE is always
     // taken from the server's own table, never from the client.
     payCurrency: z.string().regex(/^[A-Z]{3}$/).optional(),
@@ -147,10 +151,17 @@ async function assertSameBill(prior, body) {
   return prior;
 }
 
-async function nextInvoiceNumber(tx) {
+// Nepal PAN/VAT shops get one unbroken sequential sequence per fiscal
+// year (2083/84-0001, allocated atomically from BillCounter). Shops that
+// have not configured Nepal billing keep the legacy INV- numbering, and
+// old INV- bills are never renumbered.
+async function nextInvoiceNumber(tx, settings) {
+  if (billingMode(settings) !== 'legacy') {
+    return allocateBillNumber(tx, settings);
+  }
   const count = await tx.invoice.count();
   const year = new Date().getFullYear();
-  return `INV-${year}-${String(count + 1).padStart(5, '0')}`;
+  return { invoiceNumber: `INV-${year}-${String(count + 1).padStart(5, '0')}`, fiscalYear: null, billSeq: null };
 }
 
 /**
@@ -203,6 +214,7 @@ async function collectReturns(tx, returns, { settings = null, user = null, overr
   for (const grp of returns) {
     const original = await tx.invoice.findUnique({ where: { id: grp.invoiceId }, include: { items: true } });
     if (!original) throw httpError(`Invoice ${grp.invoiceId} not found for return`, 404);
+    if (original.status === 'CANCELLED') throw httpError(`Bill ${original.invoiceNumber} is cancelled — nothing can be returned against it`, 409);
     assertExchangeValidity({ settings, invoice: original, override, user });
     const itemMap = new Map(original.items.map((it) => [it.id, it]));
     const lines = [];
@@ -346,7 +358,21 @@ async function resolveCustomer(tx, body, settings) {
     customer = await tx.customer.findUnique({ where: { phone: body.customerPhone } });
     if (!customer && body.customerName) {
       customer = await tx.customer.create({
-        data: { name: body.customerName, phone: body.customerPhone },
+        data: {
+          name: body.customerName,
+          phone: body.customerPhone,
+          address: body.customerAddress || null,
+          panNumber: body.customerPan || null,
+        },
+      });
+    } else if (customer && (body.customerPan || body.customerAddress)) {
+      // Keep the customer record current so the next bill autofills.
+      customer = await tx.customer.update({
+        where: { id: customer.id },
+        data: {
+          ...(body.customerPan ? { panNumber: body.customerPan } : {}),
+          ...(body.customerAddress ? { address: body.customerAddress } : {}),
+        },
       });
     }
   }
@@ -508,6 +534,25 @@ async function performCheckoutOnce(body, ctx = {}) {
 
       const saleTotal = computed.totalAmount;
 
+      // Nepal VAT buyer-details rule: a retail (abbreviated) tax invoice
+      // is only for sales up to Rs 10,000. At or above that, a full tax
+      // invoice needs the buyer's name, address and PAN. Below it, buyer
+      // details are optional — but once a buyer PAN is entered, name and
+      // address must come with it so the invoice is complete.
+      const buyerPan = body.customerPan || customer?.panNumber || '';
+      const buyerAddress = body.customerAddress || customer?.address || '';
+      const buyerName = body.customerName || customer?.name || '';
+      if (settings.vatRegistered && saleTotal >= 10000) {
+        if (!buyerName || !buyerAddress || !isValidNepalPan(buyerPan)) {
+          throw httpError(
+            'VAT sale of Rs 10,000 or more needs buyer name, address and 9-digit PAN for the full tax invoice',
+            400
+          );
+        }
+      } else if (buyerPan && (!buyerName || !buyerAddress)) {
+        throw httpError('Buyer PAN entered — add buyer name and address for the tax invoice', 400);
+      }
+
       assertDiscountAllowed(ctx.user, computed);
 
       const { returnValue, restock, restockVariants, returnRecords, returnSerials } = await collectReturns(tx, body.returns, {
@@ -603,7 +648,8 @@ async function performCheckoutOnce(body, ctx = {}) {
       }
 
       const openShift = ctx.user ? await tx.shift.findFirst({ where: { userId: ctx.user.id, closedAt: null }, select: { id: true } }) : null;
-      const invoiceNumber = await nextInvoiceNumber(tx);
+      const { invoiceNumber, fiscalYear, billSeq } = await nextInvoiceNumber(tx, settings);
+      const mode = billingMode(settings);
       const created = await tx.invoice.create({
         data: {
           invoiceNumber,
@@ -620,6 +666,12 @@ async function performCheckoutOnce(body, ctx = {}) {
           paymentMethod,
           paymentRef: verifiedTerminal?.id ?? null,
           customerGstin: body.customerGstin || null,
+          customerAddress: buyerAddress || null,
+          customerPan: buyerPan || null,
+          sellerPan: mode !== 'legacy' ? settings.panNumber || null : null,
+          isVatInvoice: mode === 'vat',
+          fiscalYear,
+          billSeq,
           ...fxFields,
           amountPaid,
           changeDue,
@@ -637,7 +689,7 @@ async function performCheckoutOnce(body, ctx = {}) {
           apiKeyId: ctx.apiKeyId ?? null,
           cashierName: ctx.cashierName ?? null,
           shiftId: openShift?.id ?? null,
-          items: { create: computed.items.map((it, i) => ({ ...it, warrantyMonths: lines[i].product.warrantyMonths || 0, costPrice: lines[i].product.purchasePrice || 0, variantId: lines[i].variant?.id ?? null, variantLabel: variantLabel(lines[i].variant) })) },
+          items: { create: computed.items.map((it, i) => ({ ...it, hsCode: lines[i].product.hsn || null, warrantyMonths: lines[i].product.warrantyMonths || 0, costPrice: lines[i].product.purchasePrice || 0, variantId: lines[i].variant?.id ?? null, variantLabel: variantLabel(lines[i].variant) })) },
         },
         include: { items: true },
       });

@@ -39,6 +39,8 @@ export interface CartDraft {
   customerName: string;
   customerPhone: string;
   gstin: string;
+  buyerPan: string;
+  buyerAddress: string;
   discountType: "percent" | "amount" | null;
   discountValue: number;
   paymentMethod: PaymentMethod;
@@ -98,6 +100,8 @@ function normalize(input: CartDraftInput, savedAt: number): CartDraft {
     customerName: asString(input.customerName),
     customerPhone: asString(input.customerPhone),
     gstin: asString(input.gstin),
+    buyerPan: asString(input.buyerPan),
+    buyerAddress: asString(input.buyerAddress),
     discountType:
       input.discountType === "percent" || input.discountType === "amount" ? input.discountType : null,
     discountValue: isFiniteNumber(input.discountValue) ? Math.max(0, input.discountValue) : 0,

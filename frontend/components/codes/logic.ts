@@ -56,6 +56,58 @@ export interface PrintLayout {
   header: string;
   footer: string;
   scale100: boolean;
+  // QR size (mirrors backend/src/lib/codes/layout.js): preset default
+  // "large"; qrSizeMm > 0 is an explicit printed size in mm.
+  qrSizePreset: QrSizePreset;
+  qrSizeMm: number;
+}
+
+export type QrSizePreset = "small" | "medium" | "large" | "xlarge";
+export const QR_SIZE_PRESETS: QrSizePreset[] = ["small", "medium", "large", "xlarge"];
+export const QR_PRESETS: Record<QrSizePreset, { both: number; qr: number }> = {
+  small: { both: 0.3, qr: 0.5 },
+  medium: { both: 0.4, qr: 0.65 },
+  large: { both: 0.5, qr: 0.82 },
+  xlarge: { both: 0.6, qr: 0.95 },
+};
+export const QR_GAP_MM = 1.5;
+export const QR_MIN_MODULE_MM = 0.33;
+
+/** Printed QR size in mm for a label (same formula as the PDF engine). */
+export function resolveQrSizeMm(opts: {
+  layout: Pick<PrintLayout, "qrSizePreset" | "qrSizeMm">;
+  mode: PrintMode;
+  innerWmm: number;
+  innerHmm: number;
+  codeHmm?: number;
+}): number {
+  const preset = QR_PRESETS[opts.layout.qrSizePreset] ?? QR_PRESETS.large;
+  const explicit = opts.layout.qrSizeMm > 0 ? opts.layout.qrSizeMm : 0;
+  if (opts.mode === "both" || opts.mode === "full") {
+    const minBarcodeMm = opts.layout.qrSizePreset === "xlarge" ? 20 : 24;
+    const cap = Math.max(8, Math.min(opts.innerHmm, opts.innerWmm - minBarcodeMm - QR_GAP_MM));
+    const target = explicit || opts.innerWmm * preset.both;
+    return Math.max(6, Math.min(target, cap));
+  }
+  const cap = Math.max(6, Math.min(opts.codeHmm ?? opts.innerHmm, opts.innerWmm));
+  const target = explicit || opts.innerWmm * preset.qr;
+  return Math.max(6, Math.min(target, cap));
+}
+
+/** Estimated QR module size in mm (quiet zone 4 modules per side). */
+export function qrModuleMm(sizeMm: number, payloadLength = 12): number {
+  const table: [number, number][] = [[14, 21], [26, 25], [42, 29], [62, 33], [84, 37], [106, 41], [122, 45], [152, 49]];
+  const modules = (table.find(([max]) => payloadLength <= max) ?? [0, 57])[1];
+  return sizeMm / (modules + 8);
+}
+
+/** Estimated printed QR size for the current layout + mode. */
+export function estimateQrMm(layout: PrintLayout, mode: PrintMode): number {
+  const innerWmm = Math.max(1, layout.labelWidthMm - layout.paddingMm * 2);
+  const innerHmm = Math.max(1, layout.labelHeightMm - layout.paddingMm * 2);
+  // QR-only mode reserves compact text lines under the QR.
+  const codeHmm = Math.max(6, innerHmm - 9);
+  return resolveQrSizeMm({ layout, mode, innerWmm, innerHmm, codeHmm });
 }
 
 export const DEFAULT_LAYOUT: PrintLayout = {
@@ -78,6 +130,8 @@ export const DEFAULT_LAYOUT: PrintLayout = {
   header: "",
   footer: "",
   scale100: true,
+  qrSizePreset: "large",
+  qrSizeMm: 0,
 };
 
 export function normalizeLayout(raw: unknown): PrintLayout {
@@ -114,6 +168,10 @@ export function normalizeLayout(raw: unknown): PrintLayout {
     header: typeof r.header === "string" ? r.header : "",
     footer: typeof r.footer === "string" ? r.footer : "",
     scale100: typeof r.scale100 === "boolean" ? r.scale100 : true,
+    qrSizePreset: QR_SIZE_PRESETS.includes(r.qrSizePreset as QrSizePreset)
+      ? (r.qrSizePreset as QrSizePreset)
+      : "large",
+    qrSizeMm: Math.min(200, Math.max(0, num(r.qrSizeMm, 0))),
   };
 }
 
@@ -155,6 +213,7 @@ export type LayoutWarning =
   | "rowsMismatch"
   | "marginsTooLarge"
   | "smallLabel"
+  | "qrTooSmall"
   | "invalidSize";
 
 export function validateLayout(layout: PrintLayout, mode?: PrintMode): LayoutWarning[] {
@@ -178,6 +237,9 @@ export function validateLayout(layout: PrintLayout, mode?: PrintMode): LayoutWar
     warnings.push("smallLabel");
   } else if (mode === "qr" && (layout.labelWidthMm < 20 || layout.labelHeightMm < 20)) {
     warnings.push("smallLabel");
+  }
+  if (mode === "both" || mode === "full" || mode === "qr") {
+    if (qrModuleMm(estimateQrMm(layout, mode)) < QR_MIN_MODULE_MM) warnings.push("qrTooSmall");
   }
   return warnings;
 }

@@ -9,6 +9,7 @@ const { drawQrPdf } = require('./verifactu/qr');
 
 const { formatMoney } = require('./format');
 const { usesSpanishInvoices } = require('./region');
+const { billView } = require('./nepalBilling');
 // A drawn horizontal rule spanning the content width. Earlier this used
 // repeated '-'/'=' characters via doc.text(), but at this page width that
 // wraps onto multiple lines instead of drawing a single separator.
@@ -41,7 +42,8 @@ function wrappedLines(text, charsPerLine) {
     .reduce((total, line) => total + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
 }
 
-function estimateHeight({ shop, invoice }) {
+function estimateHeight({ shop, invoice, copy = false }) {
+  const bill = billView(shop, invoice, { copy });
   const es = usesSpanishInvoices(shop);
   let h = 40; // top/bottom margins + rounding buffer
   h += 16; // shop name
@@ -50,20 +52,24 @@ function estimateHeight({ shop, invoice }) {
   if ([shop.city, shop.state].filter(Boolean).join(', ')) h += 10;
   if (shop.phone) h += 10;
   if ((es && shop.vfNif) || (shop.gstEnabled && shop.gstNumber)) h += 10;
+  if (bill.isNepal) h += 44; // title + PAN + BS date + buyer/payment lines (generous)
+  if (bill.copy || bill.cancelled) h += 14;
   h += 12; // spacer + rule
-  h += 32; // date/bill/customer, 3 lines
+  h += bill.isNepal ? 58 : 32; // date/bill/customer lines
   h += 8; // rule
   h += 20; // table header row
   for (const it of invoice.items) {
     h += wrappedLines(it.name, CHARS_PER_LINE_NAME) * 10 + 4;
-    if (shop.gstEnabled && shop.showGst && it.taxRate > 0) h += 9;
+    if ((bill.isVat || (shop.gstEnabled && shop.showGst && !bill.isNepal)) && it.taxRate > 0) h += 9;
     if (it.serials?.length) h += it.serials.length * 9 + 2;
   }
   if (shop.signatureFile) h += 44;
   h += 8; // rule
   h += 13; // subtotal
   if (invoice.discountAmount > 0) h += 13;
-  if (shop.gstEnabled && invoice.taxAmount > 0) h += es ? 13 : 26; // IVA, or CGST + SGST
+  if (bill.isVat) h += 26; // taxable + VAT rows
+  else if (shop.gstEnabled && invoice.taxAmount > 0 && !bill.isNepal) h += es ? 13 : 26; // IVA, or CGST + SGST
+  if (bill.isNepal) h += 52; // amount in words + exchange note + signature line
   if (invoice.verifactu) h += 150; // Spain VERI*FACTU: invoice number, heading, 35 mm QR, legends
   if (invoice.loyaltyDiscount > 0) h += 13;
   if (invoice.returnValue > 0) h += 13;
@@ -84,10 +90,11 @@ function estimateHeight({ shop, invoice }) {
   return Math.max(300, Math.ceil(h) + 40);
 }
 
-function buildReceiptPdf({ shop, invoice }) {
+function buildReceiptPdf({ shop, invoice, copy = false }) {
   const es = usesSpanishInvoices(shop); // Spain: IVA wording and the NIF instead of India's GST
+  const bill = billView(shop, invoice, { copy });
   return new Promise((resolve, reject) => {
-    const height = estimateHeight({ shop, invoice });
+    const height = estimateHeight({ shop, invoice, copy });
     const doc = new PDFDocument({ size: [227, height], margin: 16 }); // ~80mm wide, height fit to this receipt
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
@@ -106,14 +113,32 @@ function buildReceiptPdf({ shop, invoice }) {
     if (cityState) doc.text(cityState, { align: 'center' });
     if (shop.phone) doc.text(`Ph: ${shop.phone}`, { align: 'center' });
     if (es && shop.vfNif) doc.text(`NIF: ${shop.vfNif}`, { align: 'center' });
+    else if (bill.isNepal && bill.sellerPan) doc.text(`${bill.sellerPanLabel} ${bill.sellerPan}`, { align: 'center' });
     else if (shop.gstEnabled && shop.gstNumber) doc.text(`GSTIN: ${shop.gstNumber}`, { align: 'center' });
+    if (bill.isNepal) {
+      // Core PDF fonts have no Devanagari glyphs — transliteration here,
+      // real Devanagari on the HTML receipt.
+      doc.font('Helvetica-Bold').fontSize(10).text(`${bill.titleEn} / ${bill.titleRoman}`, { align: 'center' });
+      doc.font('Helvetica').fontSize(8);
+    }
+    if (bill.cancelled) doc.font('Helvetica-Bold').fontSize(11).text('CANCELLED', { align: 'center' }).font('Helvetica').fontSize(8);
+    if (bill.copy) doc.font('Helvetica-Bold').fontSize(9).text('COPY OF ORIGINAL', { align: 'center' }).font('Helvetica').fontSize(8);
 
     doc.moveDown(0.5);
     rule(doc, { dashed: true });
     const date = new Date(invoice.createdAt || Date.now());
-    doc.text(`${date.toLocaleString()}`);
-    doc.text(`Bill: #${invoice.invoiceNumber}`);
-    doc.text(`Cust: ${invoice.customerName || 'Walk-in Customer'}${invoice.customerPhone ? ` · ${invoice.customerPhone}` : ''}`);
+    if (bill.isNepal) {
+      doc.text(`Bill No: ${invoice.invoiceNumber}`);
+      doc.text(`Date: ${bill.bsDate ? `${bill.bsDate} BS · ` : ''}${bill.adDate} AD · ${bill.time}`);
+      doc.text(`Buyer: ${bill.buyerName}${invoice.customerPhone ? ` · ${invoice.customerPhone}` : ''}`);
+      if (bill.buyerAddress) doc.text(`Address: ${bill.buyerAddress}`);
+      if (bill.buyerPan) doc.text(`Buyer PAN: ${bill.buyerPan}`);
+      doc.text(`Payment: ${paymentMethodLabel(invoice.paymentMethod)}${invoice.cashierName ? ` · Issued by: ${invoice.cashierName}` : ''}`);
+    } else {
+      doc.text(`${date.toLocaleString()}`);
+      doc.text(`Bill: #${invoice.invoiceNumber}`);
+      doc.text(`Cust: ${invoice.customerName || 'Walk-in Customer'}${invoice.customerPhone ? ` · ${invoice.customerPhone}` : ''}`);
+    }
     rule(doc, { dashed: true });
 
     const colName = width * 0.28;
@@ -135,11 +160,12 @@ function buildReceiptPdf({ shop, invoice }) {
     doc.font('Helvetica').fontSize(8);
     rule(doc, { dashed: true });
 
-    for (const it of invoice.items) {
+    invoice.items.forEach((it, idx) => {
       y = doc.y;
-      const base = it.price * it.quantity;
-      doc.text(it.name, doc.page.margins.left, y, { width: colName });
-      const rowHeight = doc.heightOfString(it.name, { width: colName });
+      const base = bill.isNepal ? it.total : it.price * it.quantity;
+      const itemName = bill.isNepal ? `${idx + 1}. ${it.name}` : it.name;
+      doc.text(itemName, doc.page.margins.left, y, { width: colName });
+      const rowHeight = doc.heightOfString(itemName, { width: colName });
       doc.text(it.unit ? `${it.quantity} ${it.unit}` : String(it.quantity), doc.page.margins.left + colName, y, {
         width: colQty - GAP,
         align: 'right',
@@ -147,15 +173,22 @@ function buildReceiptPdf({ shop, invoice }) {
       doc.text(formatMoney(sym, it.price), doc.page.margins.left + colName + colQty, y, { width: colRate - GAP, align: 'right' });
       doc.text(formatMoney(sym, base), doc.page.margins.left + colName + colQty + colRate, y, { width: colAmt, align: 'right' });
       doc.y = y + Math.max(rowHeight, 11);
-      if (shop.gstEnabled && shop.showGst && it.taxRate > 0) {
+      if (bill.isVat && it.taxRate > 0) {
+        doc.fontSize(6.5).fillColor('#666').text(`  VAT @ ${it.taxRate}%`);
+        doc.fontSize(8).fillColor('#000');
+      } else if (shop.gstEnabled && shop.showGst && it.taxRate > 0 && !bill.isNepal) {
         doc.fontSize(6.5).fillColor('#666').text(`  ${es ? 'IVA' : 'GST'} @ ${it.taxRate}%`);
+        doc.fontSize(8).fillColor('#000');
+      }
+      if (bill.isNepal && (it.hsCode || it.product?.hsn)) {
+        doc.fontSize(6.5).fillColor('#666').text(`  HS ${it.hsCode || it.product.hsn}`);
         doc.fontSize(8).fillColor('#000');
       }
       for (const s of it.serials || []) {
         doc.fontSize(6.5).fillColor('#444').text(`  S/N ${s.serial}`);
       }
       doc.fontSize(8).fillColor('#000');
-    }
+    });
 
     rule(doc, { dashed: true });
 
@@ -172,7 +205,10 @@ function buildReceiptPdf({ shop, invoice }) {
       const label = invoice.discountType === 'percent' ? `Discount (${invoice.discountValue}%)` : 'Discount';
       totalLine(label, `- ${formatMoney(sym, invoice.discountAmount)}`);
     }
-    if (shop.gstEnabled && invoice.taxAmount > 0) {
+    if (bill.isVat) {
+      totalLine('Taxable Amount', formatMoney(sym, bill.taxableAmount));
+      totalLine(`VAT ${bill.vatRate}%`, formatMoney(sym, bill.vatAmount));
+    } else if (shop.gstEnabled && invoice.taxAmount > 0 && !bill.isNepal) {
       // Prices are MRP — GST-inclusive by law — so this is a breakup of
       // tax already inside the total, not an addition to it.
       if (es) {
@@ -189,7 +225,7 @@ function buildReceiptPdf({ shop, invoice }) {
     if (invoice.returnValue > 0) totalLine('Returns', `- ${formatMoney(sym, invoice.returnValue)}`);
     if (invoice.creditApplied > 0) totalLine('Store credit used', `- ${formatMoney(sym, invoice.creditApplied)}`);
 
-    const payable = Math.max(0, Math.round((invoice.totalAmount - invoice.returnValue - invoice.creditApplied) * 100) / 100);
+    const payable = Math.max(0, Math.round((invoice.totalAmount - (invoice.returnValue || 0) - (invoice.creditApplied || 0)) * 100) / 100);
     const hasRefund = invoice.refundValue > 0;
     // Same netting story as receipt.js: on a refund-outcome bill, show where
     // an old due went before the final refund line, or the receipt reads as
@@ -232,6 +268,15 @@ function buildReceiptPdf({ shop, invoice }) {
       doc.font('Helvetica');
     }
 
+    if (bill.isNepal) {
+      doc.moveDown(0.5);
+      rule(doc, { dashed: true });
+      doc.fontSize(7.5).text(`In words: Rupees ${bill.wordsEn}`);
+      doc.text(`Aksharma: Rupaiya ${bill.wordsNeRoman}`);
+      if (shop.exchangeValidityDays > 0) doc.text(`Exchange within ${shop.exchangeValidityDays} days with this bill.`);
+      doc.moveDown(1.2);
+      doc.text(`Signature: ______________________${shop.signatoryName ? `  ${shop.signatoryName}` : ''}`);
+    }
     doc.moveDown(0.5);
     rule(doc, { dashed: true });
     doc.fontSize(8).text(shop.receiptFooter || 'Thank You! Visit Again.', { align: 'center' });

@@ -14,7 +14,9 @@ import { useToast } from "@/components/Toast";
 import { useTranslation } from "@/components/I18nProvider";
 import { paymentMethodLabel } from "@/lib/enumLabels";
 import { formatMoney, currencySymbolOf } from "@/lib/format";
-import { ApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
+import { useMe } from "@/hooks/useAuth";
+import { useQueryClient } from "@tanstack/react-query";
 import type { RefundMethod } from "@/lib/types";
 import { focusFirstKeyboardRow, useFocusTrap, useRovingNavigation } from "@/hooks/useKeyboard";
 
@@ -82,6 +84,9 @@ export default function SalesPage() {
                       <button type="button" data-kb-open onClick={() => setSelectedId(inv.id)} className="rounded font-medium text-brand hover:underline">
                         {inv.invoiceNumber}
                       </button>
+                      {inv.status === "CANCELLED" && (
+                        <span className="ml-2 rounded bg-danger/10 px-1.5 py-0.5 text-[10px] font-bold text-danger">{t("sales.cancelled")}</span>
+                      )}
                     </td>
                     <td className="py-2.5 pr-4 text-foreground/70">{new Date(inv.createdAt).toLocaleString()}</td>
                     <td className="py-2.5 pr-4 text-foreground/70">{inv.customerName}</td>
@@ -105,6 +110,8 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
   const { data: returns } = useReturnsForInvoice(id);
   const createReturn = useCreateReturn();
   const { withPasswordConfirm } = usePasswordConfirm();
+  const { data: me } = useMe();
+  const queryClient = useQueryClient();
   const { show } = useToast();
   const { t } = useTranslation();
   const money = (n: number) => formatMoney(n, sym);
@@ -156,6 +163,23 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
     }
   }
 
+  async function cancelBill() {
+    if (!invoice) return;
+    const reason = window.prompt(t("sales.cancelReasonPrompt"))?.trim();
+    if (!reason) return;
+    try {
+      const done = await withPasswordConfirm(t("sales.cancelConfirm"), (confirmPassword) =>
+        api.post(`/invoices/${invoice.id}/cancel`, { reason, confirmPassword })
+      );
+      if (!done) return;
+      await queryClient.invalidateQueries({ queryKey: ["invoices"] });
+      await queryClient.invalidateQueries({ queryKey: ["invoice", id] });
+      show(t("sales.cancelledDone"), "success");
+    } catch (err) {
+      show(err instanceof ApiError ? err.message : t("sales.cancelFailed"), "error");
+    }
+  }
+
   return (
     <div
       className="fixed inset-0 z-40 flex justify-end bg-black/50"
@@ -190,6 +214,14 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
             <div className="text-foreground/60">
               <p>{new Date(invoice.createdAt).toLocaleString()}</p>
               <p>{invoice.customerName}{invoice.customerPhone ? ` · ${invoice.customerPhone}` : ""}</p>
+              {invoice.customerAddress && <p>{t("sales.buyerAddress")}: {invoice.customerAddress}</p>}
+              {invoice.customerPan && <p>{t("sales.buyerPan")}: {invoice.customerPan}</p>}
+              {invoice.status === "CANCELLED" && (
+                <p className="font-semibold text-danger">
+                  {t("sales.cancelled")}{invoice.cancelReason ? ` — ${invoice.cancelReason}` : ""}
+                  {invoice.cancelledBy ? ` (${invoice.cancelledBy})` : ""}
+                </p>
+              )}
             </div>
 
             <div className="overflow-x-auto rounded-lg border border-border">
@@ -219,7 +251,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
             <div className="flex flex-col gap-1">
               <Line label={t("sales.subtotal")} value={money(invoice.subtotal)} />
               {invoice.discountAmount > 0 && <Line label={t("sales.discount")} value={`- ${money(invoice.discountAmount)}`} />}
-              {invoice.taxAmount > 0 && <Line label={t("sales.gstIncluded")} value={money(invoice.taxAmount)} />}
+              {invoice.taxAmount > 0 && <Line label={invoice.isVatInvoice ? "VAT 13% (included)" : t("sales.gstIncluded")} value={money(invoice.taxAmount)} />}
               {invoice.loyaltyDiscount > 0 && (
                 <Line label={t("sales.loyalty", { points: invoice.pointsRedeemed })} value={`- ${money(invoice.loyaltyDiscount)}`} />
               )}
@@ -233,9 +265,16 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
               {invoice.pointsEarned > 0 && <Line label={t("sales.pointsEarned")} value={`${invoice.pointsEarned}`} />}
             </div>
 
-            <ReceiptActions invoiceId={id} />
-            <ShareActions invoiceId={id} />
+            <ReceiptActions invoiceId={id} copy />
+            <ShareActions invoiceId={id} copy />
+            <p className="text-xs text-foreground/50">{t("sales.copyNote")}</p>
+            {me?.role === "admin" && invoice.status !== "CANCELLED" && (
+              <Button type="button" variant="secondary" onClick={cancelBill}>
+                {t("sales.cancelBill")}
+              </Button>
+            )}
 
+            {invoice.status !== "CANCELLED" && (
             <form className="rounded-lg border border-border p-4" onSubmit={(e) => { e.preventDefault(); processReturn(); }}>
               <h3 className="mb-3 flex items-center gap-1.5 text-sm font-semibold text-foreground">
                 <Undo2 className="h-4 w-4" aria-hidden="true" />
@@ -323,6 +362,7 @@ function InvoiceDrawer({ id, sym, onClose }: { id: number; sym: string; onClose:
                 </div>
               )}
             </form>
+            )}
           </div>
         )}
       </div>

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useTranslation } from "@/components/I18nProvider";
 import { Toggle } from "@/components/ui/Toggle";
-import { PAPER_SIZES, type LayoutShow, type PaperKind, type PrintLayout } from "./logic";
+import { PAPER_SIZES, QR_MIN_MODULE_MM, QR_SIZE_PRESETS, estimateQrMm, qrModuleMm, type LayoutShow, type PaperKind, type PrintLayout, type PrintMode, type QrSizePreset } from "./logic";
 import { NumField, PlainNumField, inputCls, labelCls } from "./shared";
 
 const SHOW_KEYS: { key: keyof LayoutShow; labelKey: "codes.showName" | "codes.showSku" | "codes.showNfs" | "codes.showBarcodeText" | "codes.showPrice" | "codes.showVariant" | "codes.showLogo" }[] = [
@@ -16,12 +16,21 @@ const SHOW_KEYS: { key: keyof LayoutShow; labelKey: "codes.showName" | "codes.sh
   { key: "logo", labelKey: "codes.showLogo" },
 ];
 
+const QR_PRESET_LABELS: Record<QrSizePreset, "codes.qrSizeSmall" | "codes.qrSizeMedium" | "codes.qrSizeLarge" | "codes.qrSizeXlarge"> = {
+  small: "codes.qrSizeSmall",
+  medium: "codes.qrSizeMedium",
+  large: "codes.qrSizeLarge",
+  xlarge: "codes.qrSizeXlarge",
+};
+
 export function LayoutForm({
   layout,
   onChange,
+  mode = "both",
 }: {
   layout: PrintLayout;
   onChange: (layout: PrintLayout) => void;
+  mode?: PrintMode;
 }) {
   const { t } = useTranslation();
   const [unit, setUnit] = useState<"mm" | "inch">("mm");
@@ -103,6 +112,45 @@ export function LayoutForm({
         </label>
         {num(t("codes.padding"), layout.paddingMm, (mm) => set({ paddingMm: mm }))}
       </div>
+
+      <fieldset>
+        <legend className="mb-2 text-xs font-medium text-foreground-muted">{t("codes.qrSize")}</legend>
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t("codes.qrSize")}>
+          {QR_SIZE_PRESETS.map((preset) => (
+            <button
+              key={preset}
+              type="button"
+              aria-pressed={layout.qrSizePreset === preset && layout.qrSizeMm === 0}
+              onClick={() => set({ qrSizePreset: preset, qrSizeMm: 0 })}
+              className={`rounded-lg border px-3 py-1.5 text-sm ${layout.qrSizePreset === preset && layout.qrSizeMm === 0 ? "border-brand bg-brand/10 font-semibold text-brand" : "border-border text-foreground"}`}
+            >
+              {t(QR_PRESET_LABELS[preset])}
+            </button>
+          ))}
+        </div>
+        <label className="mt-3 flex items-center gap-3 text-sm">
+          <span className={labelCls}>{t("codes.qrSizeMm")}</span>
+          <input
+            type="range"
+            min={0}
+            max={60}
+            step={1}
+            value={layout.qrSizeMm}
+            aria-label={t("codes.qrSizeMm")}
+            onChange={(e) => set({ qrSizeMm: Number(e.target.value) })}
+            className="flex-1"
+          />
+          <span className="w-24 text-right tabular-nums">
+            {layout.qrSizeMm > 0 ? `${layout.qrSizeMm} mm` : t("codes.qrSizeAuto")}
+          </span>
+        </label>
+        <p className="mt-1 text-xs text-foreground-muted">
+          {t("codes.qrPrintedSize", { mm: estimateQrMm(layout, mode).toFixed(1) })} · {t("codes.qrSizeHint")}
+        </p>
+        {qrModuleMm(estimateQrMm(layout, mode)) < QR_MIN_MODULE_MM && (
+          <p role="alert" className="mt-1 text-xs font-medium text-warning">{t("codes.qrTooSmall")}</p>
+        )}
+      </fieldset>
 
       <Toggle label={t("codes.border")} checked={layout.border} onChange={(v) => set({ border: v })} />
 

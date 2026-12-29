@@ -55,6 +55,11 @@ function computeSale(lines, opts) {
   const { discountType = null, discountValue = 0, pointsRedeemed = 0, settings } = opts;
 
   const gstEnabled = !!settings?.gstEnabled;
+  // Nepal VAT-registered shop: 13% VAT is inside the MRP and backed out
+  // for the tax-invoice breakup, exactly like GST above. A product with
+  // its own positive taxRate keeps that rate; otherwise the standard
+  // Nepal VAT rate of 13% applies.
+  const vatRegistered = !!settings?.vatRegistered;
 
   const effectivePrices = lines.map((l) => effectivePrice(l.product));
   // MRP-inclusive line totals — this IS what the customer pays before any
@@ -113,7 +118,13 @@ function computeSale(lines, opts) {
   const items = lines.map((l, i) => {
     const base = bases[i];
     const discountedBase = discountedBases[i]; // still inclusive — the actual line charge
-    const rate = gstEnabled ? l.product.taxRate || 0 : 0;
+    const rate = vatRegistered
+      ? l.product.taxRate > 0
+        ? l.product.taxRate
+        : 13
+      : gstEnabled
+        ? l.product.taxRate || 0
+        : 0;
     const taxAmount = rate > 0 ? round2(discountedBase - discountedBase / (1 + rate / 100)) : 0;
     return {
       productId: l.product.id,

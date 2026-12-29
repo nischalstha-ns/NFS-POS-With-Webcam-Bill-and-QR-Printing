@@ -17,7 +17,7 @@ import { api, ApiError } from "@/lib/api";
 //     printer (see backend/src/lib/escposUsb.js) — no print dialog, no
 //     "Save as PDF" detour, just the receipt cutting off the roll. Requires
 //     the backend's USB device passthrough (see docker-compose.yml).
-export function ReceiptActions({ invoiceId, className }: { invoiceId: number; className?: string }) {
+export function ReceiptActions({ invoiceId, className, copy = false }: { invoiceId: number; className?: string; copy?: boolean }) {
   const { show } = useToast();
   const { t } = useTranslation();
   const [printingUsb, setPrintingUsb] = useState(false);
@@ -25,7 +25,7 @@ export function ReceiptActions({ invoiceId, className }: { invoiceId: number; cl
   async function printViaUsb() {
     setPrintingUsb(true);
     try {
-      await api.post(`/print/${invoiceId}/usb`);
+      await api.post(`/print/${invoiceId}/usb`, { copy });
       show(t("receipt.sentUsb"), "success");
     } catch (err) {
       show(
@@ -41,11 +41,11 @@ export function ReceiptActions({ invoiceId, className }: { invoiceId: number; cl
 
   return (
     <div className={`flex flex-wrap gap-2 ${className || ""}`}>
-      <Button type="button" variant="secondary" onClick={() => openReceiptPrint(invoiceId)}>
+      <Button type="button" variant="secondary" onClick={() => openReceiptPrint(invoiceId, copy)}>
         <Printer className="h-4 w-4" aria-hidden="true" />
         {t("receipt.print")}
       </Button>
-      <a href={`/api/print/${invoiceId}/pdf`} download className={buttonClasses("secondary")}>
+      <a href={`/api/print/${invoiceId}/pdf${copy ? "?copy=1" : ""}`} download className={buttonClasses("secondary")}>
         <Download className="h-4 w-4" aria-hidden="true" />
         {t("receipt.downloadPdf")}
       </a>

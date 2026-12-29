@@ -40,6 +40,7 @@ const WARNING_KEYS: Record<LayoutWarning, TranslationKey> = {
   rowsMismatch: "codes.warnRowsMismatch",
   marginsTooLarge: "codes.warnMarginsTooLarge",
   smallLabel: "codes.warnSmallLabel",
+  qrTooSmall: "codes.qrTooSmall",
   invalidSize: "codes.warnInvalidSize",
 };
 
@@ -436,7 +437,7 @@ export function PrintCenterTab({
                 </select>
               </label>
             </div>
-            <LayoutForm layout={layout} onChange={(l) => { setLayout(l); setPreviewPage(1); }} />
+            <LayoutForm layout={layout} mode={mode} onChange={(l) => { setLayout(l); setPreviewPage(1); }} />
           </Card>
         </div>
 

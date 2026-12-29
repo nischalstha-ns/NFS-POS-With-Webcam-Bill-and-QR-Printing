@@ -42,7 +42,7 @@ export interface ShopSettings {
   pincode: string | null;
   signatureFile: string | null;
   signatoryName: string | null;
-  invoiceLayout: "receipt" | "a4";
+  invoiceLayout: "receipt" | "a4" | "a5";
   // Nepal payments (admin-configured in Settings > Payments): eSewa,
   // FonePay, generic bank QR. QR image file name only; see lib/nepalPayments.
   esewaEnabled: boolean;
@@ -65,6 +65,13 @@ export interface ShopSettings {
   qrInstructions: string | null;
   termsText: string | null;
   cashDrawer: boolean;
+  // Nepal billing (Settings > Nepal Billing / PAN). panNumber is the
+  // 9-digit Nepal PAN; vatRegistered bills are TAX INVOICE with 13% VAT.
+  vatRegistered?: boolean;
+  billPrefix?: string | null;
+  billStartNumber?: number | null;
+  billStartFiscalYear?: string | null;
+  showBsDate?: boolean;
   advancedFeaturesEnabled?: boolean;
   exchangeValidityDays?: number;
   serialTracking: boolean;
@@ -153,6 +160,8 @@ export interface Customer {
   creditBalance: number;
   visits: number;
   gstin: string | null;
+  panNumber?: string | null;
+  address?: string | null;
   cardUid: string | null;
   createdAt: string;
 }
@@ -173,6 +182,7 @@ export interface InvoiceItem {
   discountValue?: number;
   discountAmount?: number;
   warrantyMonths?: number;
+  hsCode?: string | null;
   serials?: { serial: string; warrantyEndsAt: string | null }[];
 }
 
@@ -206,6 +216,17 @@ export interface Invoice {
   pointsEarned: number;
   source?: string;
   cashierName?: string | null;
+  // Nepal billing snapshot + cancellation state.
+  customerAddress?: string | null;
+  customerPan?: string | null;
+  sellerPan?: string | null;
+  isVatInvoice?: boolean;
+  fiscalYear?: string | null;
+  billSeq?: number | null;
+  status?: "COMPLETED" | "CANCELLED";
+  cancelledAt?: string | null;
+  cancelledBy?: string | null;
+  cancelReason?: string | null;
   payCurrency?: string | null;
   payRate?: number | null;
   payAmount?: number | null;

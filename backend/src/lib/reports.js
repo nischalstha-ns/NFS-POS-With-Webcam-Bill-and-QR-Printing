@@ -32,11 +32,11 @@ async function totalsFor(start, end) {
   const [inv] = await prisma.$queryRaw`
     SELECT COUNT(*) AS bills, COALESCE(SUM(totalAmount),0) AS revenue, COALESCE(SUM(taxAmount),0) AS tax,
            COALESCE(SUM(returnValue),0) AS returns, COALESCE(SUM(discountAmount),0) AS discounts
-    FROM Invoice WHERE createdAt >= ${start} AND createdAt < ${end}`;
+    FROM Invoice WHERE createdAt >= ${start} AND createdAt < ${end} AND status != 'CANCELLED'`;
   const [cost] = await prisma.$queryRaw`
     SELECT COALESCE(SUM(ii.costPrice * ii.quantity),0) AS cost, COALESCE(SUM(ii.total - ii.taxAmount),0) AS net
     FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
-    WHERE i.createdAt >= ${start} AND i.createdAt < ${end}`;
+    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED'`;
   // Shop kharcha in the same window: profit that ignores rent/tea/talab
   // lies, so netProfit deducts expenses. grossProfit keeps its old meaning
   // (sales margin only) — existing fields are unchanged, these are added.
@@ -78,18 +78,18 @@ async function overview(from, to) {
   const [totals, previous, invoices, categories, products, expenseRows] = await Promise.all([
     totalsFor(start, end),
     totalsFor(prevStart, start),
-    prisma.invoice.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { createdAt: true, totalAmount: true } }),
+    prisma.invoice.findMany({ where: { createdAt: { gte: start, lt: end }, status: { not: 'CANCELLED' } }, select: { createdAt: true, totalAmount: true } }),
     prisma.$queryRaw`
       SELECT COALESCE(p.category,'Uncategorised') AS category, SUM(ii.quantity) AS qty,
              SUM(ii.total - ii.taxAmount) AS net, SUM(ii.costPrice * ii.quantity) AS cost
       FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId JOIN Product p ON p.id = ii.productId
-      WHERE i.createdAt >= ${start} AND i.createdAt < ${end}
+      WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED'
       GROUP BY COALESCE(p.category,'Uncategorised') ORDER BY net DESC`,
     prisma.$queryRaw`
       SELECT ii.productId AS id, ii.name AS name, SUM(ii.quantity) AS qty,
              SUM(ii.total - ii.taxAmount) AS net, SUM(ii.costPrice * ii.quantity) AS cost
       FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
-      WHERE i.createdAt >= ${start} AND i.createdAt < ${end}
+      WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED'
       GROUP BY ii.productId, ii.name ORDER BY net DESC LIMIT 15`,
     prisma.expense.findMany({ where: { date: { gte: start, lt: end } }, select: { date: true, amount: true } }),
   ]);
@@ -184,7 +184,7 @@ async function gstr1(month) {
     SELECT i.id AS invId, i.invoiceNumber, i.createdAt, i.customerName, i.customerGstin, i.totalAmount,
            ii.taxRate, ii.total, ii.taxAmount, ii.quantity, ii.unit, p.hsn AS hsn
     FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId JOIN Product p ON p.id = ii.productId
-    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} ORDER BY i.id`;
+    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED' ORDER BY i.id`;
 
   const b2bMap = new Map();
   const b2csMap = new Map();
@@ -220,6 +220,9 @@ async function gstr1(month) {
     hsnMap.set(hk, h);
   }
 
+  const cancelledDocs = await prisma.invoice.count({
+    where: { createdAt: { gte: start, lt: end }, status: 'CANCELLED' },
+  });
   const docs = await prisma.invoice.aggregate({
     where: { createdAt: { gte: start, lt: end } },
     _min: { invoiceNumber: true },
@@ -237,7 +240,7 @@ async function gstr1(month) {
     b2b: [...b2bMap.values()],
     b2cs: [...b2csMap.values()],
     hsn: [...hsnMap.values()],
-    docs: { from: docs._min.invoiceNumber, to: docs._max.invoiceNumber, total: docs._count, cancelled: 0 },
+    docs: { from: docs._min.invoiceNumber, to: docs._max.invoiceNumber, total: docs._count, cancelled: cancelledDocs },
     creditNotes: returns.map((r) => ({ date: dayKey(r.createdAt), originalInvoice: r.invoice.invoiceNumber, gstin: r.invoice.customerGstin, value: round2(r.totalRefund) })),
     notice: 'Prepared from POS data for the GST offline tool / your accountant. Credit notes are listed for adjustment; review before filing.',
   };
@@ -261,7 +264,7 @@ async function taxSummaryCsv(from, to) {
   const rows = await prisma.$queryRaw`
     SELECT ii.taxRate AS rate, SUM(ii.total - ii.taxAmount) AS taxable, SUM(ii.taxAmount) AS tax, SUM(ii.total) AS gross
     FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
-    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} GROUP BY ii.taxRate ORDER BY ii.taxRate`;
+    WHERE i.createdAt >= ${start} AND i.createdAt < ${end} AND i.status != 'CANCELLED' GROUP BY ii.taxRate ORDER BY ii.taxRate`;
   return toCsv([['Tax rate %', 'Taxable value', 'Tax', 'Gross'], ...rows.map((r) => [r.rate, round2(Number(r.taxable)), round2(Number(r.tax)), round2(Number(r.gross))])]);
 }
 

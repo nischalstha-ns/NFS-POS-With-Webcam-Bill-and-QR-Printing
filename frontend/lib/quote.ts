@@ -73,6 +73,7 @@ export interface Quote {
 // total for the on-screen breakup, never added on top of it.
 export function quoteSale({ cart, discountType, discountValue, pointsRedeemed, settings }: QuoteInput): Quote {
   const gstEnabled = !!settings?.gstEnabled;
+  const vatRegistered = !!settings?.vatRegistered; // Nepal VAT 13% inside MRP, backed out (mirrors pricing.js)
   const effectivePrices = cart.map((c) => effectivePrice(c.product, c.variant));
   const bases = cart.map((c, i) => round2(effectivePrices[i] * c.quantity));
   const subtotal = round2(bases.reduce((a, b) => a + b, 0));
@@ -109,7 +110,7 @@ export function quoteSale({ cart, discountType, discountValue, pointsRedeemed, s
   let taxAmount = 0;
   cart.forEach((c, i) => {
     const discountedBase = discountedBases[i];
-    const rate = gstEnabled ? c.product.taxRate || 0 : 0;
+    const rate = vatRegistered ? (c.product.taxRate > 0 ? c.product.taxRate : 13) : gstEnabled ? c.product.taxRate || 0 : 0;
     const lineTax = rate > 0 ? round2(discountedBase - discountedBase / (1 + rate / 100)) : 0;
     taxAmount = round2(taxAmount + lineTax);
   });

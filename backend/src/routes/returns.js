@@ -52,6 +52,7 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       const invoice = await tx.invoice.findUnique({ where: { id: body.invoiceId }, include: { items: true } });
       if (!invoice) throw httpError('Invoice not found', 404);
+      if (invoice.status === 'CANCELLED') throw httpError(`Bill ${invoice.invoiceNumber} is cancelled — nothing can be returned against it`, 409);
       assertExchangeValidity({
         settings: await getSettings(tx),
         invoice,

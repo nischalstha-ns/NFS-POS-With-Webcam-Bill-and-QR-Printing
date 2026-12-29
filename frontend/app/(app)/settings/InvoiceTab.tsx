@@ -44,7 +44,7 @@ export function InvoiceTab({ settings }: { settings: ShopSettings }) {
       <Card className="p-6">
         <form className="flex flex-col gap-4" onSubmit={(e) => { e.preventDefault(); save({ invoiceLayout: layout, signatoryName: signatory, termsText: terms }); }}>
         <h2 className="text-base font-semibold">{t("settings.invoice.styleTitle")}</h2>
-        <Select label={t("settings.invoice.layoutLabel")} value={layout} onChange={(e) => setLayout(e.target.value as "receipt" | "a4")} options={[{ value: "receipt", label: t("settings.invoice.layoutReceipt") }, { value: "a4", label: t("settings.invoice.layoutA4") }]} />
+        <Select label={t("settings.invoice.layoutLabel")} value={layout} onChange={(e) => setLayout(e.target.value as "receipt" | "a4" | "a5")} options={[{ value: "receipt", label: t("settings.invoice.layoutReceipt") }, { value: "a4", label: t("settings.invoice.layoutA4") }, { value: "a5", label: t("settings.invoice.layoutA5") }]} />
         <Field label={t("settings.invoice.signatory")} value={signatory} onChange={(e) => setSignatory(e.target.value)} maxLength={100} />
         <label className="flex flex-col gap-1.5 text-sm font-medium">{t("settings.invoice.termsLabel")}
           <textarea value={terms} onChange={(e) => setTerms(e.target.value)} maxLength={600} rows={3} className="rounded-lg border border-border bg-surface px-3 py-2.5 text-sm" placeholder={t("settings.invoice.termsPlaceholder")} />
