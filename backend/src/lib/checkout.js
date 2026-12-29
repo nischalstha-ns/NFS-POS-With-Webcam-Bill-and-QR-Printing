@@ -15,6 +15,7 @@ const { netOfSale, allocateTender, normalizePayments } = require('./settlement')
 const { variantLabel } = require('./variants');
 const { TENDER_METHODS, assertNepalMethodsEnabled } = require('./nepalPayments');
 const { httpError } = require('./http');
+const { assertExchangeValidity } = require('./exchangeValidity');
 const checkoutSchema = z
   .object({
     customerName: z.string().trim().max(200).optional().or(z.literal('')),
@@ -78,6 +79,9 @@ const checkoutSchema = z
     // How to settle a refund that exceeds the purchase: pay it out in cash or
     // keep it as reusable store credit on the customer.
     refundMode: z.enum(['CASH', 'CREDIT']).default('CASH'),
+    // Admin override for an exchange past the validity window
+    // (ShopSettings.exchangeValidityDays). Honoured only for admin users.
+    exchangeOverride: z.boolean().default(false),
     // Existing store credit the customer spends on this bill.
     creditApplied: z.number().min(0).default(0),
     // Idempotency key for API/webhook bills — the same ref never bills twice.
@@ -190,7 +194,7 @@ async function performCheckout(body, ctx = {}) {
 // still returnable (sold minus already returned). The refund defaults to what
 // was originally charged for that quantity and can only be lowered, never
 // raised above it — you can't refund more than the customer paid.
-async function collectReturns(tx, returns) {
+async function collectReturns(tx, returns, { settings = null, user = null, override = false } = {}) {
   let returnValue = 0;
   const restock = new Map();
   const restockVariants = new Map();
@@ -199,6 +203,7 @@ async function collectReturns(tx, returns) {
   for (const grp of returns) {
     const original = await tx.invoice.findUnique({ where: { id: grp.invoiceId }, include: { items: true } });
     if (!original) throw httpError(`Invoice ${grp.invoiceId} not found for return`, 404);
+    assertExchangeValidity({ settings, invoice: original, override, user });
     const itemMap = new Map(original.items.map((it) => [it.id, it]));
     const lines = [];
     let groupRefund = 0;
@@ -505,7 +510,11 @@ async function performCheckoutOnce(body, ctx = {}) {
 
       assertDiscountAllowed(ctx.user, computed);
 
-      const { returnValue, restock, restockVariants, returnRecords, returnSerials } = await collectReturns(tx, body.returns);
+      const { returnValue, restock, restockVariants, returnRecords, returnSerials } = await collectReturns(tx, body.returns, {
+        settings,
+        user: ctx.user || null,
+        override: Boolean(body.exchangeOverride),
+      });
 
       // --- Store credit the customer spends on this bill -------------------
       // Capped at the balance AND at what's still owed after returns, so

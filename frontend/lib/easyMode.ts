@@ -31,6 +31,24 @@ export function applyEasyMode(on: boolean) {
   document.documentElement.classList.toggle("easy-mode", on);
 }
 
+/**
+ * Easy Mode navigation (report 48): only the sections a shop operator uses
+ * every day, in this order. /udharo and /day-end are Phase B pages; they
+ * are listed here so Easy Mode picks them up as soon as those routes land.
+ * Permission/admin rules still apply on top (see lib/nav.ts), so a cashier
+ * without the reports right simply sees a shorter list.
+ */
+export const EASY_NAV_HREFS = [
+  "/pos",
+  "/inventory",
+  "/sales",
+  "/customers",
+  "/udharo",
+  "/reports",
+  "/day-end",
+  "/settings",
+] as const;
+
 /** Common clothing sizes as tap chips (no typing). */
 export const SIZE_CHIPS = ["XS", "S", "M", "L", "XL", "XXL", "Free", "28", "30", "32", "34", "36"] as const;
 

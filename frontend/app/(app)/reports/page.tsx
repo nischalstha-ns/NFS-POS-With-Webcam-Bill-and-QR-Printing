@@ -12,6 +12,7 @@ import { formatMoney, currencySymbolOf } from "@/lib/format";
 import { CATEGORY_COLORS } from "@/components/ReportsCharts";
 import { useTranslation } from "@/components/I18nProvider";
 import type { TranslationKey } from "@/lib/i18n";
+import { DeadStockSection } from "./DeadStockSection";
 
 const RevenueArea = dynamic(() => import("@/components/ReportsCharts").then((m) => m.RevenueArea), { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-xl bg-surface-muted" /> });
 const CategoryDonut = dynamic(() => import("@/components/ReportsCharts").then((m) => m.CategoryDonut), { ssr: false, loading: () => <div className="h-52 animate-pulse rounded-xl bg-surface-muted" /> });
@@ -149,6 +150,8 @@ export default function ReportsPage() {
         </table>
         {data && data.topProducts.length === 0 && <p className="py-6 text-center text-sm text-foreground-muted">{t("reports.noSales")}</p>}
       </section>
+
+      <DeadStockSection sym={sym} />
 
       <section className="rise card-surface p-5" style={{ "--i": 9 } as React.CSSProperties}>
         <h2 className="mb-1 text-base font-semibold">{t("reports.taxExports")}</h2>

@@ -148,6 +148,13 @@ model ShopSettings {
   backendLastTestAt  DateTime?
   backendLastTestOk  Boolean?
   backendLastTestDetail String?
+  // Exchange/return validity window in days from the original bill date.
+  // 7 = "7 din bhitra matra exchange" (shop rule); 0 = unlimited. An admin
+  // may override per return/exchange (exchangeOverride flag).
+  exchangeValidityDays Int @default(7)
+  // Advanced features (bloat hiding): when false the frontend hides
+  // Verifactu/masters/integrations/API-keys/announcements etc. Admin-only.
+  advancedFeaturesEnabled Boolean @default(false)
 }
 
 model Product {
@@ -234,6 +241,7 @@ model Customer {
   name          String
   phone         String    @unique
   email         String?
+  address       String?
   loyaltyPoints Int       @default(0)
   totalSpent    Float     @default(0)
   totalDue      Float     @default(0) // outstanding credit ("udhaar") owed by this customer
@@ -256,6 +264,8 @@ model CustomerDuePayment {
   id         Int      @id @default(autoincrement())
   customerId Int
   amount     Float
+  // How the due was settled: CASH | CARD | ESEWA | FONEPAY | QR (null = legacy/unspecified).
+  method     String?
   note       String?
   createdAt  DateTime @default(now())
   customer   Customer @relation(fields: [customerId], references: [id])
@@ -466,6 +476,7 @@ model Supplier {
   createdAt DateTime @default(now())
   products  Product[]
   orders    PurchaseOrder[]
+  payments  SupplierPayment[]
 }
 
 model PurchaseOrder {
@@ -475,10 +486,15 @@ model PurchaseOrder {
   status     String   @default("DRAFT") // DRAFT | SENT | RECEIVED | CANCELLED
   notes      String?
   totalCost  Float    @default(0)
+  // Amount already paid to the supplier against this order. Invariant:
+  // equals the sum of SupplierPayment rows allocated to this order
+  // (maintained transactionally in routes/purchasing.js). Due = totalCost - paidAmount.
+  paidAmount Float    @default(0)
   createdAt  DateTime @default(now())
   receivedAt DateTime?
   supplier   Supplier @relation(fields: [supplierId], references: [id])
   items      PurchaseOrderItem[]
+  payments   SupplierPayment[]
 
   @@index([status])
 }
@@ -508,6 +524,7 @@ model Shift {
   variance      Float?
   note          String?
   movements     ShiftMovement[]
+  expenses      Expense[]
 
   @@index([userId, closedAt])
 }
@@ -913,4 +930,52 @@ model BulkBatch {
   batchKey   String   @unique
   resultJson String
   createdAt  DateTime @default(now())
+}
+
+// A shop expense (kharcha): rent/bhada, tea/chiya, transport,
+// electricity/bijuli, salary/talab, packaging, other. Category is stored
+// canonical English; Nepali aliases are normalised in routes/expenses.js.
+// `date` is the expense day (may be backdated by an admin); createdAt is
+// when it was entered. createdBy* is a snapshot so history survives staff
+// changes. shiftId links expenses entered during the creator's open shift
+// (day-end view); it never by itself moves drawer cash — see
+// paidFromDrawer handling in routes/expenses.js.
+model Expense {
+  id            Int      @id @default(autoincrement())
+  category      String // rent | tea | transport | electricity | salary | packaging | other
+  amount        Float
+  note          String?
+  date          DateTime @default(now())
+  paidFromDrawer Boolean @default(false)
+  shiftId       Int?
+  createdById   Int?
+  createdByName String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  shift         Shift?   @relation(fields: [shiftId], references: [id])
+
+  @@index([date])
+  @@index([category, date])
+  @@index([shiftId])
+}
+
+// A payment made TO a supplier against purchase dues (supplier payable
+// book — mirror of CustomerDuePayment). purchaseOrderId is the order this
+// row is allocated to; null = unallocated advance (paid more than was due).
+// Supplier payable is derived: sum(non-cancelled PO totalCost) - sum(payments).
+model SupplierPayment {
+  id              Int            @id @default(autoincrement())
+  supplierId      Int
+  purchaseOrderId Int?
+  amount          Float
+  method          String         @default("CASH") // CASH | CARD | ESEWA | FONEPAY | QR | BANK
+  note            String?
+  createdById     Int?
+  createdByName   String?
+  createdAt       DateTime       @default(now())
+  supplier        Supplier       @relation(fields: [supplierId], references: [id])
+  purchaseOrder   PurchaseOrder? @relation(fields: [purchaseOrderId], references: [id])
+
+  @@index([supplierId, createdAt])
+  @@index([purchaseOrderId])
 }

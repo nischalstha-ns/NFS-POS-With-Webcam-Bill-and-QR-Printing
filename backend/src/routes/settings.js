@@ -76,6 +76,11 @@ const fields = {
   qrAccountId: z.string().trim().max(60).optional().or(z.literal('')),
   qrMerchantName: z.string().trim().max(120).optional().or(z.literal('')),
   qrInstructions: z.string().trim().max(300).optional().or(z.literal('')),
+  // Exchange validity window in days (0 = unlimited) and the advanced-
+  // features switch that hides bloat sections in the frontend. Both are
+  // admin-only via PUT /settings (requireAdmin + password confirm).
+  exchangeValidityDays: z.number().int().min(0).max(3650),
+  advancedFeaturesEnabled: z.boolean(),
 };
 
 // POST (onboarding, create-once): every field required or defaulted.
@@ -100,6 +105,8 @@ const createSchema = z.object({
   esewaEnabled: fields.esewaEnabled.default(false),
   fonepayEnabled: fields.fonepayEnabled.default(false),
   qrEnabled: fields.qrEnabled.default(false),
+  exchangeValidityDays: fields.exchangeValidityDays.default(7),
+  advancedFeaturesEnabled: fields.advancedFeaturesEnabled.default(false),
 });
 
 // PUT (partial update): no defaults anywhere, so an omitted key is simply
@@ -125,7 +132,7 @@ router.get('/currencies', (req, res) => {
 // (the Settings tabs show "stored" instead).
 const SECRET_COLUMNS = ['terminalConfigEnc', 'smtpConfigEnc', 'syncSecretEnc', 'vfCertEnc', 'vfCertPassEnc', 'backendConfigEnc'];
 // What an anonymous caller (login / onboarding / QR-menu screens) may see.
-const PUBLIC_COLUMNS = ['id', 'shopName', 'legalName', 'address1', 'address2', 'city', 'state', 'phone', 'currencyCode', 'currencySymbol', 'receiptFooter', 'loyaltyEnabled', 'invoiceLayout', 'gstEnabled', 'showGst'];
+const PUBLIC_COLUMNS = ['id', 'shopName', 'legalName', 'address1', 'address2', 'city', 'state', 'phone', 'currencyCode', 'currencySymbol', 'receiptFooter', 'loyaltyEnabled', 'invoiceLayout', 'gstEnabled', 'showGst', 'exchangeValidityDays', 'advancedFeaturesEnabled'];
 
 function clientView(settings, authed) {
   if (!authed) return Object.fromEntries(PUBLIC_COLUMNS.map((k) => [k, settings[k]]));

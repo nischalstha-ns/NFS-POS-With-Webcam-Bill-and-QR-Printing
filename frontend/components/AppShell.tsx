@@ -21,6 +21,8 @@ import { UpdateBanner } from "@/components/UpdateBanner";
 import { useUpdateStatus } from "@/hooks/useUpdate";
 import { isAdmin } from "@/lib/perm";
 import { visibleNavItems } from "@/lib/nav";
+import { useEasyMode } from "@/hooks/useEasyMode";
+import { tx } from "@/lib/advanced";
 import { useQueryClient } from "@tanstack/react-query";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { EasyModeToggle } from "@/components/EasyModeToggle";
@@ -48,8 +50,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { ref: bottomNavRef, onKeyDown: bottomNavKeyDown } = useRovingNavigation({ itemSelector: "a[href],button", orientation: "horizontal", manageTabIndex: false });
   const { t } = useTranslation();
 
-  const visibleItems = visibleNavItems(me, shop);
-  const primaryItems = visibleItems.filter((i) => i.primary);
+  const { easy } = useEasyMode();
+  const visibleItems = visibleNavItems(me, shop, { easy });
+  // Easy Mode: the whole list is already ~6-8 items; the phone bottom bar
+  // shows the first four and the rest stay behind "More".
+  const primaryItems = easy ? visibleItems.slice(0, 4) : visibleItems.filter((i) => i.primary);
 
   const queryClient = useQueryClient();
   async function handleLogout() {
@@ -233,7 +238,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 )}
               >
                 <Icon className="h-[18px] w-[18px]" aria-hidden="true" />
-                {t(item.labelKey)}
+                {tx(t, item.labelKey, item.fallbackLabel ?? item.labelKey)}
                 {item.href === "/settings" && update?.updateAvailable && (
                   <span className="ml-auto h-2 w-2 rounded-full bg-brand shadow-[0_0_6px_var(--brand-glow)]" aria-label={t("shell.updateAvailable")} />
                 )}
@@ -393,7 +398,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             return (
               <Link key={item.href} href={item.href} aria-current={active ? "page" : undefined} className={clsx("flex min-h-[56px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] font-medium", active ? "text-brand" : "text-foreground-muted")}>
                 <Icon className="h-5 w-5" aria-hidden="true" />
-                {t(item.shortKey ?? item.labelKey)}
+                {item.shortKey ? t(item.shortKey) : tx(t, item.labelKey, item.fallbackLabel ?? item.labelKey)}
               </Link>
             );
           })}

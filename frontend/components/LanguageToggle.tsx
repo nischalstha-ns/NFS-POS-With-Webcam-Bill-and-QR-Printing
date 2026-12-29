@@ -6,9 +6,15 @@ import { clsx } from "clsx";
 import { LANGUAGE_OPTIONS } from "@/lib/i18n";
 import { useTranslation } from "@/components/I18nProvider";
 import { useMenuKeyboard } from "@/hooks/useKeyboard";
+import { useShopSettings } from "@/hooks/useShopSettings";
+import { advancedEnabled, visibleLanguageOptions } from "@/lib/advanced";
 
 export function LanguageToggle({ className }: { className?: string }) {
   const { language, setLanguage, t } = useTranslation();
+  // Phase A: Spanish is upstream heritage — the locale file stays, but the
+  // picker only offers it while Advanced features are ON.
+  const { data: shop } = useShopSettings();
+  const options = visibleLanguageOptions(LANGUAGE_OPTIONS, advancedEnabled(shop));
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const { triggerRef: menuTriggerRef, menuRef, menuOnKeyDown, triggerOnKeyDown } = useMenuKeyboard({ open, setOpen });
@@ -48,7 +54,7 @@ export function LanguageToggle({ className }: { className?: string }) {
           aria-label={t("language.label")}
           className="glass-panel absolute right-0 top-11 z-20 w-44 overflow-hidden rounded-xl bg-surface-elevated py-1 shadow-2xl"
         >
-          {LANGUAGE_OPTIONS.map((option) => (
+          {options.map((option) => (
             <button
               key={option.code}
               type="button"

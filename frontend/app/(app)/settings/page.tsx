@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { Search } from "lucide-react";
 import { Card } from "@/components/ui/Card";
@@ -16,7 +16,7 @@ import type { PinCodeRecord } from "@/hooks/useMasters";
 import type { ShopSettings } from "@/lib/types";
 import { useTranslation } from "@/components/I18nProvider";
 import type { TranslationKey } from "@/lib/locales/en";
-import { UsersPanel } from "./UsersPanel";
+import { TeamPanel } from "./TeamPanel";
 import { ReferenceDataTab } from "./ReferenceDataTab";
 import { useSaver } from "./useSaver";
 import { PaymentsTab } from "./PaymentsTab";
@@ -31,6 +31,12 @@ import { VerifactuTab } from "./VerifactuTab";
 import { BackendTab } from "./BackendTab";
 import { verifactuAvailable } from "@/lib/region";
 import { useRovingNavigation } from "@/hooks/useKeyboard";
+import {
+  advancedEnabled,
+  resolveSettingsTab,
+  tx,
+  visibleSettingsTabs,
+} from "@/lib/advanced";
 
 const TABS = [
   "Company",
@@ -74,14 +80,28 @@ const TAB_LABELS: Record<Tab, TranslationKey> = {
 export default function SettingsPage() {
   const { data: settings, isLoading, isError, error, refetch } = useShopSettings();
   const { t } = useTranslation();
-  const [tab, setTab] = useState<Tab>("Company");
+  // Deep links: /settings?tab=Updates (update banner), ?tab=Staff (old
+  // /team). Read once; the settings query is still loading on first paint,
+  // so this never changes the server-rendered output.
+  const [deepLinkTab] = useState<string | null>(() =>
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("tab")
+  );
+  const [chosenTab, setTab] = useState<Tab | null>(null);
+  const advanced = advancedEnabled(settings);
+  const visibleTabs = visibleSettingsTabs(
+    TABS,
+    advanced,
+    settings ? verifactuAvailable(settings) : false
+  );
+  // A requested tab hidden because Advanced is OFF (deep link, or Advanced
+  // switched off while it was open) falls back to the first visible tab
+  // with a notice — derived, never a blank panel.
+  const resolved = resolveSettingsTab(chosenTab ?? deepLinkTab, visibleTabs);
+  const tab = resolved.tab;
+  const hiddenNotice = Boolean(settings) && resolved.redirected;
   const { ref: tabsNavRef, onKeyDown: tabsNavKeyDown } = useRovingNavigation({ itemSelector: '[role="tab"]', orientation: "horizontal", activateOnMove: true, manageTabIndex: false });
-
-  // Deep link from the "Update available" banner: /settings?tab=Updates
-  useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get("tab");
-    if (wanted && (TABS as readonly string[]).includes(wanted)) setTab(wanted as Tab);
-  }, []);
 
   if (isLoading) {
     return <p className="text-sm text-foreground/50">{t("settings.loading")}</p>;
@@ -117,8 +137,18 @@ export default function SettingsPage() {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold text-foreground">{t("settings.title")}</h1>
 
+      {hiddenNotice && (
+        <p role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-foreground-muted">
+          {tx(
+            t,
+            "settings.advanced.hiddenTabNotice",
+            "That section is hidden while Advanced features are off. Turn them on in Features to see it."
+          )}
+        </p>
+      )}
+
       <div ref={tabsNavRef} onKeyDown={tabsNavKeyDown} role="tablist" aria-label={t("settings.title")} className="flex flex-wrap gap-1 border-b border-border">
-        {TABS.filter((tabId) => tabId !== "VERI*FACTU" || verifactuAvailable(settings)).map((tabId) => (
+        {visibleTabs.map((tabId) => (
           <button
             key={tabId}
             role="tab"
@@ -139,7 +169,7 @@ export default function SettingsPage() {
       </div>
 
       <div role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${TABS.indexOf(tab)}`}>
-      {tab === "Company" && <CompanyTab settings={settings} />}
+      {tab === "Company" && <CompanyTab settings={settings} advanced={advanced} />}
       {tab === "Tax & Loyalty" && <TaxLoyaltyTab settings={settings} />}
       {tab === "Receipt" && <ReceiptTab settings={settings} />}
       {tab === "Features" && <FeaturesTab settings={settings} />}
@@ -153,14 +183,14 @@ export default function SettingsPage() {
       {tab === "Backend" && <BackendTab />}
       {tab === "VERI*FACTU" && (verifactuAvailable(settings) ? <VerifactuTab /> : <p className="max-w-2xl text-sm text-foreground-muted">VERI*FACTU applies only to shops in Spain, which invoice in euros. Set the shop currency to EUR under Company to use it.</p>)}
       {tab === "Password" && <PasswordTab />}
-      {tab === "Staff" && <UsersPanel />}
+      {tab === "Staff" && <TeamPanel />}
       {tab === "Updates" && <UpdatesTab />}
       </div>
     </div>
   );
 }
 
-function CompanyTab({ settings }: { settings: ShopSettings }) {
+function CompanyTab({ settings, advanced }: { settings: ShopSettings; advanced: boolean }) {
   const save = useSaver();
   const { data: currencies } = useCurrencies();
   const { show } = useToast();
@@ -236,9 +266,11 @@ function CompanyTab({ settings }: { settings: ShopSettings }) {
               placeholder={t("settings.company.pincodePlaceholder")}
             />
           </div>
-          <Button type="button" variant="secondary" onClick={lookupPincode} disabled={lookingUp} aria-label={t("settings.company.lookupPincode")}>
-            <Search className="h-4 w-4" aria-hidden="true" />
-          </Button>
+          {advanced && (
+            <Button type="button" variant="secondary" onClick={lookupPincode} disabled={lookingUp} aria-label={t("settings.company.lookupPincode")}>
+              <Search className="h-4 w-4" aria-hidden="true" />
+            </Button>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-4">
           <Field label={t("settings.company.city")} value={form.city ?? ""} onChange={(e) => set("city", e.target.value)} />

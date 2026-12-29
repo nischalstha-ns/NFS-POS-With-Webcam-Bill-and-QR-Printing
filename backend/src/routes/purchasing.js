@@ -54,9 +54,168 @@ router.put('/suppliers/:id', wrap(async (req, res) => {
 router.delete('/suppliers/:id', wrap(async (req, res) => {
   const id = idParam(req);
   if (await prisma.purchaseOrder.count({ where: { supplierId: id } })) throw httpError('Supplier has purchase orders and cannot be deleted', 409);
+  if (await prisma.supplierPayment.count({ where: { supplierId: id } })) throw httpError('Supplier has payment history and cannot be deleted', 409);
   await prisma.product.updateMany({ where: { supplierId: id }, data: { supplierId: null } });
   await prisma.supplier.delete({ where: { id } }).catch(() => { throw httpError('Supplier not found', 404); });
   res.status(204).end();
+}));
+
+// ---- supplier payable book ("supplier lai kati tirna baki") ----
+// Payable is DERIVED, never stored: sum(totalCost of non-cancelled POs)
+// minus sum(SupplierPayment rows). A negative payable is an advance paid
+// to the supplier. PurchaseOrder.paidAmount mirrors the payments allocated
+// to that order (invariant maintained in recordSupplierPayment below), so
+// per-order due = totalCost - paidAmount always agrees with the book.
+const PAYMENT_METHODS = ['CASH', 'CARD', 'ESEWA', 'FONEPAY', 'QR', 'BANK'];
+const orderDue = (o) => round2(o.totalCost - (o.paidAmount || 0));
+const withDue = (o) => (o ? { ...o, dueAmount: orderDue(o) } : o);
+
+async function supplierPayable(supplierId, db = prisma) {
+  const [orders, payments] = await Promise.all([
+    db.purchaseOrder.findMany({
+      where: { supplierId, status: { not: 'CANCELLED' } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }),
+    db.supplierPayment.aggregate({ where: { supplierId }, _sum: { amount: true }, _count: true }),
+  ]);
+  const totalPurchases = round2(orders.reduce((sum, o) => sum + o.totalCost, 0));
+  const totalPaid = round2(payments._sum.amount || 0);
+  const payable = round2(totalPurchases - totalPaid);
+  const unpaid = orders.filter((o) => orderDue(o) > 0.004);
+  return {
+    totalPurchases,
+    totalPaid,
+    payable,
+    dueAmount: Math.max(0, payable),
+    advanceAmount: Math.max(0, round2(-payable)),
+    ordersCount: orders.length,
+    unpaidOrders: unpaid.length,
+    oldestDueDate: unpaid.length ? unpaid[0].createdAt : null,
+    orders,
+  };
+}
+
+// Records a payment to a supplier, allocating it to purchase orders:
+// the named order first (when purchaseOrderId is given), then oldest
+// unpaid orders (FIFO). Any excess over everything due becomes an
+// unallocated advance row. One SupplierPayment row per allocation, and
+// each order's paidAmount is bumped in the same transaction.
+async function recordSupplierPayment(tx, { supplierId, amount, method, note, purchaseOrderId, user }) {
+  let remaining = round2(amount);
+  const rows = [];
+  const allocate = async (order, alloc) => {
+    const row = await tx.supplierPayment.create({
+      data: {
+        supplierId, purchaseOrderId: order?.id ?? null, amount: alloc, method,
+        note: note || null, createdById: user?.id ?? null, createdByName: user?.name ?? null,
+      },
+    });
+    if (order) {
+      await tx.purchaseOrder.update({
+        where: { id: order.id },
+        data: { paidAmount: round2((order.paidAmount || 0) + alloc) },
+      });
+      order.paidAmount = round2((order.paidAmount || 0) + alloc);
+    }
+    rows.push(row);
+    remaining = round2(remaining - alloc);
+  };
+  const unpaid = await tx.purchaseOrder.findMany({
+    where: { supplierId, status: { not: 'CANCELLED' } },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  });
+  if (purchaseOrderId) {
+    const named = unpaid.find((o) => o.id === purchaseOrderId);
+    if (!named) throw httpError('Purchase order not found for this supplier (or it is cancelled)', 404);
+    const alloc = Math.min(remaining, orderDue(named));
+    if (alloc > 0) await allocate(named, alloc);
+  }
+  for (const order of unpaid) {
+    if (remaining <= 0) break;
+    const alloc = Math.min(remaining, orderDue(order));
+    if (alloc > 0) await allocate(order, alloc);
+  }
+  if (remaining > 0) await allocate(null, remaining); // advance
+  return rows;
+}
+
+// GET /api/purchasing/suppliers/payables?onlyDue=1 — every supplier with
+// their payable balance, biggest due first. (Declared before
+// /suppliers/:id/* so "payables" is never read as an id.)
+router.get('/suppliers/payables', wrap(async (req, res) => {
+  const suppliers = await prisma.supplier.findMany({ orderBy: { name: 'asc' } });
+  const rows = [];
+  for (const supplier of suppliers) {
+    const { orders, ...balance } = await supplierPayable(supplier.id);
+    rows.push({ ...supplier, ...balance });
+  }
+  rows.sort((a, b) => b.payable - a.payable);
+  const visible = req.query.onlyDue === '1' || req.query.onlyDue === 'true' ? rows.filter((r) => r.payable > 0.004) : rows;
+  res.json({
+    suppliers: visible,
+    totalPayable: round2(rows.reduce((s, r) => s + Math.max(0, r.payable), 0)),
+    totalAdvance: round2(rows.reduce((s, r) => s + r.advanceAmount, 0)),
+    count: visible.length,
+  });
+}));
+
+// GET /api/purchasing/suppliers/:id/payable — one supplier + unpaid orders.
+router.get('/suppliers/:id/payable', wrap(async (req, res) => {
+  const id = idParam(req);
+  const supplier = await prisma.supplier.findUnique({ where: { id } });
+  if (!supplier) throw httpError('Supplier not found', 404);
+  const { orders, ...balance } = await supplierPayable(id);
+  res.json({
+    supplier: { ...supplier, ...balance },
+    ...balance,
+    unpaidOrdersList: orders.filter((o) => orderDue(o) > 0.004).map(withDue),
+    orders: orders.map(withDue),
+  });
+}));
+
+const supplierPaymentSchema = z.object({
+  amount: z.number().positive().max(100_000_000),
+  method: z.enum(PAYMENT_METHODS).default('CASH'),
+  note: z.string().trim().max(300).optional().or(z.literal('')),
+  purchaseOrderId: z.number().int().positive().optional(),
+});
+
+// POST /api/purchasing/suppliers/:id/payments — record money paid to the
+// supplier. Overpaying is allowed and becomes an advance.
+router.post('/suppliers/:id/payments', wrap(async (req, res) => {
+  const id = idParam(req);
+  const p = supplierPaymentSchema.safeParse(req.body);
+  if (!p.success) throw httpError('Invalid input');
+  const result = await prisma.$transaction(async (tx) => {
+    const supplier = await tx.supplier.findUnique({ where: { id } });
+    if (!supplier) throw httpError('Supplier not found', 404);
+    const payments = await recordSupplierPayment(tx, {
+      supplierId: id, amount: p.data.amount, method: p.data.method,
+      note: p.data.note || null, purchaseOrderId: p.data.purchaseOrderId, user: req.user,
+    });
+    const { orders, ...balance } = await supplierPayable(id, tx);
+    return { supplier: { ...supplier, ...balance }, payments, ...balance };
+  });
+  res.status(201).json({ ...result, payment: result.payments[0] || null, paidAmount: round2(p.data.amount) });
+}));
+
+// GET /api/purchasing/suppliers/:id/payments?limit=&offset= — payment history.
+router.get('/suppliers/:id/payments', wrap(async (req, res) => {
+  const id = idParam(req);
+  const supplier = await prisma.supplier.findUnique({ where: { id }, select: { id: true } });
+  if (!supplier) throw httpError('Supplier not found', 404);
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const [payments, agg] = await Promise.all([
+    prisma.supplierPayment.findMany({
+      where: { supplierId: id },
+      include: { purchaseOrder: { select: { id: true, number: true } } },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: limit, skip: offset,
+    }),
+    prisma.supplierPayment.aggregate({ where: { supplierId: id }, _sum: { amount: true }, _count: true }),
+  ]);
+  res.json({ payments, items: payments, totalPaid: round2(agg._sum.amount || 0), count: agg._count, limit, offset });
 }));
 
 // ---- reorder suggestions ----
@@ -85,6 +244,10 @@ async function nextNumber(tx) {
 const poSchema = z.object({
   supplierId: z.number().int().positive(),
   notes: z.string().trim().max(500).optional(),
+  // Money handed over when the order is placed (advance / part payment).
+  // Recorded as a SupplierPayment allocated to this order.
+  paidAmount: z.number().min(0).max(100_000_000).optional(),
+  paymentMethod: z.enum(PAYMENT_METHODS).optional(),
   items: z.array(z.object({ productId: z.number().int().positive(), quantity: qtySchema, unitCost: z.number().min(0).max(100_000_000) })).min(1).max(500),
 });
 router.post('/orders', wrap(async (req, res) => {
@@ -100,23 +263,69 @@ router.post('/orders', wrap(async (req, res) => {
       if (!prod) throw httpError(`Product ${i.productId} not found`, 404);
       return { productId: i.productId, name: prod.name, quantity: i.quantity, unitCost: i.unitCost };
     });
-    return tx.purchaseOrder.create({
-      data: { number: await nextNumber(tx), supplierId: supplier.id, notes: p.data.notes || null, totalCost: round2(items.reduce((s, i) => s + i.quantity * i.unitCost, 0)), items: { create: items } },
+    const totalCost = round2(items.reduce((s, i) => s + i.quantity * i.unitCost, 0));
+    const paidAmount = round2(p.data.paidAmount || 0);
+    if (paidAmount > totalCost + 0.004) throw httpError('Paid amount cannot exceed the order total');
+    const order = await tx.purchaseOrder.create({
+      data: { number: await nextNumber(tx), supplierId: supplier.id, notes: p.data.notes || null, totalCost, paidAmount, items: { create: items } },
       include: { items: true, supplier: true },
     });
+    if (paidAmount > 0) {
+      await tx.supplierPayment.create({
+        data: {
+          supplierId: supplier.id, purchaseOrderId: order.id, amount: paidAmount,
+          method: p.data.paymentMethod || 'CASH', note: `Payment with ${order.number}`,
+          createdById: req.user.id, createdByName: req.user.name,
+        },
+      });
+    }
+    // An earlier overpayment sits as unallocated advance: apply it to this
+    // new order (splitting a row when only part is needed) so per-order
+    // due and the derived supplier payable stay in agreement.
+    let advanceLeft = round2(totalCost - paidAmount);
+    if (advanceLeft > 0) {
+      const advances = await tx.supplierPayment.findMany({
+        where: { supplierId: supplier.id, purchaseOrderId: null },
+        orderBy: { id: 'asc' },
+      });
+      let applied = 0;
+      for (const adv of advances) {
+        if (advanceLeft <= 0) break;
+        const use = Math.min(advanceLeft, adv.amount);
+        if (use >= adv.amount - 0.004) {
+          await tx.supplierPayment.update({ where: { id: adv.id }, data: { purchaseOrderId: order.id } });
+        } else {
+          await tx.supplierPayment.update({ where: { id: adv.id }, data: { amount: round2(adv.amount - use) } });
+          await tx.supplierPayment.create({
+            data: {
+              supplierId: supplier.id, purchaseOrderId: order.id, amount: use,
+              method: adv.method, note: adv.note, createdById: adv.createdById, createdByName: adv.createdByName,
+            },
+          });
+        }
+        applied = round2(applied + use);
+        advanceLeft = round2(advanceLeft - use);
+      }
+      if (applied > 0) {
+        order.paidAmount = round2(order.paidAmount + applied);
+        await tx.purchaseOrder.update({ where: { id: order.id }, data: { paidAmount: order.paidAmount } });
+      }
+    }
+    return withDue(order);
   });
   res.status(201).json(order);
 }));
 
 router.get('/orders', wrap(async (req, res) => {
   const status = PURCHASE_ORDER_STATUSES.includes(req.query.status) ? req.query.status : undefined;
-  res.json(await prisma.purchaseOrder.findMany({ where: status ? { status } : undefined, include: { supplier: { select: { name: true } }, _count: { select: { items: true } } }, orderBy: { id: 'desc' }, take: 200 }));
+  const orders = await prisma.purchaseOrder.findMany({ where: status ? { status } : undefined, include: { supplier: { select: { name: true } }, _count: { select: { items: true } } }, orderBy: { id: 'desc' }, take: 200 });
+  res.json(orders.map(withDue));
 }));
 
 router.get('/orders/:id', wrap(async (req, res) => {
-  const o = await prisma.purchaseOrder.findUnique({ where: { id: idParam(req) }, include: { items: true, supplier: true } });
+  const o = await prisma.purchaseOrder.findUnique({ where: { id: idParam(req) }, include: { items: true, supplier: true, payments: { orderBy: { id: 'desc' } } } });
   if (!o) throw httpError('Not found', 404);
-  res.json(o);
+  res.json(withDue(o));
 }));
 
 router.get('/orders/:id/pdf', wrap(async (req, res) => {
@@ -131,7 +340,15 @@ router.patch('/orders/:id/status', wrap(async (req, res) => {
   const o = await prisma.purchaseOrder.findUnique({ where: { id: idParam(req) } });
   if (!o) throw httpError('Not found', 404);
   if (isPurchaseOrderClosed(o.status)) throw httpError(`Order is already ${o.status.toLowerCase()}`, 409);
-  res.json(await prisma.purchaseOrder.update({ where: { id: o.id }, data: { status: p.data.status } }));
+  const updated = await prisma.$transaction(async (tx) => {
+    if (p.data.status === 'CANCELLED' && (o.paidAmount || 0) > 0) {
+      // Money already handed over becomes an advance against future orders.
+      await tx.supplierPayment.updateMany({ where: { purchaseOrderId: o.id }, data: { purchaseOrderId: null } });
+      return tx.purchaseOrder.update({ where: { id: o.id }, data: { status: p.data.status, paidAmount: 0 } });
+    }
+    return tx.purchaseOrder.update({ where: { id: o.id }, data: { status: p.data.status } });
+  });
+  res.json(withDue(updated));
 }));
 
 // POST /orders/:id/receive — goods arrived. Adds to stock, records the
@@ -162,7 +379,8 @@ router.post('/orders/:id/receive', wrap(async (req, res) => {
     }
     const fresh = await tx.purchaseOrderItem.findMany({ where: { orderId: order.id } });
     const done = fresh.every((i) => i.receivedQty + 1e-9 >= i.quantity);
-    return tx.purchaseOrder.update({ where: { id: order.id }, data: { status: done ? PURCHASE_ORDER_STATUS.RECEIVED : PURCHASE_ORDER_STATUS.SENT, receivedAt: done ? new Date() : null }, include: { items: true, supplier: true } });
+    const updatedOrder = await tx.purchaseOrder.update({ where: { id: order.id }, data: { status: done ? PURCHASE_ORDER_STATUS.RECEIVED : PURCHASE_ORDER_STATUS.SENT, receivedAt: done ? new Date() : null }, include: { items: true, supplier: true } });
+    return withDue(updatedOrder);
   });
   res.json(updated);
 }));

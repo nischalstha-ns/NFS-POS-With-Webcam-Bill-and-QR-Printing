@@ -6,12 +6,14 @@ const API_URL = "/api";
 export class ApiError extends Error {
   status: number;
   details?: unknown;
+  code?: string;
 
-  constructor(message: string, status: number, details?: unknown) {
+  constructor(message: string, status: number, details?: unknown, code?: string) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.details = details;
+    this.code = code;
   }
 }
 
@@ -48,7 +50,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const body = contentType.includes("application/json") ? await res.json().catch(() => undefined) : undefined;
 
   if (!res.ok) {
-    throw new ApiError(body?.error || res.statusText, res.status, body?.details);
+    throw new ApiError(body?.error || res.statusText, res.status, body?.details, body?.code);
   }
 
   return body as T;

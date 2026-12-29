@@ -189,3 +189,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 
 ## Full feature analysis (2026-12-29)
 - [x] 62. Feature inventory all sections, missing-for-fancy-shop prioritized, unnecessary/bloat with hide-vs-remove verdicts, low-literacy simplicity scores, Phase A/B/C action plan — analysis only, nothing removed — `48-feature-analysis.md`
+
+## Phase A+B (2026-12-29)
+- [x] 63. Phase A: Advanced toggle hides Verifactu/masters/Woo-Shopify/API-MCP/email-reports/Spanish/terminal (reversible), Team merged into Settings>Staff, exchange validity setting+enforcement+admin override, dead-stock report 60/90 + CSV/print, customer edit+history, Easy nav ~6-8. Phase B: day-end closing UI, expense entry (drawer toggle, net profit), supplier payable book (FIFO/advance), udharo book + WhatsApp/Viber reminder links. Additive migration; frontend 217/217, backend full suite only pre-existing fake-IP failure, i18n parity 2119, tsc+build — `49-phase-a-b.md`
+- [ ] Shop-device visual/operator trial, print, WhatsApp/Viber handoff, migration on existing shop DB — NOT TESTED

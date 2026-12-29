@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Check, CreditCard, MessageCircle, Plus, Search, Star, X } from "lucide-react";
+import { Check, CreditCard, History, MessageCircle, Pencil, Plus, Search, Star, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { api, describeApiError } from "@/lib/api";
 import { useQueryClient } from "@tanstack/react-query";
@@ -23,6 +23,12 @@ import { useTranslation } from "@/components/I18nProvider";
 import type { Customer } from "@/lib/types";
 import { queryKeys } from "@/lib/queryKeys";
 import { focusFirstKeyboardRow, useRovingNavigation } from "@/hooks/useKeyboard";
+import { tx } from "@/lib/advanced";
+import {
+  CustomerEditModal,
+  CustomerHistoryDrawer,
+  type CustomerWithAddress,
+} from "./CustomerPanels";
 
 type Form = { name: string; phone: string; email?: string; gstin?: string };
 
@@ -52,6 +58,8 @@ export default function CustomersPage() {
   const canEdit = can(me, "customers");
   const qc = useQueryClient();
   const [cardTarget, setCardTarget] = useState<Customer | null>(null);
+  const [editTarget, setEditTarget] = useState<CustomerWithAddress | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<CustomerWithAddress | null>(null);
 
   async function shareLink(c: Customer) {
     try {
@@ -227,7 +235,27 @@ export default function CustomersPage() {
                       </td>
                     )}
                     <td className="py-2.5 text-right">
-                      <div className="flex items-center justify-end gap-3">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setHistoryTarget(c)}
+                          aria-label={tx(t, "customers.historyAria", "History of {name}", { name: c.name })}
+                          className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-foreground-muted hover:bg-surface-muted hover:text-foreground"
+                        >
+                          <History className="h-4 w-4" aria-hidden="true" />
+                          {tx(t, "customers.historyButton", "History")}
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => setEditTarget(c)}
+                            aria-label={tx(t, "customers.editAria", "Edit {name}", { name: c.name })}
+                            className="flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-foreground-muted hover:bg-surface-muted hover:text-foreground"
+                          >
+                            <Pencil className="h-4 w-4" aria-hidden="true" />
+                            {tx(t, "customers.editButton", "Edit")}
+                          </button>
+                        )}
                         <button type="button" aria-label={t("customers.shareAria", { name: c.name })} title={t("customers.shareTitle")} onClick={() => shareLink(c)} className="text-foreground/40 hover:text-brand">
                           <MessageCircle className="h-4 w-4" aria-hidden="true" />
                         </button>
@@ -259,6 +287,10 @@ export default function CustomersPage() {
         </Modal>
       )}
       {settleTarget && <SettleDueModal customer={settleTarget} sym={sym} onClose={() => setSettleTarget(null)} />}
+      {editTarget && <CustomerEditModal customer={editTarget} onClose={() => setEditTarget(null)} />}
+      {historyTarget && (
+        <CustomerHistoryDrawer customer={historyTarget} sym={sym} onClose={() => setHistoryTarget(null)} />
+      )}
     </div>
   );
 }

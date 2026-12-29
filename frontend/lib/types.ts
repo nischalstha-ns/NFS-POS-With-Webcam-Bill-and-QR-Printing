@@ -65,6 +65,8 @@ export interface ShopSettings {
   qrInstructions: string | null;
   termsText: string | null;
   cashDrawer: boolean;
+  advancedFeaturesEnabled?: boolean;
+  exchangeValidityDays?: number;
   serialTracking: boolean;
   terminalProvider: "none" | "stripe" | "square";
   fxRates: string | null;

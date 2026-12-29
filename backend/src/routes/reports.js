@@ -16,6 +16,12 @@ const wrap = (fn) => async (req, res) => {
 
 router.get('/overview', wrap(async (req, res) => res.json(await reports.overview(req.query.from, req.query.to))));
 
+// GET /api/reports/dead-stock?days=60|90&limit=200 — clearance list:
+// in-stock items with no sale for `days`+, locked cost value, discount tiers.
+router.get('/dead-stock', wrap(async (req, res) =>
+  res.json(await reports.deadStock(req.query.days, { limit: Number(req.query.limit) || 200, includeNfsCode: req.user.role === 'admin' }))
+));
+
 router.get('/compare', wrap(async (req, res) => {
   const period = ['day', 'week', 'month'].includes(req.query.period) ? req.query.period : 'week';
   res.json(await reports.compare(period));

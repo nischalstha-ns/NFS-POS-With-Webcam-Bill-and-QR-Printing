@@ -32,7 +32,7 @@ test("nav visibility: granted perms, serial tracking, admin and franchisor rules
   assert.ok(!cashier.includes("/purchasing"));
 
   const admin = hrefs(user("admin"), shop({ syncRole: "hub", serialTracking: true }));
-  assert.equal(admin.length, 13);
+  assert.equal(admin.length, 16); // Phase A+B: -Team +Udharo/Day-end/Expenses/Suppliers
 
   // Franchisor: reports + hub branches only.
   assert.deepEqual(hrefs(user("franchisor"), shop({ syncRole: "hub" })), ["/reports", "/branches"]);

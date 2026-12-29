@@ -37,6 +37,15 @@ async function totalsFor(start, end) {
     SELECT COALESCE(SUM(ii.costPrice * ii.quantity),0) AS cost, COALESCE(SUM(ii.total - ii.taxAmount),0) AS net
     FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
     WHERE i.createdAt >= ${start} AND i.createdAt < ${end}`;
+  // Shop kharcha in the same window: profit that ignores rent/tea/talab
+  // lies, so netProfit deducts expenses. grossProfit keeps its old meaning
+  // (sales margin only) — existing fields are unchanged, these are added.
+  const exp = await prisma.expense.aggregate({
+    where: { date: { gte: start, lt: end } },
+    _sum: { amount: true },
+    _count: true,
+  });
+  const expenses = round2(exp._sum.amount || 0);
   const bills = Number(inv.bills);
   const revenue = round2(Number(inv.revenue));
   const netSales = round2(Number(cost.net));
@@ -51,6 +60,10 @@ async function totalsFor(start, end) {
     netSales,
     cost: costV,
     grossProfit,
+    expenses,
+    expenseTotal: expenses,
+    expenseCount: exp._count,
+    netProfit: round2(grossProfit - expenses),
     marginPct: netSales > 0 ? round2((grossProfit / netSales) * 100) : 0,
     avgBill: bills > 0 ? round2(revenue / bills) : 0,
   };
@@ -62,7 +75,7 @@ async function overview(from, to) {
   const { start, end } = parseRange(from, to);
   const span = end - start;
   const prevStart = new Date(start.getTime() - span);
-  const [totals, previous, invoices, categories, products] = await Promise.all([
+  const [totals, previous, invoices, categories, products, expenseRows] = await Promise.all([
     totalsFor(start, end),
     totalsFor(prevStart, start),
     prisma.invoice.findMany({ where: { createdAt: { gte: start, lt: end } }, select: { createdAt: true, totalAmount: true } }),
@@ -78,11 +91,16 @@ async function overview(from, to) {
       FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
       WHERE i.createdAt >= ${start} AND i.createdAt < ${end}
       GROUP BY ii.productId, ii.name ORDER BY net DESC LIMIT 15`,
+    prisma.expense.findMany({ where: { date: { gte: start, lt: end } }, select: { date: true, amount: true } }),
   ]);
 
   // daily series (zero-filled) + hour x weekday heatmap, local time
   const daily = new Map();
-  for (let d = new Date(start); d < end; d.setDate(d.getDate() + 1)) daily.set(dayKey(d), { date: dayKey(d), revenue: 0, bills: 0 });
+  for (let d = new Date(start); d < end; d.setDate(d.getDate() + 1)) daily.set(dayKey(d), { date: dayKey(d), revenue: 0, bills: 0, expenses: 0 });
+  for (const e of expenseRows) {
+    const b = daily.get(dayKey(e.date));
+    if (b) b.expenses = round2(b.expenses + e.amount);
+  }
   const heat = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => ({ bills: 0, revenue: 0 })));
   for (const i of invoices) {
     const b = daily.get(dayKey(i.createdAt));
@@ -108,6 +126,8 @@ async function overview(from, to) {
     deltas: {
       revenue: delta(totals.revenue, previous.revenue),
       grossProfit: delta(totals.grossProfit, previous.grossProfit),
+      netProfit: delta(totals.netProfit, previous.netProfit),
+      expenses: delta(totals.expenses, previous.expenses),
       bills: delta(totals.bills, previous.bills),
       avgBill: delta(totals.avgBill, previous.avgBill),
     },
@@ -144,7 +164,7 @@ async function compare(period) {
     period,
     current,
     previous,
-    deltas: { revenue: delta(current.revenue, previous.revenue), grossProfit: delta(current.grossProfit, previous.grossProfit), bills: delta(current.bills, previous.bills) },
+    deltas: { revenue: delta(current.revenue, previous.revenue), grossProfit: delta(current.grossProfit, previous.grossProfit), netProfit: delta(current.netProfit, previous.netProfit), expenses: delta(current.expenses, previous.expenses), bills: delta(current.bills, previous.bills) },
   };
 }
 
@@ -245,4 +265,97 @@ async function taxSummaryCsv(from, to) {
   return toCsv([['Tax rate %', 'Taxable value', 'Tax', 'Gross'], ...rows.map((r) => [r.rate, round2(Number(r.taxable)), round2(Number(r.tax)), round2(Number(r.gross))])]);
 }
 
-module.exports = { overview, compare, gstr1, gstr1Csv, taxSummaryCsv, totalsFor, dayKey };
+// ---------------- Dead stock (clearance list) ----------------
+// In-stock products/variants with no sale for `days`+ days (60/90 typical).
+// Money locked on the shelf = stock x cost. Suggested discount grows with
+// idle time; suggestedPrice may fall below cost on very old stock (flagged
+// belowCost) — clearing at a small loss beats rotting forever, owner's call.
+function suggestedDiscountPct(daysIdle) {
+  if (daysIdle >= 180) return 50;
+  if (daysIdle >= 120) return 40;
+  if (daysIdle >= 90) return 30;
+  if (daysIdle >= 60) return 20;
+  return 10;
+}
+
+async function deadStock(days = 60, { limit = 200, includeNfsCode = false } = {}) {
+  const threshold = Math.min(3650, Math.max(1, Math.floor(Number(days) || 60)));
+  const now = new Date();
+  const [products, lastSales] = await Promise.all([
+    prisma.product.findMany({
+      where: { stock: { gt: 0 } },
+      include: { variants: { where: { stock: { gt: 0 } } } },
+    }),
+    prisma.$queryRaw`
+      SELECT ii.productId AS productId, ii.variantId AS variantId, MAX(i.createdAt) AS lastSaleAt
+      FROM InvoiceItem ii JOIN Invoice i ON i.id = ii.invoiceId
+      GROUP BY ii.productId, ii.variantId`,
+  ]);
+  const lastByKey = new Map();
+  for (const r of lastSales) {
+    const at = r.lastSaleAt ? new Date(r.lastSaleAt) : null;
+    if (!at) continue;
+    const key = `${r.productId}:${r.variantId ?? ''}`;
+    if (!lastByKey.get(key) || at > lastByKey.get(key)) lastByKey.set(key, at);
+    // Product-level last sale across all its variants.
+    const pKey = `${r.productId}:`;
+    if (!lastByKey.get(pKey) || at > lastByKey.get(pKey)) lastByKey.set(pKey, at);
+  }
+  const items = [];
+  const push = ({ product, variant, stock, sellingPrice, createdAt }) => {
+    const lastSaleAt = lastByKey.get(`${product.id}:${variant?.id ?? ''}`) || null;
+    const idleSince = lastSaleAt || new Date(createdAt);
+    const daysIdle = Math.floor((now - idleSince) / 86400000);
+    if (daysIdle < threshold) return;
+    const costPrice = round2(product.purchasePrice || 0);
+    const pct = suggestedDiscountPct(daysIdle);
+    const suggestedPrice = round2(sellingPrice * (1 - pct / 100));
+    items.push({
+      productId: product.id,
+      variantId: variant?.id ?? null,
+      name: product.name,
+      variantLabel: variant
+        ? [variant.size && `Size ${variant.size}`, variant.color, variant.customValue].filter(Boolean).join(' · ') || null
+        : null,
+      barcode: variant?.barcode || product.barcode,
+      ...(includeNfsCode ? { nfsCode: product.nfsCode } : {}),
+      category: product.category,
+      stock,
+      costPrice,
+      purchasePrice: costPrice,
+      sellingPrice: round2(sellingPrice),
+      stockValue: round2(stock * costPrice),
+      retailValue: round2(stock * sellingPrice),
+      lastSaleDate: lastSaleAt ? lastSaleAt.toISOString() : null,
+      neverSold: !lastSaleAt,
+      daysIdle,
+      daysSinceLastSale: lastSaleAt ? daysIdle : null,
+      suggestedDiscountPct: pct,
+      suggestedPrice,
+      belowCost: suggestedPrice < costPrice,
+    });
+  };
+  for (const product of products) {
+    if (product.variants.length > 0) {
+      // Product.stock is the sum of variant stocks — variant rows only,
+      // so locked value is never double-counted.
+      for (const variant of product.variants) {
+        push({ product, variant, stock: variant.stock, sellingPrice: variant.sellingPrice ?? product.sellingPrice, createdAt: variant.createdAt });
+      }
+    } else {
+      push({ product, variant: null, stock: product.stock, sellingPrice: product.sellingPrice, createdAt: product.createdAt });
+    }
+  }
+  items.sort((a, b) => b.stockValue - a.stockValue);
+  const capped = items.slice(0, Math.min(1000, Math.max(1, limit)));
+  return {
+    days: threshold,
+    generatedAt: now.toISOString(),
+    count: items.length,
+    totalStockValue: round2(items.reduce((s, i) => s + i.stockValue, 0)),
+    totalRetailValue: round2(items.reduce((s, i) => s + i.retailValue, 0)),
+    items: capped,
+  };
+}
+
+module.exports = { overview, compare, gstr1, gstr1Csv, taxSummaryCsv, totalsFor, dayKey, parseRange, deadStock, suggestedDiscountPct };

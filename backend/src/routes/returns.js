@@ -10,6 +10,7 @@ const verifactu = require('../lib/verifactu/service');
 const { TENDER_METHODS } = require('../lib/nepalPayments');
 
 const { getSettings } = require('../lib/settings');
+const { assertExchangeValidity } = require('../lib/exchangeValidity');
 const { httpError } = require('../lib/http');
 const router = express.Router();
 router.use(requireAuth, requirePerm('returns'));
@@ -29,6 +30,8 @@ const returnSchema = z.object({
       message: 'Each invoice line may appear only once per return',
     }),
   refundMethod: z.enum([...TENDER_METHODS, 'DUE_ADJUST']).default('CASH'),
+  // Admin override for a return past the exchange-validity window.
+  exchangeOverride: z.boolean().default(false),
   note: z.string().trim().max(200).optional().or(z.literal('')),
 });
 
@@ -49,6 +52,12 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
     const result = await prisma.$transaction(async (tx) => {
       const invoice = await tx.invoice.findUnique({ where: { id: body.invoiceId }, include: { items: true } });
       if (!invoice) throw httpError('Invoice not found', 404);
+      assertExchangeValidity({
+        settings: await getSettings(tx),
+        invoice,
+        override: Boolean(body.exchangeOverride),
+        user: req.user,
+      });
 
       const itemMap = new Map(invoice.items.map((it) => [it.id, it]));
       const returnLines = [];
@@ -157,7 +166,7 @@ router.post('/', requirePasswordConfirm, async (req, res) => {
   } catch (err) {
     const status = err.status || 500;
     if (status === 500) console.error(err);
-    res.status(status).json({ error: err.message || 'Return failed' });
+    res.status(status).json({ error: err.message || 'Return failed', ...(err.code ? { code: err.code } : {}) });
   }
 });
 

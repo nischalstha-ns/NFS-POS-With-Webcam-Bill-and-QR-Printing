@@ -37,6 +37,7 @@ import { VariantPicker } from "@/components/pos/VariantPicker";
 import { variantLabel } from "@/lib/variants";
 import { CustomerDisplayLink } from "@/components/pos/CustomerDisplayLink";
 import { TerminalCharge } from "@/components/pos/TerminalCharge";
+import { advancedEnabled, showTerminalWidget } from "@/lib/advanced";
 import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
 import { enabledNepalPayments, isNepalMethod, tenderMethodForFKey, tenderMethodsFor } from "@/lib/nepalPayments";
@@ -442,7 +443,7 @@ export default function PosPage() {
           fingerprint,
         };
       }
-      const submitCheckout = (confirmPassword?: string) =>
+      const submitCheckout = (confirmPassword?: string, exchangeOverride = false) =>
         api.post<Invoice>("/invoices", {
           checkoutKey: checkoutKeyRef.current!.key,
           ...(splitPayments ? { payments: splitPayments } : {}),
@@ -471,15 +472,28 @@ export default function PosPage() {
           refundMode,
           creditApplied: creditUse,
           confirmPassword,
+          ...(exchangeOverride ? { exchangeOverride: true } : {}),
         });
 
       // A return/refund needs the password re-confirmed (see backend's
       // requirePasswordConfirm on POST /invoices) — a plain sale does not,
       // so this only prompts when returnsPayload actually has lines in it.
-      const invoice =
+      const attempt = (exchangeOverride = false) =>
         returnsPayload.length > 0
-          ? await withPasswordConfirm(t("pos.passwordPrompt"), (confirmPassword) => submitCheckout(confirmPassword))
-          : await submitCheckout();
+          ? withPasswordConfirm(t("pos.passwordPrompt"), (confirmPassword) => submitCheckout(confirmPassword, exchangeOverride))
+          : submitCheckout(undefined, exchangeOverride);
+      let invoice: Invoice | null | undefined;
+      try {
+        invoice = await attempt();
+      } catch (err) {
+        // Exchange validity (Phase A): expired exchange is blocked with a
+        // clear message; only an admin may allow it anyway (password again).
+        const expired = err instanceof ApiError && err.code === "EXCHANGE_VALIDITY_EXPIRED";
+        if (!expired || me?.role !== "admin") throw err;
+        const days = shop?.exchangeValidityDays ?? 7;
+        if (!window.confirm(`${t("pos.exchangeExpired", { days })}\n${t("pos.exchangeOverride")}`)) throw err;
+        invoice = await attempt(true);
+      }
       if (!invoice) {
         dispatch({ type: "PASSWORD_CANCELLED" }); // back to review, cart intact
         return;
@@ -1016,7 +1030,11 @@ export default function PosPage() {
           splitValid={splitValid}
           error={reviewError}
           terminalNode={
-            shop?.terminalProvider && shop.terminalProvider !== "none" && collectTotal > 0 ? (
+            showTerminalWidget({
+              advanced: advancedEnabled(shop),
+              terminalProvider: shop?.terminalProvider,
+              amount: collectTotal,
+            }) ? (
               <div className="mx-auto w-full max-w-md">
                 <TerminalCharge amount={collectTotal} reference="POS" paymentId={terminalPaymentId} onPaid={setTerminalPaymentId} />
               </div>
@@ -1761,7 +1779,12 @@ export default function PosPage() {
             {selectedNepal && collectTotal > 0 && (
               <NepalQrPanel config={selectedNepal} amountLabel={money(collectTotal)} />
             )}
-            {paymentMethod === "CARD" && shop?.terminalProvider && shop.terminalProvider !== "none" && collectTotal > 0 && (
+            {paymentMethod === "CARD" &&
+              showTerminalWidget({
+                advanced: advancedEnabled(shop),
+                terminalProvider: shop?.terminalProvider,
+                amount: collectTotal,
+              }) && (
               <TerminalCharge amount={collectTotal} reference="POS" paymentId={terminalPaymentId} onPaid={setTerminalPaymentId} />
             )}
             {paymentMethod === "SPLIT" && (
