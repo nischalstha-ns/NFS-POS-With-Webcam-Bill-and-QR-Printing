@@ -10,6 +10,7 @@
 const { parse } = require('csv-parse/sync');
 const { readSheet } = require('read-excel-file/universal');
 const prisma = require('./prisma');
+const { allocateNfsCode } = require('./nfs');
 
 const { httpError } = require('./http');
 const { assertSafeZip } = require('./zipGuard');
@@ -183,7 +184,7 @@ async function importProducts(buffer, format, { dryRun }) {
           supplierId.set(name.toLowerCase(), s.id);
         }
         for (const item of toCreate) {
-          const p = await tx.product.create({ data: { ...item.data, supplierId: item.supplierKey ? supplierId.get(item.supplierKey) : null } });
+          await tx.product.create({ data: { ...item.data, nfsCode: await allocateNfsCode(tx), supplierId: item.supplierKey ? supplierId.get(item.supplierKey) : null } });
         }
       },
       { timeout: 120000, maxWait: 10000 }
@@ -210,4 +211,4 @@ function sampleCsv() {
   return lines.join('\r\n') + '\r\n';
 }
 
-module.exports = { importProducts, sampleCsv, COLUMNS };
+module.exports = { importProducts, sampleCsv, COLUMNS, internalEan13 };

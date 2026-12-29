@@ -182,3 +182,7 @@ Note: report numbering shifted vs original plan (05 build/tests, 06 fixes, 07 fu
 ## POS/inventory photo fixes (2026-12-27)
 - [x] 60. Product photo Take photo (getUserMedia capture + fallback) / Select from file; quantity arrows step 1 everywhere (stock, variants, adjust, cart, purchasing, branches; typed decimals still ok); "Supplier name" label (MRU/autofill already); POS header wraps, sidebar capped 34vw, empty state compact; step indicator display removed (Enter flow kept); frontend 175/175, i18n parity 1862, tsc+build — `46-pos-inventory-fixes.md`
 - [ ] Real camera capture + laptop visual check — NOT TESTED, owner device
+
+## Fancy clothes bulk entry + auto-save + Easy Mode (2026-12-29)
+- [x] 61. Suitability analysis + Fast Bulk Entry grid (matrix size×color, paste/CSV mapping, batch API idempotent, NFS sequential, partial-failure report, labels shortcut); CSV import NFS gap fixed; inventory bulk select/edit, low-stock filter, sort, NFS/size/color search, variant chips; auto-save drafts bulk grid + product form (restore prompt, Saved indicator; POS cart already persisted); Easy Mode सजिलो मोड (per-user toggle, Nepali switch, big targets, tap chips with color dots, photo-first inventory cards); backend 158/159 (pre-existing fake-IP), frontend 185/185, i18n parity 1936, tsc+build — `47-fancy-clothes-bulk-entry.md`
+- [ ] Real-browser visual + power-cut restore + low-literacy operator trial on shop device — NOT TESTED

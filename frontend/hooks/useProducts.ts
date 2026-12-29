@@ -40,10 +40,15 @@ export interface ProductInput {
   imageUrl?: string;
 }
 
-export function useProducts(search = "") {
+export function useProducts(search = "", opts: { lowStock?: boolean; sort?: string } = {}) {
+  const params = new URLSearchParams();
+  if (search) params.set("q", search);
+  if (opts.lowStock) params.set("lowStock", "1");
+  if (opts.sort) params.set("sort", opts.sort);
+  const qs = params.toString();
   return useQuery({
-    queryKey: ["products", search],
-    queryFn: () => api.get<Product[]>(`/products${search ? `?q=${encodeURIComponent(search)}` : ""}`),
+    queryKey: ["products", search, opts.lowStock ?? false, opts.sort ?? ""],
+    queryFn: () => api.get<Product[]>(`/products${qs ? `?${qs}` : ""}`),
   });
 }
 

@@ -16,6 +16,7 @@ import { ProductImageField } from "@/components/ProductImageField";
 import { VariantEditor, variantDraftsFrom, type VariantDraft } from "@/components/VariantEditor";
 import { OnlineMatchPanel } from "@/components/OnlineMatchPanel";
 import { productImageSrc } from "@/lib/productImage";
+import { clearProductDraft, loadProductDraft, saveProductDraft } from "@/lib/drafts";
 import { useCreateProduct, useProducts, useUpdateProduct, type ProductInput } from "@/hooks/useProducts";
 import { useShopSettings } from "@/hooks/useShopSettings";
 import { useMe } from "@/hooks/useAuth";
@@ -220,6 +221,7 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
         show(t("productModal.updated"), "success");
       } else {
         await createProduct.mutateAsync(payload);
+        clearProductDraft();
         show(t("productModal.added"), "success");
       }
       // Remember choices for MRU ordering + next product's defaults.
@@ -286,6 +288,24 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
   const discountValue = useWatch({ control, name: "discountValue" });
   const sym = currencySymbolOf(shop);
   const trackSerial = useWatch({ control, name: "trackSerial" });
+  // Auto-save draft (add mode): typed product survives refresh/power cut.
+  const [productDraft, setProductDraft] = useState<ReturnType<typeof loadProductDraft>>(null);
+  const [autosaved, setAutosaved] = useState(false);
+  useEffect(() => {
+    if (mode === "add" && !prefill) setProductDraft(loadProductDraft());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    if (mode !== "add" || productDraft) return;
+    const id = setTimeout(() => {
+      const values = getValues();
+      if (values.name?.trim()) {
+        saveProductDraft(values as Record<string, string | number | boolean | null>);
+        setAutosaved(true);
+      }
+    }, 500);
+    return () => clearTimeout(id);
+  });
   const { data: suppliers } = useQuery({ queryKey: queryKeys.suppliers, queryFn: () => api.get<{ id: number; name: string }[]>("/purchasing/suppliers").catch(() => []) });
   const discountedPrice = (() => {
     if (!discountType || !discountValue) return sellingPrice;
@@ -408,6 +428,33 @@ export function ProductModal({ mode, product, initialBarcode, prefill, canSeeNfs
   return (
     <Modal title={mode === "edit" ? t("productModal.editTitle") : t("productModal.addTitle")} onClose={onClose} size="lg" closeOnBackdrop={false}>
       <form ref={formRef} data-enter-advance="off" onSubmit={(e) => void handleSubmit(onSubmit)(e)} onKeyDown={onFormKeyDown} noValidate className="flex flex-col gap-5">
+        {productDraft && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-warning/50 bg-warning/10 px-4 py-2.5 text-sm" role="alert">
+            <span className="font-medium text-foreground">{t("easy.productDraftFound", { name: String(productDraft.values.name ?? "") })}</span>
+            <Button
+              type="button"
+              onClick={() => {
+                reset(productDraft.values as never);
+                setProductDraft(null);
+              }}
+            >
+              {t("easy.draftContinue")}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                clearProductDraft();
+                setProductDraft(null);
+              }}
+            >
+              {t("easy.draftDiscard")}
+            </Button>
+          </div>
+        )}
+        {autosaved && !productDraft && (
+          <p className="text-xs font-medium text-success" role="status">{t("easy.saved")}</p>
+        )}
         {savedName && (
           <p role="status" aria-live="polite" className="flex items-center gap-2 rounded-xl border border-success/30 bg-success/10 px-4 py-2.5 text-sm font-medium text-success">
             <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />

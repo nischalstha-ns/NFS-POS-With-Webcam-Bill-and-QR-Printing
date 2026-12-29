@@ -23,6 +23,7 @@ import { isAdmin } from "@/lib/perm";
 import { visibleNavItems } from "@/lib/nav";
 import { useQueryClient } from "@tanstack/react-query";
 import { LanguageToggle } from "@/components/LanguageToggle";
+import { EasyModeToggle } from "@/components/EasyModeToggle";
 import { useTranslation } from "@/components/I18nProvider";
 import { roleLabel } from "@/lib/enumLabels";
 import { currencySymbolOf } from "@/lib/format";
@@ -169,6 +170,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           >
             <Search className="h-5 w-5" aria-hidden="true" />
           </button>
+          <EasyModeToggle />
           <LanguageToggle />
           <ThemeToggle />
           <button
@@ -328,7 +330,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <Keyboard className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>
             {backendStatus}
-            <LanguageToggle />
+            <EasyModeToggle />
+          <LanguageToggle />
             <ThemeToggle />
 
             <div className="relative" ref={userMenuRef}>

@@ -904,3 +904,13 @@ model PrintSetting {
   value     String
   updatedAt DateTime @updatedAt
 }
+
+// Idempotency record for Fast Bulk Product Entry: a retried save with the
+// same client batchKey replays the stored result instead of duplicating
+// hundreds of products.
+model BulkBatch {
+  id         Int      @id @default(autoincrement())
+  batchKey   String   @unique
+  resultJson String
+  createdAt  DateTime @default(now())
+}

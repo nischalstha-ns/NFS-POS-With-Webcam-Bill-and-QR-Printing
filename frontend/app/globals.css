@@ -338,3 +338,12 @@ label:has(> input.sr-only:focus-visible) { outline: 2px solid var(--brand); outl
 /* Progress ring: the arc draws once from empty to its value, then stops. */
 @keyframes ring-draw { from { stroke-dashoffset: var(--len); } }
 .ring-arc { animation: ring-draw 800ms var(--ease-out) 250ms backwards; }
+
+/* Easy Mode / सजिलो मोड: big touch targets, larger text, color-coded
+   actions for a low-literacy operator. Advanced keyboard flow unchanged. */
+html.easy-mode { font-size: 18px; }
+html.easy-mode button, html.easy-mode a[href] { min-height: 48px; }
+html.easy-mode input, html.easy-mode select, html.easy-mode textarea {
+  min-height: 48px; font-size: 1.05rem; padding-top: 0.6rem; padding-bottom: 0.6rem;
+}
+html.easy-mode table td, html.easy-mode table th { padding-top: 0.8rem; padding-bottom: 0.8rem; }

@@ -7,6 +7,7 @@ const { saveProductImage, fetchRemoteProductImage, readProductImage, NAME_RE: IM
 const { lookupProducts } = require('../lib/productLookup');
 const { importProducts, sampleCsv, COLUMNS } = require('../lib/bulkImport');
 const { allocateNfsCode } = require('../lib/nfs');
+const { bulkCreateProducts } = require('../lib/bulkEntry');
 const { productFor } = require('../lib/serialize');
 const { normalizeVariants, variantLabel } = require('../lib/variants');
 const { rankProducts, parseScanPayload, tokensOf } = require('../lib/posSearch');
@@ -200,11 +201,36 @@ function extractVariants(body) {
 // GET /api/products?q=search
 router.get('/', async (req, res) => {
   const q = (req.query.q || '').toString().trim();
+  // Inventory management: search name/barcode/category/NFS code/SKU and
+  // variant size/color; optional low-stock filter and sorting.
+  const searchWhere = q
+    ? {
+        OR: [
+          { name: { contains: q } },
+          { barcode: { contains: q } },
+          { category: { contains: q } },
+          { nfsCode: { contains: q.toUpperCase() } },
+          { sku: { contains: q } },
+          { variants: { some: { OR: [{ size: { contains: q } }, { color: { contains: q } }] } } },
+        ],
+      }
+    : {};
+  let where = searchWhere;
+  if (['1', 'true'].includes(String(req.query.lowStock))) {
+    const settings = await getSettings();
+    where = { AND: [searchWhere, { stock: { lte: settings?.lowStockAlert ?? 5 } }] };
+  }
+  const sortMap = {
+    newest: { id: 'desc' },
+    name: { name: 'asc' },
+    stockAsc: { stock: 'asc' },
+    stockDesc: { stock: 'desc' },
+    priceAsc: { sellingPrice: 'asc' },
+    priceDesc: { sellingPrice: 'desc' },
+  };
   const products = await prisma.product.findMany({
-    where: q
-      ? { OR: [{ name: { contains: q } }, { barcode: { contains: q } }, { category: { contains: q } }] }
-      : undefined,
-    orderBy: { name: 'asc' },
+    where,
+    orderBy: sortMap[String(req.query.sort)] || { name: 'asc' },
     take: Math.min(Number(req.query.limit) || 2000, 5000),
     skip: Math.max(Number(req.query.offset) || 0, 0),
   });
@@ -434,6 +460,79 @@ router.get('/scan/:code', async (req, res) => {
   if (product) return res.json({ type: 'product', product: withNfs(req.user, product) });
 
   res.status(404).json({ error: 'Nothing matches that code' });
+});
+
+// ---- Fast Bulk Product Entry ---------------------------------------------
+// POST /api/products/bulk { rows: [...], batchKey } — hundreds of items in
+// hand (no barcode needed) saved in one batch; size/color rows of one item
+// merge into variants; NFS codes allocated sequentially; invalid rows are
+// reported per row, valid rows commit in one transaction; batchKey makes a
+// retried save idempotent. Same inventory permission as single create.
+router.post('/bulk', requirePerm('inventory'), async (req, res) => {
+  try {
+    const result = await bulkCreateProducts(req.body?.rows, { batchKey: req.body?.batchKey });
+    // NFS codes are admin-only identifiers: strip them for non-admins.
+    if (!isAdminUser(req.user)) {
+      result.products = result.products.map(({ nfsCode, ...rest }) => rest);
+      result.nfsRange = null;
+    }
+    res.status(result.created > 0 ? 201 : 200).json(result);
+  } catch (err) {
+    if (!err.status) console.error('bulk entry failed', err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Bulk save failed — nothing was saved' });
+  }
+});
+
+// PATCH /api/products/bulk-edit { ids, category?, sellingPrice?,
+// purchasePrice?, stock? } — bulk edit selected inventory rows. Stock is
+// only set on plain products; variant products are reported as skipped
+// (adjust per size/color instead), never silently desynced.
+router.patch('/bulk-edit', requirePerm('inventory'), async (req, res) => {
+  const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))] : [];
+  if (ids.length === 0) return res.status(400).json({ error: 'Select at least one product' });
+  if (ids.length > 1000) return res.status(413).json({ error: 'Too many products selected (max 1000)' });
+  const data = {};
+  if (typeof req.body.category === 'string') data.category = req.body.category.trim().slice(0, 80) || null;
+  for (const field of ['sellingPrice', 'purchasePrice']) {
+    if (req.body[field] != null && req.body[field] !== '') {
+      const n = Number(req.body[field]);
+      if (!Number.isFinite(n) || n < 0) return res.status(400).json({ error: `${field} must be 0 or more` });
+      data[field] = n;
+    }
+  }
+  let stock = null;
+  if (req.body.stock != null && req.body.stock !== '') {
+    stock = Number(req.body.stock);
+    if (!Number.isFinite(stock) || stock < 0 || stock > 1_000_000)
+      return res.status(400).json({ error: 'Stock must be between 0 and 1,000,000' });
+  }
+  if (Object.keys(data).length === 0 && stock == null) return res.status(400).json({ error: 'Nothing to change' });
+  try {
+    const skipped = [];
+    let updated = 0;
+    await prisma.$transaction(async (tx) => {
+      for (const id of ids) {
+        const variantCount = await tx.productVariant.count({ where: { productId: id } });
+        const patch = { ...data };
+        if (stock != null) {
+          if (variantCount > 0) skipped.push({ id, reason: 'Has size/color variants — adjust stock per variant' });
+          else patch.stock = stock;
+        }
+        if (Object.keys(patch).length === 0) continue;
+        try {
+          await tx.product.update({ where: { id }, data: patch });
+          updated++;
+        } catch (err) {
+          if (err.code === 'P2025') skipped.push({ id, reason: 'Product not found' });
+          else throw err;
+        }
+      }
+    });
+    res.json({ updated, skipped });
+  } catch (err) {
+    console.error('bulk edit failed', err);
+    res.status(500).json({ error: 'Bulk edit failed' });
+  }
 });
 
 router.post('/', requirePerm('inventory'), async (req, res) => {
