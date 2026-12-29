@@ -72,3 +72,18 @@ export function udharoDueDate(
 }
 
 export const isUdharoMethod = (method: string): method is "UDHARO" => method === "UDHARO";
+
+export type UdharoContinueAction = "advance" | "need-customer" | "overpaid" | "invalid-amount";
+
+/**
+ * Continue/Enter gate for Udharo (report 62): blank paid-now (full due) and
+ * partial paid-now both advance when a customer is attached; a missing
+ * customer blocks with a plain message + customer focus (never a silent
+ * dead button), wherever Continue was pressed from.
+ */
+export function decideUdharoContinue(state: UdharoState): UdharoContinueAction {
+  if (state.errors.includes("customerRequired")) return "need-customer";
+  if (state.errors.includes("invalidAmount")) return "invalid-amount";
+  if (state.errors.includes("overpaid")) return "overpaid";
+  return "advance";
+}

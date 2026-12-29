@@ -4,6 +4,7 @@ import {
   DEFAULT_GRID_PREFS,
   categoriesOf,
   displayStock,
+  exactCodeMatch,
   favoritesStorageKey,
   filterProducts,
   gridColumns,
@@ -15,6 +16,7 @@ import {
   parseFavorites,
   parseGridPrefs,
   quickAccessIds,
+  searchRank,
   serializeGridPrefs,
   stockState,
   toggleFavorite,
@@ -201,4 +203,31 @@ test("variant chips dedupe size/color and cap with extra count", () => {
   });
   assert.deepEqual(variantChips(many), { chips: ["S", "M", "L", "XL", "XXL", "3XL"], extra: 1 });
   assert.deepEqual(variantChips(shoes), { chips: [], extra: 0 });
+});
+
+test("search ranking: exact code > name prefix > contains > variant > category (report 62)", () => {
+  const exact = product({ id: 10, name: "Zebra", barcode: "shoe" });
+  const prefix = product({ id: 11, name: "Shoe Rack" });
+  const contains = product({ id: 12, name: "Running Shoe" });
+  const variant = product({ id: 13, name: "Cap", variants: [{ id: 31, productId: 13, size: "shoe", color: null, customName: null, customValue: null, barcode: null, sellingPrice: null, stock: 1 }] });
+  const category = product({ id: 14, name: "Socks", category: "Shoe care" });
+  const rows = filterProducts([category, variant, contains, prefix, exact], { query: "shoe" });
+  assert.deepEqual(rows.map((r) => r.id), [10, 11, 12, 13, 14]);
+  assert.equal(searchRank(exact, "shoe"), 0);
+  // Non-relevance sort still wins over ranking.
+  assert.deepEqual(
+    filterProducts([prefix, contains], { query: "shoe", sort: "name" }).map((r) => r.id),
+    [12, 11]
+  );
+});
+
+test("exactCodeMatch: barcode/SKU/NFS/variant barcode, case-insensitive (report 62)", () => {
+  assert.equal(exactCodeMatch(catalog, "bc3")?.product.id, 3);
+  assert.equal(exactCodeMatch(catalog, "SHIRT-1")?.product.id, 1);
+  assert.equal(exactCodeMatch(catalog, "nfs-002")?.product.id, 2);
+  const v = exactCodeMatch(catalog, "v11");
+  assert.equal(v?.product.id, 1);
+  assert.equal(v?.variant?.id, 11);
+  assert.equal(exactCodeMatch(catalog, "shirt"), null);
+  assert.equal(exactCodeMatch(catalog, ""), null);
 });

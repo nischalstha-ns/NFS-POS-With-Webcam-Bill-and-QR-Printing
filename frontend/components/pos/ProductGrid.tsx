@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { LayoutGrid, List, PackageSearch, Plus, Star } from "lucide-react";
+import { LayoutGrid, List, PackageSearch, Plus, Star, X } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { useTranslation } from "@/components/I18nProvider";
 import { api } from "@/lib/api";
@@ -53,6 +53,10 @@ export function ProductGrid({
   allowNegativeStock,
   onAdd,
   searchNode,
+  highlightedIndex = -1,
+  onHighlightChange,
+  onResultsChange,
+  onClearSearch,
 }: {
   userId: number | string | null | undefined;
   /** Live text from the POS search field; non-empty searches whole catalog. */
@@ -64,6 +68,12 @@ export function ProductGrid({
   /** Compact search/barcode field, rendered right-aligned beside the
    *  "Products" heading (report 59) instead of a full-width card above. */
   searchNode?: ReactNode;
+  /** Card highlighted by search-field arrows/typing (report 62). */
+  highlightedIndex?: number;
+  onHighlightChange?: (index: number) => void;
+  /** Visible (render-capped) results, so the page Enter adds a grid card. */
+  onResultsChange?: (products: Product[]) => void;
+  onClearSearch?: () => void;
 }) {
   const { t } = useTranslation();
   // Until the integrator lands the new keys, translate() echoes the key back;
@@ -127,13 +137,15 @@ export function ProductGrid({
     () =>
       filterProducts(products, {
         query,
-        category,
+        // Searching overrides category/quick-tab so a typed product is
+        // never hidden by a stale chip (report 62); clear chip restores.
+        category: searching ? null : category,
         inStockOnly: prefs.inStockOnly,
         allowNegativeStock,
         sort: prefs.sort,
         orderedIds,
       }),
-    [products, query, category, prefs.inStockOnly, prefs.sort, allowNegativeStock, orderedIds]
+    [products, query, searching, category, prefs.inStockOnly, prefs.sort, allowNegativeStock, orderedIds]
   );
 
   // Render cap for large catalogs; resets whenever the result set changes.
@@ -141,6 +153,16 @@ export function ProductGrid({
   const [shown, setShown] = useState<{ key: string; count: number }>({ key: "", count: GRID_PAGE_SIZE });
   const visibleCount = shown.key === resultKey ? shown.count : GRID_PAGE_SIZE;
   const visible = results.slice(0, visibleCount);
+  const visibleKey = visible.map((prod) => prod.id).join(",");
+  useEffect(() => {
+    onResultsChange?.(visible);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleKey]);
+  const cardRefs = useRef<(HTMLElement | null)[]>([]);
+  useEffect(() => {
+    if (highlightedIndex >= 0)
+      cardRefs.current[highlightedIndex]?.scrollIntoView({ block: "nearest" });
+  }, [highlightedIndex, visibleKey]);
 
   const quickTabError = !searching && (prefs.tab === "recent" || prefs.tab === "frequent") && quick.isError;
   const empty = catalog.isPending
@@ -175,6 +197,7 @@ export function ProductGrid({
       e.preventDefault();
       const next = nextGridIndex(idx, e.key, visible.length, columns);
       setActiveIdx(next);
+      onHighlightChange?.(next);
       addRefs.current[next]?.focus();
       addRefs.current[next]?.scrollIntoView({ block: "nearest" });
     }
@@ -192,6 +215,7 @@ export function ProductGrid({
   const clearFilters = () => {
     setCategory(null);
     patchPrefs({ inStockOnly: false, tab: "all" });
+    onClearSearch?.();
   };
 
   const tabs: { id: QuickTab; label: string }[] = [
@@ -289,9 +313,17 @@ export function ProductGrid({
           </button>
         ))}
         {searching && (
-          <span role="status" className="self-center text-xs text-foreground/50">
-            {tr("posGrid.searchingAll", "Searching all products for “{query}”", { query: query.trim() })}
-          </span>
+          <button
+            type="button"
+            onClick={() => onClearSearch?.()}
+            aria-label={t("pos.clearSearch")}
+            className="flex min-h-9 items-center gap-1.5 self-center rounded-full border border-brand bg-brand-soft px-3 text-xs font-medium text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          >
+            <span role="status">
+              {tr("posGrid.searchingAll", "Searching all products for “{query}”", { query: query.trim() })}
+            </span>
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         )}
       </div>
 
@@ -301,13 +333,14 @@ export function ProductGrid({
             <button
               key={c ?? "__all"}
               type="button"
-              aria-pressed={category === c}
+              aria-pressed={!searching && category === c}
+              disabled={searching}
               onClick={() => setCategory(c)}
               className={`min-h-8 rounded-full border px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
-                category === c
+                !searching && category === c
                   ? "border-brand bg-brand-soft text-brand"
                   : "border-border text-foreground/60 hover:bg-surface-muted"
-              }`}
+              } ${searching ? "cursor-not-allowed opacity-40" : ""}`}
             >
               {c ?? tr("posGrid.allCategories", "All categories")}
             </button>
@@ -340,7 +373,7 @@ export function ProductGrid({
                 onClick={clearFilters}
                 className="min-h-9 rounded-lg border border-border px-3 text-sm font-medium hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
               >
-                {tr("posGrid.clearFilters", "Clear filters")}
+                {searching ? t("pos.clearSearch") : tr("posGrid.clearFilters", "Clear filters")}
               </button>
             ) : null}
           </div>
@@ -368,12 +401,14 @@ export function ProductGrid({
                 const { chips, extra } = variantChips(product);
                 const fav = favorites.includes(product.id);
                 const focusIdx = Math.min(Math.max(activeIdx, 0), Math.max(visible.length - 1, 0));
-                const highlighted = idx === activeIdx;
+                const highlighted = idx === (searching ? highlightedIndex : activeIdx);
                 return (
                   <article
                     key={product.id}
+                    ref={(el) => { cardRefs.current[idx] = el; }}
                     role="listitem"
-                    onMouseEnter={() => setActiveIdx(idx)}
+                    aria-current={highlighted || undefined}
+                    onMouseEnter={() => { setActiveIdx(idx); onHighlightChange?.(idx); }}
                     onClick={() => { if (!out) onAdd(product); }}
                     className={`relative flex overflow-hidden rounded-xl border bg-surface transition-colors motion-reduce:transition-none ${
                       prefs.view === "list" ? "flex-row items-stretch" : "flex-col"
@@ -444,7 +479,7 @@ export function ProductGrid({
                             name: product.name,
                             price: money(min),
                           })}
-                          onFocus={() => setActiveIdx(idx)}
+                          onFocus={() => { setActiveIdx(idx); onHighlightChange?.(idx); }}
                           onClick={(e) => { e.stopPropagation(); onAdd(product); }}
                           className="flex min-h-10 shrink-0 items-center gap-1 rounded-lg bg-brand px-3 text-sm font-semibold text-brand-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none"
                         >

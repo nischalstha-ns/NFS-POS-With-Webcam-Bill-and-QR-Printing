@@ -80,7 +80,7 @@ import { fileURLToPath } from "node:url";
 test("POS layout: search in product section, cart in right sidebar", () => {
   const here = dirname(fileURLToPath(import.meta.url));
   const page = readFileSync(join(here, "../app/(app)/pos/page.tsx"), "utf8");
-  const search = page.indexOf('id="pos-search-results"');
+  const search = page.indexOf('aria-label={t("pos.manualAria")}');
   const grid = page.indexOf("<ProductGrid");
   const sidebar = page.indexOf("<CheckoutSidebar");
   const cart = page.indexOf('aria-label={t("pos.cart")}');
@@ -97,7 +97,8 @@ test("POS layout: search in product section, cart in right sidebar", () => {
   assert.match(page, /title=\{t\("pos\.keyboardHint"\)\}/, "hint is a tooltip, not a full-width line");
   assert.ok(grid < sidebar, "product section is center, sidebar right");
   assert.ok(sidebar < cart && cart < customer, "cart is first inside right sidebar, before customer");
-  assert.equal(page.split('id="pos-search-results"').length - 1, 1, "single product search field");
+  assert.equal(page.split('aria-label={t("pos.manualAria")}').length - 1, 1, "single product search field");
+  assert.ok(!page.includes("pos-search-results"), "no search dropdown overlay (report 62)");
 });
 
 test("POS header: sub-buttons right of heading in the top title bar row", () => {

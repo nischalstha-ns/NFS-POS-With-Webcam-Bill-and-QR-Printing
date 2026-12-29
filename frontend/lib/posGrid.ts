@@ -3,7 +3,7 @@
 // No checkout or payment logic lives here — adding to the cart stays with the
 // POS page's addToCart (variant + serial prompts included).
 
-import type { Product } from "./types";
+import type { Product, ProductVariant } from "./types";
 
 export type GridViewMode = "grid" | "list";
 /** "all" = whole catalog; the rest are quick-access tabs. */
@@ -171,6 +171,10 @@ export function filterProducts(products: Product[], filter: GridFilter = {}): Pr
       (!cat || norm(p.category) === cat) &&
       (!inStockOnly || allowNegativeStock || displayStock(p) > 0)
   );
+  if (sort === "relevance" && norm(query))
+    return [...rows].sort(
+      (a, b) => searchRank(a, query) - searchRank(b, query) || a.name.localeCompare(b.name) || a.id - b.id
+    );
   switch (sort) {
     case "price-asc":
       return [...rows].sort((a, b) => minPrice(a) - minPrice(b) || a.name.localeCompare(b.name) || a.id - b.id);
@@ -280,4 +284,47 @@ export function variantChips(product: Product, cap = 6): { chips: string[]; extr
     }
   }
   return { chips: chips.slice(0, cap), extra: Math.max(0, chips.length - cap) };
+}
+
+/**
+ * Search relevance inside the product grid (report 62): exact code beats a
+ * name-prefix, which beats a name-contains, variant size/color, then
+ * category/other token matches — so the first highlighted card is the one
+ * the cashier most likely means.
+ */
+export function searchRank(product: Product, query: string): number {
+  const q = norm(query);
+  if (!q) return 5;
+  if (exactCodeMatch([product], q)) return 0;
+  const name = norm(product.name);
+  if (name.startsWith(q)) return 1;
+  if (name.includes(q)) return 2;
+  const variantText = (product.variants ?? [])
+    .flatMap((v) => [v.size, v.color, v.customName, v.customValue])
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  if (variantText.includes(q)) return 3;
+  if (norm(product.category).includes(q)) return 4;
+  return 5;
+}
+
+/**
+ * Exact barcode / SKU / NFS code / variant-barcode match for Enter and
+ * scanner-style typed codes. Returns the variant too when the code is a
+ * variant barcode, so Enter adds that size/color directly.
+ */
+export function exactCodeMatch(
+  products: Product[],
+  query: string
+): { product: Product; variant?: ProductVariant } | null {
+  const q = norm(query);
+  if (!q) return null;
+  for (const product of products) {
+    const variant = (product.variants ?? []).find((v) => norm(v.barcode) === q);
+    if (variant) return { product, variant };
+    if ([product.barcode, product.sku, product.nfsCode].some((code) => norm(code) === q))
+      return { product };
+  }
+  return null;
 }

@@ -9,7 +9,7 @@ import {
   paymentMethodsFor,
   tenderMethodForFKey,
 } from "../lib/nepalPayments.ts";
-import { udharoDueDate, udharoState, DEFAULT_CREDIT_DUE_DAYS } from "../lib/udharo.ts";
+import { decideUdharoContinue, udharoDueDate, udharoState, DEFAULT_CREDIT_DUE_DAYS } from "../lib/udharo.ts";
 import { settleBill } from "../lib/settle.ts";
 import { paymentMethodKey } from "../lib/enumLabels.ts";
 import { parseCartDraft, serializeCartDraft } from "../lib/cartDraft.ts";
@@ -204,4 +204,32 @@ test("POS wiring: submit payload, F7 handlers, sales filter (source checks)", ()
   assert.ok(read("components/pos/PaymentStep.tsx").includes("<UdharoPanel"));
   assert.ok(read("components/pos/PaymentReview.tsx").includes('"UDHARO"'));
   assert.ok(read("app/(app)/sales/page.tsx").includes('"UDHARO"'), "sales filter");
+});
+
+test("udharo Continue: blank/partial advance, no customer blocks plainly (report 62)", () => {
+  // Blank paid-now = full due, customer attached: Continue advances.
+  assert.equal(
+    decideUdharoContinue(udharoState({ collectTotal: 1000, amountPaid: "", hasCustomer: true })),
+    "advance"
+  );
+  // Partial paid-now advances too.
+  assert.equal(
+    decideUdharoContinue(udharoState({ collectTotal: 1000, amountPaid: "400", hasCustomer: true })),
+    "advance"
+  );
+  // No customer: block with message + focus, never a silent dead button.
+  assert.equal(
+    decideUdharoContinue(udharoState({ collectTotal: 1000, amountPaid: "", hasCustomer: false })),
+    "need-customer"
+  );
+  assert.equal(
+    decideUdharoContinue(udharoState({ collectTotal: 1000, amountPaid: "1200", hasCustomer: true })),
+    "overpaid"
+  );
+  const page = read("app/(app)/pos/page.tsx");
+  // Continue while a search query is typed ends the search, then advances
+  // (ADVANCE is a no-op in PRODUCT_SEARCH — the dead-button root cause).
+  assert.match(page, /state === "PRODUCT_SEARCH" && canFinalize/);
+  assert.match(page, /decideUdharoContinue\(udharo\)/);
+  assert.match(page, /focusCustomerPicker\(\)/);
 });

@@ -78,24 +78,24 @@ test("search Enter adds only a highlighted result while open", () => {
 });
 
 test("search Enter never guesses and never checks out mid-search", () => {
-  // Typed query, results still loading / no match: do nothing.
+  // Typed query, no matching grid card: do nothing.
   assert.equal(decideSearchKey("Enter", { open: true, hasHighlight: false, hasQuery: true }), "none");
-  // Empty query, suggestions showing, nothing chosen: review, not a random add.
+  // Empty query, nothing chosen: advance one step, not a random add.
   assert.equal(
     decideSearchKey("Enter", { open: true, hasHighlight: false, hasQuery: false }),
     "advance"
   );
-  // Dropdown closed with Esc: Enter is the cashier's review key.
+  // Typed query with no highlight never advances past the search.
   assert.equal(
     decideSearchKey("Enter", { open: false, hasHighlight: false, hasQuery: true }),
-    "advance"
+    "none"
   );
 });
 
-test("search Esc closes first, then clears", () => {
+test("search Esc clears the query in one press (no dropdown, report 62)", () => {
   assert.equal(
     decideSearchKey("Escape", { open: true, hasHighlight: true, hasQuery: true }),
-    "close-dropdown"
+    "clear-query"
   );
   assert.equal(
     decideSearchKey("Escape", { open: false, hasHighlight: false, hasQuery: true }),
@@ -107,7 +107,7 @@ test("search Esc closes first, then clears", () => {
   );
 });
 
-test("search arrows work open or closed (closed reopens), Home/End need the popup", () => {
+test("search arrows move the grid highlight, Home/End need results", () => {
   const closed = { open: false, hasHighlight: false, hasQuery: false };
   assert.equal(decideSearchKey("ArrowDown", closed), "highlight-next");
   assert.equal(decideSearchKey("ArrowUp", closed), "highlight-prev");
@@ -177,17 +177,19 @@ test("removal focus + confirm + step rules", () => {
 
 // ---------- page wiring guards (the arrow-failure root causes) ----------
 
-test("POS search is a real combobox: activedescendant, scroll-into-view, no hover steal", () => {
+test("POS search filters the grid: no dropdown overlay (report 62)", () => {
   const page = read("app/(app)/pos/page.tsx");
-  assert.match(page, /aria-activedescendant/);
-  assert.match(page, /aria-expanded=\{searchOpen/);
-  assert.match(page, /scrollIntoView\(\{ block: "nearest" \}\)/);
-  // Hover must follow actual mouse movement, not mouseenter: a results
-  // re-render under a stationary cursor used to steal the highlight.
-  assert.match(page, /onMouseMove=\{\(\) => setHighlight\(idx\)\}/);
-  assert.doesNotMatch(page, /onMouseEnter=\{\(\) => setHighlight/);
-  // Options stay out of the tab order; focus remains in the input.
-  assert.match(page, /tabIndex=\{-1\}/);
+  const grid = read("components/pos/ProductGrid.tsx");
+  // No suggestions dropdown/combobox overlaying the product section.
+  assert.doesNotMatch(page, /pos-search-results/);
+  assert.doesNotMatch(page, /role="combobox"/);
+  assert.doesNotMatch(page, /searchOpen/);
+  // Grid reports visible cards; highlight + Enter live on the cards.
+  assert.match(page, /onResultsChange=\{setGridResults\}/);
+  assert.match(page, /highlightedIndex=\{activeHighlight\}/);
+  assert.match(page, /exactCodeMatch\(searchResults, manualQuery\)/);
+  assert.match(grid, /scrollIntoView\(\{ block: "nearest" \}\)/);
+  assert.match(grid, /searching \? highlightedIndex : activeIdx/);
   // Shortcut help + cart keyboard are wired and translated.
   assert.match(page, /pos\.keyboardHint/);
   assert.match(page, /decideCartKey/);

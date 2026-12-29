@@ -101,12 +101,11 @@ export type SearchKeyAction =
   | "highlight-last"
   | "add-highlighted"
   | "advance"
-  | "close-dropdown"
   | "clear-query"
   | "none";
 
 export interface SearchKeyContext {
-  /** Dropdown popup is open. */
+  /** Grid has visible results the highlight can move over. */
   open: boolean;
   /** A result is currently highlighted (valid, enabled index). */
   hasHighlight: boolean;
@@ -115,16 +114,16 @@ export interface SearchKeyContext {
 }
 
 /**
- * What a key means in the product-search combobox. Enter integrity is the
- * point: it adds *only* a highlighted result while the dropdown is open;
- * with the dropdown closed (Esc) or nothing highlighted it advances one
- * checkout step; with a typed query but no highlight yet (results loading /
- * no match) it does nothing rather than guessing.
+ * What a key means in the product-search field. Enter integrity is the
+ * point: it adds *only* a highlighted grid card; with nothing highlighted
+ * and no query it advances one checkout step; with a typed query but no
+ * highlight (no match / all out of stock) it does nothing rather than
+ * guessing. Esc clears the query in one press (no dropdown to close).
  */
 export function decideSearchKey(key: string, ctx: SearchKeyContext): SearchKeyAction {
   switch (key) {
     case "ArrowDown":
-      return "highlight-next"; // also reopens a closed dropdown (page handles)
+      return "highlight-next";
     case "ArrowUp":
       return "highlight-prev";
     case "Home":
@@ -132,11 +131,10 @@ export function decideSearchKey(key: string, ctx: SearchKeyContext): SearchKeyAc
     case "End":
       return ctx.open ? "highlight-last" : "none";
     case "Enter":
-      if (ctx.open && ctx.hasHighlight) return "add-highlighted";
-      if (ctx.open && ctx.hasQuery) return "none"; // still searching / no match
+      if (ctx.hasHighlight) return "add-highlighted";
+      if (ctx.hasQuery) return "none"; // no match / nothing addable
       return "advance";
     case "Escape":
-      if (ctx.open) return "close-dropdown";
       return ctx.hasQuery ? "clear-query" : "none";
     default:
       return "none";

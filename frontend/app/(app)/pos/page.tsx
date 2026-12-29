@@ -48,7 +48,8 @@ import { ShareActions } from "@/components/pos/ShareActions";
 import { paymentMethodKey } from "@/lib/enumLabels";
 import { enabledNepalPayments, isNepalMethod, METHOD_FKEY, PAYMENT_FKEYS, paymentMethodForFKey, paymentMethodsFor, tenderMethodsFor } from "@/lib/nepalPayments";
 import { UdharoPanel } from "@/components/pos/UdharoPanel";
-import { udharoState } from "@/lib/udharo";
+import { decideUdharoContinue, udharoState } from "@/lib/udharo";
+import { displayStock, exactCodeMatch } from "@/lib/posGrid";
 import { NepalQrPanel } from "@/components/pos/NepalQrPanel";
 import type { CartItem, Customer, Invoice, PaymentMethod, Product, ProductVariant, TenderMethod } from "@/lib/types";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
@@ -180,53 +181,29 @@ export default function PosPage() {
   // hit the API on every keystroke; setState lives in the timeout callback (not
   // the effect body) to satisfy the React Compiler lint rules.
   const [manualQuery, setManualQuery] = useState("");
-  const committedQuery = useDebouncedValue(manualQuery.trim(), 200);
-  const [searchFocused, setSearchFocused] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  // Arrow navigation for the customer-match list and payment-method group
-  // only — search/cart/review keyboard stays with posKeyboard/checkoutMachine.
   const { ref: customerListNavRef, onKeyDown: customerListNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "vertical", manageTabIndex: false });
   const { ref: paymentGroupNavRef, onKeyDown: paymentGroupNavKeyDown } = useRovingNavigation({ itemSelector: "button", orientation: "horizontal", manageTabIndex: false });
-  // -1 = nothing highlighted yet (empty-query suggestions): Enter then
-  // advances one step instead of adding a suggestion nobody chose.
+  // Report 62: typing filters the ProductGrid itself — no suggestions
+  // dropdown overlaying the products. The grid reports its visible cards;
+  // the highlight lives on a card, arrows move it, Enter adds it.
+  // -1 = nothing highlighted yet (empty query): Enter then advances one
+  // step instead of adding a product nobody chose.
   const [highlight, setHighlight] = useState(-1);
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [gridResults, setGridResults] = useState<Product[]>([]);
   const cartRowRefs = useRef<(HTMLTableRowElement | null)[]>([]);
   const [cartFocusIdx, setCartFocusIdx] = useState(0);
-  // Smart POS search: ranked exact barcode > SKU > NFS > ID > name > partial
-  // > category/variant > typo; empty query returns frequent/recent picks.
-  const { data: manualData } = useQuery({
-    queryKey: ["pos-search", committedQuery],
-    queryFn: () =>
-      api.get<{ results: PosSearchResult[] }>(
-        `/products/pos-search?q=${encodeURIComponent(committedQuery)}&limit=12`
-      ),
-    enabled: searchFocused || committedQuery.length > 0,
-    staleTime: 15_000,
-  });
-  const manualResults = manualData?.results;
-  const searchResults = manualResults ?? [];
+  const searchResults = gridResults;
   const searchDisabled = searchResults.map(
-    (prod) => (prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId)?.stock ?? prod.stock : prod.stock) <= 0 && !shop?.allowNegativeStock
+    (prod) => displayStock(prod) <= 0 && !shop?.allowNegativeStock
   );
-  // Derived, never stale: a debounced fetch landing (or a row going out of
-  // stock) cannot leave the highlight pointing past the list or at a
-  // disabled row, which previously made arrows look dead.
-  // A typed query defaults to the first result even if arrows were pressed
-  // while the fetch was still in flight (highlight -1, no results yet).
+  // Derived, never stale: typing defaults to the first enabled card;
+  // a shrinking grid cannot leave the highlight past the list/disabled.
   const activeHighlight = clampHighlight(
     highlight < 0 && manualQuery.trim() ? 0 : highlight,
     searchResults.length,
     searchDisabled
   );
   const activeCartIdx = cart.length ? Math.min(Math.max(cartFocusIdx, 0), cart.length - 1) : -1;
-  // Keep the highlighted result visible inside the scrolling dropdown —
-  // without this, arrowing past the ~5 visible rows moved an invisible
-  // highlight and the keys appeared not to work at all.
-  useEffect(() => {
-    if (searchOpen && activeHighlight >= 0)
-      optionRefs.current[activeHighlight]?.scrollIntoView({ block: "nearest" });
-  }, [searchOpen, activeHighlight, searchResults.length]);
   useEffect(() => { focusSearch(); }, [focusSearch]);
 
   const sym = currencySymbolOf(shop);
@@ -658,7 +635,15 @@ export default function PosPage() {
   // Enter / Continue: advance exactly one step. Empty bill only shows the
   // scan-to-begin hint; invalid split blocks Step 3 -> 4 in place.
   const advanceCheckout = useCallback(() => {
-    const state = checkoutStateRef.current;
+    let state = checkoutStateRef.current;
+    // Continue clicked while a search query is still typed (state
+    // PRODUCT_SEARCH): ADVANCE is a no-op there, which made Continue look
+    // dead (reported with Udharo selected). End the search first, then
+    // advance exactly one step like every other Continue press.
+    if (state === "PRODUCT_SEARCH" && canFinalize) {
+      dispatch({ type: "SEARCH_ENDED", hasCart: cart.length > 0 });
+      state = checkoutStateRef.current;
+    }
     // Cash "customer gave" (audit 57): Enter with the amount empty/0 means
     // full paid — fill the grand total and advance in the same press, so
     // Confirm never shows a missing-number error. A typed short amount
@@ -681,9 +666,22 @@ export default function PosPage() {
       show(t("pos.splitInvalid"), "error");
       return;
     }
-    if (state === "PAYMENT_METHOD" && paymentMethod === "UDHARO" && udharo && !udharo.valid) {
-      setReviewError(t(udharo.errors.includes("customerRequired") ? "pos.udharoNeedsCustomer" : "pos.udharoOverpaid"));
-      return;
+    // Udharo Continue (report 62): blank paid-now = full due and partial
+    // paid-now both advance with a customer attached. No customer (or a
+    // bad amount) blocks with a plain message wherever Continue was
+    // pressed — sidebar footer included — and focuses the customer
+    // picker, never a silent dead button.
+    if (paymentMethod === "UDHARO" && udharo && canFinalize && collectTotal > 0 && state !== "PAYMENT_REVIEW") {
+      const gate = decideUdharoContinue(udharo);
+      if (gate !== "advance") {
+        const udharoMsg = t(
+          gate === "need-customer" ? "pos.udharoNeedsCustomer" : "pos.udharoOverpaid"
+        );
+        if (state === "PAYMENT_METHOD") setReviewError(udharoMsg);
+        else show(udharoMsg, "error");
+        if (gate === "need-customer" && state !== "PAYMENT_METHOD") focusCustomerPicker();
+        return;
+      }
     }
     if (state === "PAYMENT_METHOD") {
       setReviewError(null);
@@ -697,7 +695,7 @@ export default function PosPage() {
       setEmptyHint(false);
       if (cart.length > 0) focusCartRow(activeCartIdx >= 0 ? activeCartIdx : 0);
     }
-  }, [canFinalize, paymentMethod, splitValid, udharo, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow, amountPaid, collectTotal, refundValue, payCurrency, fxRate, money]);
+  }, [canFinalize, paymentMethod, splitValid, udharo, cart.length, activeCartIdx, show, t, dispatch, focusSearch, focusCartRow, focusCustomerPicker, amountPaid, collectTotal, refundValue, payCurrency, fxRate, money]);
 
   // Backspace/Esc/Back button: back exactly one step, nothing cleared.
   const stepBack = useCallback(() => {
@@ -1010,19 +1008,17 @@ export default function PosPage() {
     [cart.length, dispatch, focusCartRow, focusSearch, show, t]
   );
 
-  // Add a search result (Enter or click) and put the cashier back in search
-  // with the dropdown closed: next keystrokes search again, Enter advances.
-  // If a variant/serial prompt is about to open it owns focus instead; its
-  // close/pick handlers restore search focus.
+  // Add the highlighted grid card (Enter) and put the cashier back in
+  // search with the query cleared: next keystrokes search again, Enter
+  // advances. If a variant/serial prompt is about to open it owns focus
+  // instead; its close/pick handlers restore search focus.
   const pickSearchResult = useCallback(
-    (prod: PosSearchResult) => {
-      const variant = prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId) : undefined;
+    (prod: Product, variant?: ProductVariant) => {
       const willPrompt =
         (!!prod.variants?.length && !variant) || (!!shop?.serialTracking && prod.trackSerial);
       addToCart(prod, undefined, variant);
       setManualQuery("");
       setHighlight(-1);
-      setSearchOpen(false);
       dispatch({ type: "SEARCH_ENDED", hasCart: true });
       if (!willPrompt) focusSearch();
     },
@@ -1031,7 +1027,7 @@ export default function PosPage() {
 
   const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     const action = decideSearchKey(e.key, {
-      open: searchOpen,
+      open: searchResults.length > 0,
       hasHighlight: activeHighlight >= 0,
       hasQuery: manualQuery.trim().length > 0,
     });
@@ -1040,7 +1036,6 @@ export default function PosPage() {
     switch (action) {
       case "highlight-next":
       case "highlight-prev": {
-        setSearchOpen(true);
         const next = nextHighlight(activeHighlight, action === "highlight-next" ? 1 : -1, searchResults.length, searchDisabled);
         setHighlight(next);
         if (next >= 0) dispatch({ type: "PRODUCT_SELECTED" });
@@ -1056,17 +1051,18 @@ export default function PosPage() {
         break;
       }
       case "add-highlighted": {
-        const picked = searchResults[activeHighlight];
-        if (picked) pickSearchResult(picked);
+        // Exact barcode/SKU/NFS/variant-barcode typed or scanned into the
+        // field wins over the highlighted card (variant added directly).
+        const exact = exactCodeMatch(searchResults, manualQuery);
+        if (exact) pickSearchResult(exact.product, exact.variant);
+        else {
+          const picked = searchResults[activeHighlight];
+          if (picked) pickSearchResult(picked);
+        }
         break;
       }
       case "advance":
-        setSearchOpen(false);
         advanceCheckout();
-        break;
-      case "close-dropdown":
-        setSearchOpen(false);
-        dispatch({ type: "SEARCH_ENDED", hasCart: cart.length > 0 });
         break;
       case "clear-query":
         setManualQuery("");
@@ -1454,16 +1450,12 @@ export default function PosPage() {
           lowStockThreshold={shop?.lowStockAlert}
           allowNegativeStock={shop?.allowNegativeStock}
           onAdd={(product) => addToCart(product)}
+          highlightedIndex={activeHighlight}
+          onHighlightChange={setHighlight}
+          onResultsChange={setGridResults}
+          onClearSearch={() => { setManualQuery(""); setHighlight(-1); focusSearch(); }}
           searchNode={
-          <div
-            className="relative z-20 min-w-[220px] max-w-md flex-1"
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setSearchFocused(false);
-                setSearchOpen(false);
-              }
-            }}
-          >
+          <div className="min-w-[220px] max-w-md flex-1">
             <div className="flex min-h-9 items-center gap-2 rounded-lg border border-border px-3 py-1.5 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand">
               <Search className="h-4 w-4 shrink-0 text-foreground/40" aria-hidden="true" />
               <input
@@ -1472,98 +1464,38 @@ export default function PosPage() {
                 value={manualQuery}
                 autoComplete="off"
                 onChange={(e) => {
+                  // Live-filter the product grid below (report 62): the
+                  // matching options ARE the grid cards, first one
+                  // highlighted; no dropdown overlays them.
                   setManualQuery(e.target.value);
                   setHighlight(e.target.value.trim() ? 0 : -1);
-                  setSearchOpen(true);
                   dispatch({ type: "SEARCH_STARTED" });
                 }}
-                onFocus={() => { setSearchFocused(true); setSearchOpen(true); }}
                 onKeyDown={onSearchKeyDown}
                 placeholder={t("pos.searchHint")}
                 title={t("pos.keyboardHint")}
                 aria-label={t("pos.manualAria")}
-                role="combobox"
-                aria-haspopup="listbox"
-                aria-autocomplete="list"
-                aria-expanded={searchOpen && searchResults.length > 0}
-                aria-controls="pos-search-results"
-                aria-activedescendant={
-                  searchOpen && activeHighlight >= 0 ? `pos-search-option-${activeHighlight}` : undefined
-                }
+                aria-describedby="pos-search-grid-status"
                 className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-foreground/40"
               />
               {manualQuery && (
                 <button
                   type="button"
                   aria-label={t("pos.clearSearch")}
-                  onClick={() => { setManualQuery(""); setHighlight(-1); setSearchOpen(true); focusSearch(); }}
+                  onClick={() => { setManualQuery(""); setHighlight(-1); focusSearch(); }}
                   className="rounded text-foreground/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
                 >
                   <X className="h-4 w-4" aria-hidden="true" />
                 </button>
               )}
             </div>
-            {searchOpen && (
-              <div id="pos-search-results" role="listbox" aria-label={t("pos.manualAria")} className="absolute right-0 z-20 mt-1 max-h-80 w-[min(34rem,90vw)] overflow-auto rounded-lg border border-border bg-surface shadow-lg">
-                {!manualResults ? (
-                  <p className="px-3 py-2.5 text-sm text-foreground/50">{t("pos.searching")}</p>
-                ) : manualResults.length === 0 ? (
-                  <p className="px-3 py-2.5 text-sm text-foreground/50">
-                    {committedQuery ? t("pos.noMatch", { query: committedQuery }) : t("pos.suggestions")}
-                  </p>
-                ) : (
-                  <>
-                    {!committedQuery && (
-                      <p className="px-3 pb-1 pt-2.5 text-xs font-semibold uppercase tracking-wide text-foreground/40">{t("pos.suggestions")}</p>
-                    )}
-                    {manualResults.map((prod, idx) => {
-                      const variant = prod.variantId ? prod.variants?.find((v) => v.id === prod.variantId) : undefined;
-                      const outOfStock = (variant ? variant.stock : prod.stock) <= 0 && !shop?.allowNegativeStock;
-                      const img = productImageSrc(prod.imageFile);
-                      return (
-                        <button
-                          key={`${prod.id}:${prod.variantId ?? 0}`}
-                          ref={(el) => { optionRefs.current[idx] = el; }}
-                          id={`pos-search-option-${idx}`}
-                          type="button"
-                          role="option"
-                          tabIndex={-1}
-                          aria-selected={idx === activeHighlight}
-                          disabled={outOfStock}
-                          onMouseMove={() => setHighlight(idx)}
-                          onMouseDown={(e) => e.preventDefault()}
-                          onClick={() => pickSearchResult(prod)}
-                          className={`flex w-full items-center gap-3 border-b border-border px-3 py-2.5 text-left text-sm last:border-b-0 disabled:cursor-not-allowed disabled:opacity-50 ${idx === activeHighlight ? "bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]" : "hover:bg-surface-muted"}`}
-                        >
-                          {img ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img src={img} alt="" className="h-9 w-9 shrink-0 rounded-md object-cover" />
-                          ) : (
-                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-surface-muted text-foreground/30">
-                              <ScanBarcode className="h-4 w-4" aria-hidden="true" />
-                            </span>
-                          )}
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium text-foreground">
-                              {prod.name}
-                              {variant && <span className="ml-1.5 text-xs text-brand">({variantLabel(variant)})</span>}
-                            </span>
-                            <span className="block truncate text-xs text-foreground/40">
-                              {[prod.sku, prod.barcode, prod.nfsCode, prod.category].filter(Boolean).join(" · ")}
-                              {prod.matchKind === "frequent" ? ` · ${t("pos.frequent")}` : prod.matchKind === "recent" ? ` · ${t("pos.recent")}` : ""}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-foreground/70">{money(effectivePrice(prod, variant))}</span>
-                          <span className={`shrink-0 text-xs ${outOfStock ? "text-danger" : "text-foreground/40"}`}>
-                            {outOfStock ? t("pos.outOfStock") : t("pos.inStock", { count: r3(variant ? variant.stock : prod.stock) })}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </>
-                )}
-              </div>
-            )}
+            <span id="pos-search-grid-status" role="status" aria-live="polite" className="sr-only">
+              {manualQuery.trim()
+                ? searchResults.length > 0
+                  ? `${searchResults.length} ${t("posGrid.title")}`
+                  : t("pos.noMatch", { query: manualQuery.trim() })
+                : ""}
+            </span>
           </div>
           }
         />
