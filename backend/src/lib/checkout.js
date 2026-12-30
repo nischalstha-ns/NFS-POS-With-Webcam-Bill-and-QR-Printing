@@ -403,14 +403,18 @@ async function resolveCustomer(tx, body, settings) {
         },
       });
     } else if (customer && (body.customerPan || body.customerAddress)) {
-      // Keep the customer record current so the next bill autofills.
-      customer = await tx.customer.update({
-        where: { id: customer.id },
-        data: {
-          ...(body.customerPan ? { panNumber: body.customerPan } : {}),
-          ...(body.customerAddress ? { address: body.customerAddress } : {}),
-        },
-      });
+      // Fill in only what is MISSING (audit 70): a checkout matched by
+      // phone must not silently overwrite the customer's stored PAN /
+      // address — anyone who knows a phone number could otherwise
+      // rewrite another customer's tax identity for future bills.
+      // Correcting a stored value is the Customers screen's job.
+      const fill = {
+        ...(body.customerPan && !customer.panNumber ? { panNumber: body.customerPan } : {}),
+        ...(body.customerAddress && !customer.address ? { address: body.customerAddress } : {}),
+      };
+      if (Object.keys(fill).length) {
+        customer = await tx.customer.update({ where: { id: customer.id }, data: fill });
+      }
     }
   }
 

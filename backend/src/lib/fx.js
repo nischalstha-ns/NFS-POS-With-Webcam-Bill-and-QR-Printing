@@ -2,6 +2,7 @@ const prisma = require('./prisma');
 const { CURRENCIES } = require('./currency');
 
 const { getSettings } = require('./settings');
+const { safeFetch } = require('./ssrf');
 function parseRates(settings) {
   try {
     return settings?.fxRates ? JSON.parse(settings.fxRates) : {};
@@ -15,7 +16,9 @@ function parseRates(settings) {
 // returns "1 BASE = x FOREIGN"; we store the inverse, "base units per 1
 // foreign unit", because that is what a cashier reasons in ("1 USD = Rs 83").
 async function refreshLiveRates(base) {
-  const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, { redirect: 'error', signal: AbortSignal.timeout(8000) });
+  // SSRF-pinned + body-capped (audit 70): a compromised/MITM'd rate
+  // service must not be able to stream an unbounded body into memory.
+  const res = await safeFetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, { timeoutMs: 8000, maxBytes: 256 * 1024, requireHttps: true });
   if (!res.ok) throw new Error(`rate service responded ${res.status}`);
   const j = await res.json();
   if (j.result !== 'success' || !j.rates) throw new Error('rate service returned no rates');

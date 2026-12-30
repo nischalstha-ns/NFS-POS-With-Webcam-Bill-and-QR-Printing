@@ -18,13 +18,19 @@ test('login attempts are limited per account even when every request claims a di
   }
 });
 
-test('webhooks are not throttled by address: unsigned floods get 401, never 429', async () => {
+test('webhook floods are throttled per integration, not by spoofable address (audit 70)', async () => {
   const srv = await startServer(0);
   try {
     const pub = client(srv.base);
     let last;
     for (let i = 0; i < 320; i++) last = await pub.raw('/api/webhooks/woocommerce/1', '{}', 'application/json', { 'x-forwarded-for': '203.0.113.9' });
-    assert.equal(last.status, 401);
+    assert.equal(last.status, 429, 'same integration floods are capped');
+    // A different integration is unaffected, and claiming another address
+    // does not reset the flooded integration's budget.
+    const other = await pub.raw('/api/webhooks/woocommerce/2', '{}', 'application/json', { 'x-forwarded-for': '203.0.113.9' });
+    assert.equal(other.status, 401);
+    const spoofed = await pub.raw('/api/webhooks/woocommerce/1', '{}', 'application/json', { 'x-forwarded-for': '198.51.100.7' });
+    assert.equal(spoofed.status, 429);
   } finally {
     srv.stop();
   }

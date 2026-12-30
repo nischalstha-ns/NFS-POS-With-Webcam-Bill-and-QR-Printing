@@ -7,7 +7,7 @@ const { buildReceiptPdf } = require('../lib/pdf');
 const verifactu = require('../lib/verifactu/service');
 
 const { getSettings } = require('../lib/settings');
-const { publicBaseUrl } = require('../lib/http');
+const { publicBaseUrl, safeFilename } = require('../lib/http');
 const router = express.Router();
 
 router.use(rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false }));
@@ -30,7 +30,7 @@ router.get('/receipt/:token', async (req, res) => {
   const pdf = shop.invoiceLayout === 'a4' ? await buildInvoicePdf({ shop, invoice: withQr }) : await buildReceiptPdf({ shop, invoice: withQr });
   res.set({
     'Content-Type': 'application/pdf',
-    'Content-Disposition': `inline; filename="${invoice.invoiceNumber}.pdf"`,
+    'Content-Disposition': `inline; filename="${safeFilename(`${invoice.invoiceNumber}.pdf`)}"`,
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, max-age=300',
   });

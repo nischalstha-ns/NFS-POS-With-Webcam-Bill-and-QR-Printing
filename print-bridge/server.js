@@ -390,7 +390,13 @@ async function main() {
     );
   }
   console.log(`NFS-POS print bridge v${VERSION} listening on ${url} (${bridge.adapter.platform})`);
-  console.log(`Bridge token (${source}): ${token}`);
+  // Print the token only when first generated (audit 70): echoing it on
+  // every start leaves a live credential in scrollback/logs forever.
+  if (source === 'generated') {
+    console.log(`Bridge token (generated, shown once): ${token}`);
+  } else {
+    console.log(`Bridge token: loaded from ${source === 'env' ? 'BRIDGE_TOKEN' : TOKEN_FILE} (not printed)`);
+  }
   console.log('Enter this URL and token in NFS-POS Codes settings ' +
     '(Docker backend: use http://host.docker.internal:' + address.port + ' as the URL).');
   console.log('Keep this window open while printing. Ctrl+C stops the bridge.');

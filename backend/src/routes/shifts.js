@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requirePerm, hasPerm } = require('../middleware/auth');
+const { requireAuth, requirePerm, hasPerm, isManagerOrAdmin } = require('../middleware/auth');
 const { round2 } = require('../lib/pricing');
 const { dayRange, dayKey } = require('../lib/dayRange');
 const reports = require('../lib/reports');
@@ -399,6 +399,11 @@ router.post('/movement', async (req, res) => {
     .object({ type: z.enum(['IN', 'OUT']), amount: z.number().positive().max(10_000_000), note: z.string().trim().max(200).optional() })
     .safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid input' });
+  // Large cash-out of the drawer needs a manager/admin (audit 70, same
+  // limit as drawer expenses); small movements stay cashier work.
+  if (parsed.data.type === 'OUT' && parsed.data.amount > 10000 && !isManagerOrAdmin(req.user)) {
+    return res.status(403).json({ error: 'Cash-out over 10000 needs a manager or admin' });
+  }
   const shift = await prisma.shift.findFirst({ where: { userId: req.user.id, closedAt: null } });
   if (!shift) return res.status(409).json({ error: 'Open a shift first' });
   const m = await prisma.shiftMovement.create({ data: { shiftId: shift.id, ...parsed.data } });

@@ -75,6 +75,9 @@ router.put('/terminal-config', requireAdmin, requireSettingsUnlock, async (req, 
   if (!s) return res.status(404).json({ error: 'No shop settings' });
   const prev = decryptJson(s.terminalConfigEnc) || {};
   const next = { ...prev, ...Object.fromEntries(Object.entries(parsed.data).filter(([k, v]) => k !== 'provider' && v !== undefined)) };
+  // Provider switch without a re-entered secret clears it (audit 70):
+  // a Stripe secret must never be sent to Square or vice versa.
+  if (parsed.data.provider !== s.terminalProvider && !parsed.data.secret) delete next.secret;
   await prisma.shopSettings.update({
     where: { id: s.id },
     data: { terminalProvider: parsed.data.provider, terminalConfigEnc: parsed.data.provider === 'none' ? null : encryptJson(next) },

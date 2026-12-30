@@ -12,6 +12,7 @@ const { decryptJson } = require('./secretBox');
 
 const { getSettings } = require('./settings');
 const { httpError } = require('./http');
+const { safeFetch } = require('./ssrf');
 const ZERO_DECIMAL = new Set(['JPY', 'KRW', 'VND']);
 const toMinor = (amount, currency) => (ZERO_DECIMAL.has(currency) ? Math.round(amount) : Math.round(amount * 100));
 const fromMinor = (minor, currency) => (ZERO_DECIMAL.has(currency) ? minor : minor / 100);
@@ -27,7 +28,10 @@ async function loadConfig() {
 }
 
 async function http(url, { method = 'GET', headers = {}, body } = {}) {
-  const res = await fetch(url, { method, headers, body, redirect: 'error', signal: AbortSignal.timeout(15000) });
+  // SSRF-pinned, https-only, body-capped, redirects refused so the
+  // provider secret in Authorization can never be re-sent elsewhere
+  // (audit 70). Provider hosts are fixed in this file.
+  const res = await safeFetch(url, { method, headers, body, timeoutMs: 15000, maxBytes: 512 * 1024, requireHttps: true });
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     const msg = json?.error?.message || json?.errors?.[0]?.detail || `Terminal provider responded ${res.status}`;

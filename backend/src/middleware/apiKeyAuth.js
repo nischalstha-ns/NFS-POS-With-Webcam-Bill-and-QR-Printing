@@ -22,8 +22,8 @@ function requireApiKey({ requireWrite = false, scope = null } = {}) {
     }
 
     const record = await prisma.apiKey.findUnique({ where: { keyHash: hashApiKey(key) } });
-    if (!record || record.revoked) {
-      return res.status(401).json({ error: 'Invalid or revoked API key' });
+    if (!record || record.revoked || (record.expiresAt && new Date(record.expiresAt).getTime() <= Date.now())) {
+      return res.status(401).json({ error: 'Invalid, revoked or expired API key' });
     }
     const scopes = parseScopes(record.scopes);
     if (needed && !scopes.includes(needed)) {

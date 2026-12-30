@@ -20,6 +20,14 @@ function publicView(key) {
   return { ...rest, scopes: parseScopes(rest.scopes), webhookSecretSet: Boolean(webhookSecret) };
 }
 
+// '' / null clears expiry; a date must parse and be in the future.
+// Returns Date | null | false (invalid).
+function parseExpiry(value) {
+  if (value === undefined || value === null || value === '') return null;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) || d.getTime() <= Date.now() ? false : d;
+}
+
 const createSchema = z.object({
   name: z.string().trim().min(1).max(120),
   canWrite: z.boolean().default(false),
@@ -33,6 +41,8 @@ const createSchema = z.object({
     .optional()
     .or(z.literal('')),
   confirmPassword: z.string().optional(),
+  // Optional expiry (audit 70): ISO date/datetime, must be in the future.
+  expiresAt: z.string().trim().max(40).optional().or(z.literal('')),
 });
 
 // GET /api/api-keys — list integrations (no secrets)
@@ -50,6 +60,8 @@ router.post('/', requireSettingsUnlock, async (req, res) => {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
   const { name, webhookUrl } = parsed.data;
+  const expiresAt = parseExpiry(parsed.data.expiresAt);
+  if (expiresAt === false) return res.status(400).json({ error: 'expiresAt must be a future date' });
   // Explicit scopes win; the legacy canWrite flag still maps to stock:write.
   const scopes = parsed.data.scopes ?? (parsed.data.canWrite ? ['products:read', 'stock:write'] : ['products:read']);
   const canWrite = scopes.includes('stock:write');
@@ -57,7 +69,7 @@ router.post('/', requireSettingsUnlock, async (req, res) => {
   const webhookSecret = webhookUrl ? generateWebhookSecret() : null;
 
   const created = await prisma.apiKey.create({
-    data: { name, canWrite, scopes: scopes.join(','), webhookUrl: webhookUrl || null, webhookSecret: webhookSecret ? encrypt(webhookSecret) : null, keyPrefix, keyHash },
+    data: { name, canWrite, scopes: scopes.join(','), webhookUrl: webhookUrl || null, webhookSecret: webhookSecret ? encrypt(webhookSecret) : null, keyPrefix, keyHash, expiresAt },
   });
 
   res.status(201).json({ ...publicView(created), apiKey: plaintext, webhookSecret });
@@ -76,6 +88,7 @@ const updateSchema = z.object({
     .optional()
     .or(z.literal('')),
   revoked: z.boolean().optional(),
+  expiresAt: z.string().trim().max(40).optional().or(z.literal('')).nullable(),
 });
 
 // PUT /api/api-keys/:id — rename, flip write access, change/clear the
@@ -92,6 +105,11 @@ router.put('/:id', requireSettingsUnlock, async (req, res) => {
     return res.status(400).json({ error: 'Invalid input', details: parsed.error.flatten() });
   }
   const data = { ...parsed.data };
+  if ('expiresAt' in data) {
+    const expiresAt = parseExpiry(data.expiresAt);
+    if (expiresAt === false) return res.status(400).json({ error: 'expiresAt must be a future date' });
+    data.expiresAt = expiresAt;
+  }
   if (data.scopes) {
     data.canWrite = data.scopes.includes('stock:write');
     data.scopes = data.scopes.join(',');

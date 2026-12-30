@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const prisma = require('./prisma');
-const { decrypt } = require('./secretBox');
+const { decrypt, encrypt } = require('./secretBox');
 const { safeFetch } = require('./ssrf');
 
 // ApiKey.webhookSecret is AES-GCM encrypted at rest; rows written before
@@ -9,6 +9,16 @@ const { safeFetch } = require('./ssrf');
 function webhookSecretOf(stored) {
   if (!stored) return null;
   return stored.startsWith('v1.') ? decrypt(stored) : stored;
+}
+
+// Encrypt-on-use migration (audit 70): legacy rows hold the plaintext
+// secret until rotation; the first time one is used, store it encrypted
+// so a later database leak does not hand it over. Best effort.
+function migrateLegacySecret(target) {
+  if (!target?.webhookSecret || target.webhookSecret.startsWith('v1.')) return;
+  const plain = target.webhookSecret;
+  target.webhookSecret = encrypt(plain);
+  prisma.apiKey.update({ where: { id: target.id }, data: { webhookSecret: target.webhookSecret } }).catch(() => {});
 }
 
 // Fires a signed "a linked product's stock changed" event at every
@@ -45,6 +55,7 @@ async function notifyStockChange(changes) {
   });
 
   for (const target of targets) {
+    migrateLegacySecret(target);
     const secret = webhookSecretOf(target.webhookSecret);
     if (!target.webhookUrl || !secret) continue;
     sendOne(target.webhookUrl, secret, payload).catch((err) => {
@@ -106,6 +117,7 @@ async function notifyEvent(event, data, { apiKeyId } = {}) {
   }
   const payload = JSON.stringify({ event, timestamp: new Date().toISOString(), data });
   for (const t of targets) {
+    migrateLegacySecret(t);
     const secret = webhookSecretOf(t.webhookSecret);
     if (!t.webhookUrl || !secret) continue;
     sendWithRetry(t.webhookUrl, secret, payload).catch((err) => console.error(`notifyEvent: delivery to "${t.name}" failed:`, err.message));

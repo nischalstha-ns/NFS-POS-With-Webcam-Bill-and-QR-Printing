@@ -19,13 +19,22 @@ const TOKEN_FILE = path.join(DATA_DIR, 'setup-token.txt');
 let cached = null;
 let logged = false;
 
+const MIN_TOKEN_LENGTH = 16; // generated tokens are 24 chars (144-bit)
+
 function ensureSetupToken() {
   const fromEnv = (process.env.NFS_SETUP_TOKEN || '').trim();
-  if (fromEnv) return fromEnv;
+  if (fromEnv) {
+    // A short installer-supplied token would be guessable during the
+    // first-boot window it exists to protect (audit 70).
+    if (fromEnv.length < MIN_TOKEN_LENGTH) {
+      throw new Error(`NFS_SETUP_TOKEN is too short (minimum ${MIN_TOKEN_LENGTH} characters)`);
+    }
+    return fromEnv;
+  }
   if (cached) return cached;
   try {
     const existing = fs.readFileSync(TOKEN_FILE, 'utf8').trim();
-    if (existing) {
+    if (existing && existing.length >= MIN_TOKEN_LENGTH) {
       cached = existing;
       return cached;
     }
@@ -34,6 +43,7 @@ function ensureSetupToken() {
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(TOKEN_FILE, `${cached}\n`, { mode: 0o600 });
+    try { fs.chmodSync(TOKEN_FILE, 0o600); } catch { /* best effort */ }
   } catch (err) {
     // The log line below is then the only copy — still better than no gate.
     console.error(`Could not write setup token file ${TOKEN_FILE}: ${err.message}`);

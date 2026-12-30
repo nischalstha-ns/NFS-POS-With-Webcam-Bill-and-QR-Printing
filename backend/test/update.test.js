@@ -55,7 +55,7 @@ async function withFakes(latest, port, fn) {
   await Promise.all([meta, upd].map((s) => new Promise((r) => s.listen(0, '127.0.0.1', r))));
   process.env.UPDATE_CHECK_URL = `http://127.0.0.1:${meta.address().port}`;
   process.env.UPDATER_URL = `http://127.0.0.1:${upd.address().port}`;
-  process.env.UPDATER_TOKEN = 'tok123';
+  process.env.UPDATER_TOKEN = 'test-updater-token-0123456789abcdef';
   const srv = await startServer(port);
   try {
     await fn(await adminOn(srv), seen);
@@ -77,7 +77,7 @@ test('update API: newer version -> banner data, apply sends that exact version w
     assert.equal(st.canUpdate, true);
     const r = await admin.post('/api/update/apply', { confirmPassword: PW });
     assert.equal(r.status, 202, JSON.stringify(r.data));
-    assert.deepEqual(seen, [{ method: 'POST', url: '/v1/update', auth: 'Bearer tok123', body: '{"version":"99.0.0"}' }]);
+    assert.deepEqual(seen, [{ method: 'POST', url: '/v1/update', auth: 'Bearer test-updater-token-0123456789abcdef', body: '{"version":"99.0.0"}' }]);
   });
 });
 
@@ -94,7 +94,7 @@ test('update API: unreachable updater is reported, not swallowed', async () => {
   await new Promise((r) => meta.listen(0, '127.0.0.1', r));
   process.env.UPDATE_CHECK_URL = `http://127.0.0.1:${meta.address().port}`;
   process.env.UPDATER_URL = 'http://127.0.0.1:1';
-  process.env.UPDATER_TOKEN = 'test-token'; // fail-closed: no token = canUpdate false
+  process.env.UPDATER_TOKEN = 'test-updater-token-0123456789abcdef'; // fail-closed: no token = canUpdate false
   const srv = await startServer(4181);
   try {
     const admin = await adminOn(srv);

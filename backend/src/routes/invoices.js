@@ -27,6 +27,14 @@ router.post('/', async (req, res) => {
   // Step-up re-auth: only a bill that actually returns/refunds something
   // needs the password re-confirmed — the overwhelming majority of
   // checkouts are plain sales and must not be interrupted by this.
+  // Spending a customer's store credit / loyalty points, or putting a
+  // sale on udharo, needs the customers right (audit 70) — matched by
+  // phone alone, these move someone else's money. Default cashiers hold
+  // 'customers'; removing it now actually closes this too.
+  if ((body.creditApplied > 0 || body.pointsRedeemed > 0 || body.paymentMethod === 'UDHARO' || body.duePaid > 0)
+      && !hasPerm(req.user, 'customers')) {
+    return res.status(403).json({ error: "You don't have permission to use customer credit, points or udharo", code: 'PERMISSION_DENIED' });
+  }
   if (body.returns.length > 0) {
     if (!hasPerm(req.user, 'returns')) return res.status(403).json({ error: "You don't have permission to process returns", code: 'PERMISSION_DENIED' });
     const ok = await verifyPassword(req.user.id, req.body?.confirmPassword, req);
@@ -50,7 +58,7 @@ router.post('/', async (req, res) => {
 // (name or productId), payment method, status, from/to dates, dueOnly,
 // minTotal/maxTotal, limit/offset. Plain array reply (existing clients);
 // totals ride along when ?withTotals=1 as { invoices, total, totals }.
-function salesWhere(query) {
+function salesWhere(query, user) {
   const and = [];
   const q = (query.q || '').toString().trim();
   if (q) {
@@ -59,7 +67,9 @@ function salesWhere(query) {
         { invoiceNumber: { contains: q } },
         { customerName: { contains: q } },
         { customerPhone: { contains: q } },
-        { customerPan: { contains: q } },
+        // Searching BY buyer PAN is a bulk-identifier oracle: only staff
+        // who may see PANs in bulk (reports) get that field (audit 70).
+        ...(hasPerm(user, 'reports') ? [{ customerPan: { contains: q } }] : []),
       ],
     });
   }
@@ -102,13 +112,31 @@ function salesWhere(query) {
 }
 
 router.get('/', async (req, res) => {
-  const where = salesWhere(req.query);
+  const where = salesWhere(req.query, req.user);
   const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 300));
   const offset = Math.max(0, Number(req.query.offset) || 0);
-  const invoices = await prisma.invoice.findMany({
+  const rows = await prisma.invoice.findMany({
     where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: limit, skip: offset,
   });
+  // Bulk list never carries buyer PAN/address to staff without the
+  // reports right (audit 70; single-bill detail/reprint still shows the
+  // PAN printed on that bill). The withTotals aggregate over ALL matching
+  // history is likewise reports data — other staff get totals for the
+  // page they can already see, so the Sales screen keeps working.
+  const canReports = hasPerm(req.user, 'reports');
+  const invoices = canReports ? rows : rows.map(({ customerPan, customerAddress, ...rest }) => rest);
   if (['1', 'true'].includes(String(req.query.withTotals))) {
+    if (!canReports) {
+      const page = rows.filter((i) => i.status !== 'CANCELLED');
+      return res.json({
+        invoices, total: rows.length, limit, offset,
+        totals: {
+          totalAmount: round2(page.reduce((s, i) => s + i.totalAmount, 0)),
+          dueAmount: round2(page.reduce((s, i) => s + i.dueAmount, 0)),
+          amountPaid: round2(page.reduce((s, i) => s + i.amountPaid, 0)),
+        },
+      });
+    }
     const [total, agg] = await Promise.all([
       prisma.invoice.count({ where }),
       prisma.invoice.aggregate({

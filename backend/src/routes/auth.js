@@ -1,5 +1,5 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const { hashPassword, verifyPasswordHash } = require('../lib/password');
 const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
@@ -112,7 +112,7 @@ router.post('/register', registerLimiter, async (req, res) => {
   // count, awaiting bcrypt, and only then creating let concurrent first-boot
   // requests each pass the "no users yet" check and all become admins
   // (verified: 5 parallel registers created 5 admin accounts).
-  const passwordHash = await bcrypt.hash(password, 12);
+  const passwordHash = await hashPassword(password);
   const user = await prisma.$transaction(async (tx) => {
     if ((await tx.user.count()) > 0) return null;
     return tx.user.create({ data: { name, email, password: passwordHash, role: 'admin' } });
@@ -139,12 +139,20 @@ router.post('/login', loginAccountLimiter, loginLimiter, async (req, res) => {
   // Always run a hash comparison to keep response timing uniform whether or
   // not the account exists, and never reveal which of the two was wrong.
   const hash = user?.password || '$2a$12$0000000000000000000000000000000000000000000000000000';
-  const ok = await bcrypt.compare(password, hash);
+  const { ok, legacy } = await verifyPasswordHash(password, hash);
   if (!user || !user.active || !ok) {
     audit({ user: user ? { id: user.id, name: user.name, role: user.role } : null, ip: req.ip }, 'auth.login-failed', 'User', user?.id, { email });
     return res.status(401).json(genericError);
   }
   audit({ user, ip: req.ip }, 'auth.login', 'User', user.id);
+  // Transparent migration to the digest hash scheme (audit 70): a legacy
+  // bcrypt hash truncates at 72 bytes; replace it now that the password
+  // has been proven. Best effort — never block a valid login on it.
+  if (legacy) {
+    hashPassword(password)
+      .then((passwordHash) => prisma.user.update({ where: { id: user.id }, data: { password: passwordHash } }))
+      .catch(() => {});
+  }
 
   const token = issueToken(user, req);
   setSessionCookie(res, token, req);
@@ -156,7 +164,9 @@ router.post('/login', loginAccountLimiter, loginLimiter, async (req, res) => {
 // bump ends every session for that account, on every device — signing back
 // in is one password away, and that is the safe side to err on.
 router.post('/logout', async (req, res) => {
-  const session = await readSession(req);
+  // allowFranchisor: logout must revoke a franchisor token too — readSession
+  // normally hides franchisors, which left their copied cookie alive (audit 70).
+  const session = await readSession(req, { allowFranchisor: true });
   if (session) {
     await prisma.user.update({
       where: { id: session.sub },
@@ -188,7 +198,7 @@ router.post('/change-password', requireAuth, async (req, res) => {
   const ok = await verifyPassword(req.user.id, parsed.data.currentPassword, req);
   if (!ok) return res.status(401).json({ error: 'Current password is incorrect' });
 
-  const passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
+  const passwordHash = await hashPassword(parsed.data.newPassword);
   // Every other session for this account ends; this one continues on a fresh token.
   const user = await prisma.user.update({ where: { id: req.user.id }, data: { password: passwordHash, tokenVersion: { increment: 1 } } });
   setSessionCookie(res, issueToken(user, req), req);
@@ -219,7 +229,7 @@ router.post('/users', requireAuth, requireAdmin, requireSettingsUnlock, async (r
   const exists = await prisma.user.findUnique({ where: { email: parsed.data.email } });
   if (exists) return res.status(409).json({ error: 'A user with that email already exists' });
 
-  const passwordHash = await bcrypt.hash(parsed.data.password, 12);
+  const passwordHash = await hashPassword(parsed.data.password);
   // Manager matrix is fixed (SEC-001): ignore any per-user permission list.
   const permissions = parsed.data.role === 'manager' ? MANAGER_PERMISSIONS : parsed.data.permissions;
   const user = await prisma.user.create({
@@ -249,17 +259,10 @@ router.put('/users/:id', requireAuth, requireAdmin, requireSettingsUnlock, async
   const target = await prisma.user.findUnique({ where: { id } });
   if (!target) return res.status(404).json({ error: 'User not found' });
 
-  // Guard against locking yourself out or removing the last admin.
-  if (target.role === 'admin' && ((parsed.data.role && parsed.data.role !== 'admin') || parsed.data.active === false)) {
-    const adminCount = await prisma.user.count({ where: { role: 'admin', active: true } });
-    if (adminCount <= 1) {
-      return res.status(400).json({ error: 'Cannot demote or disable the last active admin' });
-    }
-  }
 
   const data = { ...parsed.data };
   if (data.password) {
-    data.password = await bcrypt.hash(data.password, 12);
+    data.password = await hashPassword(data.password);
     data.tokenVersion = { increment: 1 };
   }
   if (data.permissions) data.permissions = data.permissions.join(',');
@@ -272,10 +275,36 @@ router.put('/users/:id', requireAuth, requireAdmin, requireSettingsUnlock, async
     data.permissions = CASHIER_DEFAULT_PERMISSIONS.join(',');
   }
   // Disabling an account ends its sessions for good, so re-enabling it later
-  // does not bring old cookies back to life.
+  // does not bring old cookies back to life. A role change does NOT end
+  // the session: requireAuth reloads role/permissions from the DB on
+  // every request, and every settings-unlock route is also admin/manager
+  // gated, so a demoted user's old cookie/unlock grants nothing extra —
+  // while forcing re-login mid-shift would break the till (audit 70
+  // recheck: area4 flow depends on session continuity after demotion).
   if (data.active === false) data.tokenVersion = { increment: 1 };
 
-  const updated = await prisma.user.update({ where: { id }, data });
+  // Last-admin guard INSIDE the transaction (audit 70): the old
+  // count-then-update let two admins demote/disable each other in
+  // parallel and leave zero active admins.
+  let updated;
+  try {
+    updated = await prisma.$transaction(async (tx) => {
+      const fresh = await tx.user.findUnique({ where: { id } });
+      if (!fresh) return null;
+      const demoting = fresh.role === 'admin' && ((data.role && data.role !== 'admin') || data.active === false);
+      if (demoting) {
+        const adminCount = await tx.user.count({ where: { role: 'admin', active: true } });
+        if (adminCount <= 1) {
+          throw Object.assign(new Error('Cannot demote or disable the last active admin'), { status: 400 });
+        }
+      }
+      return tx.user.update({ where: { id }, data });
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    throw err;
+  }
+  if (!updated) return res.status(404).json({ error: 'User not found' });
   audit(req, 'user.update', 'User', updated.id, {
     email: updated.email,
     roleFrom: target.role,

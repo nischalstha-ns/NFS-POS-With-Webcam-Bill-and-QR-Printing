@@ -10,7 +10,7 @@ const { buildPurchaseOrderPdf } = require('../lib/pdfPurchaseOrder');
 
 const { getSettings } = require('../lib/settings');
 const { generateForStockIncrease } = require('../lib/unitCodes');
-const { httpError } = require('../lib/http');
+const { httpError, safeFilename } = require('../lib/http');
 const { PURCHASE_ORDER_STATUS, PURCHASE_ORDER_STATUSES, isPurchaseOrderClosed } = require('../lib/statuses');
 const { recordMovement } = require('../lib/stockMovements');
 const router = express.Router();
@@ -370,7 +370,7 @@ router.get('/orders/:id', wrap(async (req, res) => {
 router.get('/orders/:id/pdf', wrap(async (req, res) => {
   const [order, shop] = await Promise.all([prisma.purchaseOrder.findUnique({ where: { id: idParam(req) }, include: { items: true, supplier: true } }), getSettings()]);
   if (!order || !shop) throw httpError('Not found', 404);
-  res.type('application/pdf').set('Content-Disposition', `attachment; filename="${order.number}.pdf"`).send(await buildPurchaseOrderPdf({ shop, order }));
+  res.type('application/pdf').set('Content-Disposition', `attachment; filename="${safeFilename(`${order.number}.pdf`)}"`).send(await buildPurchaseOrderPdf({ shop, order }));
 }));
 
 router.patch('/orders/:id/status', wrap(async (req, res) => {

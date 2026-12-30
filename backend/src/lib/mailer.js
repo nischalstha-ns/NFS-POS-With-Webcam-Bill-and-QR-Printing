@@ -17,6 +17,10 @@ async function getTransport() {
       port: cfg.port || 587,
       secure: Boolean(cfg.secure),
       auth: cfg.user ? { user: cfg.user, pass: cfg.pass } : undefined,
+      // Never send the SMTP password over a plaintext connection
+      // (audit 70): implicit TLS when secure, mandatory STARTTLS otherwise.
+      requireTLS: !cfg.secure,
+      tls: { minVersion: 'TLSv1.2' },
       connectionTimeout: 10000,
       socketTimeout: 15000,
     }),

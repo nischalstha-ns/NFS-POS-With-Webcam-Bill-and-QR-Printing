@@ -161,13 +161,19 @@ cfg.put('/', requireSettingsUnlock, async (req, res) => {
     const local = ['localhost', '127.0.0.1'].includes(u.hostname) || /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(u.hostname);
     if (u.protocol !== 'https:' && !local) return res.status(400).json({ error: 'Use an https:// hub URL (plain http is only allowed on a private network)' });
   }
+  // Changing hub/branch without re-entering the secret clears it
+  // (audit 70): the stored secret must not silently start sealing
+  // snapshots for a different destination.
+  const destinationChanged =
+    (p.data.hubUrl !== undefined && (p.data.hubUrl || null) !== (s.syncHubUrl || null)) ||
+    (p.data.branchCode !== undefined && (p.data.branchCode || null) !== (s.syncBranchCode || null));
   await prisma.shopSettings.update({
     where: { id: s.id },
     data: {
       syncRole: p.data.role,
       ...(p.data.hubUrl !== undefined ? { syncHubUrl: p.data.hubUrl || null } : {}),
       ...(p.data.branchCode !== undefined ? { syncBranchCode: p.data.branchCode || null } : {}),
-      ...(p.data.secret ? { syncSecretEnc: encrypt(p.data.secret) } : {}),
+      ...(p.data.secret ? { syncSecretEnc: encrypt(p.data.secret) } : destinationChanged ? { syncSecretEnc: null } : {}),
     },
   });
   res.json({ ok: true });

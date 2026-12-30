@@ -1,6 +1,6 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
+const { verifyPasswordHash } = require('../lib/password');
 const { getJwtSecret } = require('../lib/secret');
 const prisma = require('../lib/prisma');
 const { audit } = require('../lib/audit');
@@ -125,7 +125,7 @@ async function requireAuth(req, res, next) {
 // (e.g. GET /api/settings hides tax identifiers from anonymous LAN clients).
 // A session counts only while its account is still active, not a franchisor
 // viewer, and on the same tokenVersion — the same rules requireAuth enforces.
-async function readSession(req) {
+async function readSession(req, { allowFranchisor = false } = {}) {
   const token = req.cookies?.[TOKEN_COOKIE];
   if (!token) return null;
   let payload;
@@ -135,7 +135,7 @@ async function readSession(req) {
     return null;
   }
   const user = await prisma.user.findUnique({ where: { id: payload.sub } });
-  if (!user || !user.active || user.role === 'franchisor' || (payload.tv ?? 0) !== user.tokenVersion) return null;
+  if (!user || !user.active || (!allowFranchisor && user.role === 'franchisor') || (payload.tv ?? 0) !== user.tokenVersion) return null;
   return payload;
 }
 
@@ -245,7 +245,7 @@ async function verifyPassword(userId, password, req = null) {
   if (tooManyFailedAttempts(userId)) return fail('throttled');
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user) return false;
-  const ok = await bcrypt.compare(password, user.password);
+  const { ok } = await verifyPasswordHash(password, user.password);
   if (ok) {
     failedPasswordAttempts.delete(userId);
     return true;

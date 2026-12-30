@@ -18,7 +18,7 @@ const { listMigrations, planMigrations, applyMigrations, appliedMigrations } = r
 const { assertSafeBackupZip, BACKUP_LIMITS } = require('../lib/zipGuard');
 
 const DB_FILE = 'pos.db';
-const ASSET_DIRS = ['signatures', 'product-images', 'payment-qr'];
+const ASSET_DIRS = ['signatures', 'product-images', 'payment-qr', 'entity-images'];
 const ASSET_FILES = ['display-key'];
 const REQUIRED_TABLES = ['User', 'ShopSettings', 'Product', 'Invoice'];
 const KEEP_PRE_MIGRATION_BACKUPS = 5;
@@ -282,7 +282,7 @@ function createBackup({ dataDir, destFile, appVersion = 'unknown', now = () => n
   }
 }
 
-const SAFE_ENTRY = /^(manifest\.json|pos\.db|display-key|(signatures|product-images|payment-qr)\/[^/\\]+(\/[^/\\]+)*)$/;
+const SAFE_ENTRY = /^(manifest\.json|pos\.db|display-key|(signatures|product-images|payment-qr|entity-images)\/[^/\\]+(\/[^/\\]+)*)$/;
 const hasDotSegment = (name) => name.split('/').some((seg) => seg === '.' || seg === '..');
 
 /** Copy a source (zip, raw db file, or folder) into a scratch folder with a normalised layout. */

@@ -592,7 +592,7 @@ router.delete('/:id/face-enroll', requirePerm('customers'), async (req, res) => 
 
 // Enrolled faces for on-device matching at POS. Cashier allowed; returns
 // only what the candidate card needs. Audited as a bulk biometric read.
-router.get('/face-descriptors', async (req, res) => {
+router.get('/face-descriptors', requirePerm('customers'), async (req, res) => {
   const faces = await prisma.customerFace.findMany({ include: { customer: true }, take: 2000 });
   audit(req, 'customer.face-list', 'Customer', null, { count: faces.length });
   res.json({
@@ -609,7 +609,7 @@ router.get('/face-descriptors', async (req, res) => {
 });
 
 // Cashier confirmed a recognition candidate at POS (never auto-attached).
-router.post('/:id/face-recognize-confirm', async (req, res) => {
+router.post('/:id/face-recognize-confirm', requirePerm('customers'), async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id)) return res.status(400).json({ error: 'Invalid customer id' });
   const customer = await prisma.customer.findUnique({ where: { id } });

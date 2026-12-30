@@ -37,13 +37,15 @@ At startup the bridge prints its URL and token, for example:
 
 ```
 NFS-POS print bridge v1.0.0 listening on http://127.0.0.1:1995 (linux)
-Bridge token (generated): 9f2c…(64 hex characters)
+Bridge token (generated, shown once): 9f2c…(64 hex characters)
 ```
 
 Keep that window open while printing. `Ctrl+C` stops the bridge. The token
 is generated once, saved to `.bridge-token` next to `server.js` (readable
-only by your user), and reused on later starts — it is printed at each
-startup so you can copy it into NFS-POS. Treat it like a password.
+only by your user), and reused on later starts. It is printed only
+the first time it is generated; later starts say where it was loaded
+from without printing it — read `.bridge-token` if you need it again.
+Treat it like a password.
 
 ## Connect NFS-POS
 

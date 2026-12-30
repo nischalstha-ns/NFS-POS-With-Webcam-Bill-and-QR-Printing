@@ -25,10 +25,29 @@ const { httpError } = require('./http');
 
 
 const { ORDER_STATUS, OPEN_ORDER_STATUSES, ORDER_TRANSITIONS } = require('./statuses');
-// 6 chars, no look-alikes (0/O, 1/I) — read out loud or scanned as Code128.
+// 8 chars, no look-alikes (0/O, 1/I) — read out loud or scanned as
+// Code128. 32^8 ≈ 1.1e12 (audit 70; was 6 chars with no uniqueness
+// check, so a collision handed over the wrong order). Rejection
+// sampling avoids modulo bias.
 function pickupCode() {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  return Array.from(crypto.randomBytes(6), (b) => alphabet[b % alphabet.length]).join('');
+  let out = '';
+  while (out.length < 8) {
+    for (const b of crypto.randomBytes(16)) {
+      if (b < 256 - (256 % alphabet.length)) out += alphabet[b % alphabet.length];
+      if (out.length === 8) break;
+    }
+  }
+  return out;
+}
+
+async function uniquePickupCode(tx) {
+  for (let i = 0; i < 10; i++) {
+    const code = pickupCode();
+    const clash = await tx.order.findFirst({ where: { pickupCode: code, status: { in: OPEN_ORDER_STATUSES } }, select: { id: true } });
+    if (!clash) return code;
+  }
+  throw httpError('Could not allocate a pickup code — try again', 503);
 }
 
 async function reservedByProduct(tx, productIds) {
@@ -72,7 +91,7 @@ async function createOrder(input) {
     const total = round2(lines.reduce((s, l) => s + l.price * l.quantity, 0));
     const order = await tx.order.create({
       data: {
-        channel, externalId, dedupScope, fulfilment, pickupCode: pickupCode(), note, paid, paymentRef, apiKeyId, integrationId, total,
+        channel, externalId, dedupScope, fulfilment, pickupCode: await uniquePickupCode(tx), note, paid, paymentRef, apiKeyId, integrationId, total,
         customerName: customer.name || 'Online Customer', customerPhone: customer.phone || null, customerEmail: customer.email || null,
         items: { create: lines },
       },

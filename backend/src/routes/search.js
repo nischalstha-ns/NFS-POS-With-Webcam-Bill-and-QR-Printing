@@ -50,6 +50,9 @@ router.get('/', async (req, res) => {
 
   const canCustomers = hasPerm(req.user, 'customers');
   const canSuppliers = hasPerm(req.user, 'purchasing');
+  // Invoice hits carry customer name/phone + totals: staff who handle
+  // returns (find the bill) or reports only (audit 70).
+  const canInvoices = hasPerm(req.user, 'returns') || hasPerm(req.user, 'reports');
   const [products, customers, invoices, suppliers] = await Promise.all([
     prisma.product.findMany({
       where: productWhere,
@@ -62,7 +65,7 @@ router.get('/', async (req, res) => {
       orderBy: { name: 'asc' },
       take: 10,
     }) : [],
-    prisma.invoice.findMany({
+    canInvoices ? prisma.invoice.findMany({
       where: {
         AND: terms.map((t) => ({
           OR: [
@@ -79,7 +82,7 @@ router.get('/', async (req, res) => {
         id: true, invoiceNumber: true, customerName: true, customerPhone: true,
         totalAmount: true, createdAt: true,
       },
-    }),
+    }) : [],
     canSuppliers ? prisma.supplier.findMany({
       where: {
         AND: terms.map((t) => ({

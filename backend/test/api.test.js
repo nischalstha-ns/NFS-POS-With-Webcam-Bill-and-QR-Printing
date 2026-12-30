@@ -330,7 +330,7 @@ test('orders: API order reserves stock, kanban status, hand-over takes stock wit
   const before = (await api.get('/api/external/products?q=Cola', hdr)).data.find((p) => p.sku === 'COLA-1');
   const o = await api.post('/api/external/orders', { externalId: 'web-77', items: [{ sku: 'COLA-1', quantity: 10 }], customer: { name: 'Meena', phone: '7777700000' }, paid: true }, hdr);
   assert.equal(o.status, 201, JSON.stringify(o.data));
-  assert.match(o.data.order.pickupCode, /^[A-Z2-9]{6}$/);
+  assert.match(o.data.order.pickupCode, /^[A-Z2-9]{8}$/);
   assert.equal((await api.post('/api/external/orders', { externalId: 'web-77', items: [{ sku: 'COLA-1', quantity: 10 }] }, hdr)).data.deduplicated, true);
   const mid = (await api.get('/api/external/products?q=Cola', hdr)).data.find((p) => p.sku === 'COLA-1');
   assert.equal(mid.available, before.available - 10);

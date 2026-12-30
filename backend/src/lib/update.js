@@ -11,6 +11,7 @@
 // than a POS backend should hold. The sidecar is reachable only on the
 // internal Docker network and only with UPDATER_TOKEN.
 const pkg = require('../../package.json');
+const { safeFetch } = require('./ssrf');
 
 const REPO = process.env.UPDATE_REPO || 'nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing';
 const BRANCH = process.env.UPDATE_BRANCH || 'main';
@@ -39,7 +40,8 @@ const STORE_EDITION = process.env.NODEDR_EDITION === 'store';
 function updaterConfigured() {
   // Fail closed: without a per-install token the updater would reject us
   // anyway, so report "can't update" instead of offering a broken button.
-  return !STORE_EDITION && !!process.env.UPDATER_URL && !!process.env.UPDATER_TOKEN;
+  // Short tokens are refused too (audit 70) — launchers generate 64 hex.
+  return !STORE_EDITION && !!process.env.UPDATER_URL && (process.env.UPDATER_TOKEN || '').length >= 32;
 }
 
 // Outbound version checks are opt-in so a default shop install makes no
@@ -53,25 +55,31 @@ async function imageTagExists(version) {
   // Anonymous pull token, then a manifest HEAD. Any failure other than a clear
   // 404 is treated as "can't tell" and the caller trusts the version number.
   const repo = IMAGE.replace(/^ghcr\.io\//, '');
-  const tokRes = await fetch(`https://ghcr.io/token?scope=repository:${repo}:pull`, { redirect: 'error', signal: AbortSignal.timeout(6000) });
+  const tokRes = await safeFetch(`https://ghcr.io/token?scope=repository:${repo}:pull`, { timeoutMs: 6000, maxBytes: 64 * 1024, requireHttps: true });
   if (!tokRes.ok) return null;
   const { token } = await tokRes.json();
-  const res = await fetch(`https://ghcr.io/v2/${repo}/manifests/${version}`, {
+  const res = await safeFetch(`https://ghcr.io/v2/${repo}/manifests/${version}`, {
     method: 'HEAD',
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: 'application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json',
     },
-    redirect: 'error',
-    signal: AbortSignal.timeout(6000),
+    timeoutMs: 6000,
+    maxBytes: 64 * 1024,
+    requireHttps: true,
   });
   if (res.status === 404) return false;
   return res.ok ? true : null;
 }
 
 async function fetchLatest() {
-  const res = await fetch(process.env.UPDATE_CHECK_URL || `https://raw.githubusercontent.com/${REPO}/${BRANCH}/backend/package.json`, {
-    signal: AbortSignal.timeout(8000),
+  // Body-capped + redirect-refusing (audit 70). allowPrivate because
+  // UPDATE_CHECK_URL is operator-configured (custom channel / tests on
+  // loopback); the default GitHub URL is public https either way.
+  const res = await safeFetch(process.env.UPDATE_CHECK_URL || `https://raw.githubusercontent.com/${REPO}/${BRANCH}/backend/package.json`, {
+    timeoutMs: 8000,
+    maxBytes: 256 * 1024,
+    allowPrivate: true,
     headers: { 'Cache-Control': 'no-cache' },
   });
   if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
@@ -141,12 +149,15 @@ async function applyUpdate() {
 
   let res;
   try {
-    res = await fetch(`${process.env.UPDATER_URL.replace(/\/$/, '')}/v1/update`, {
+    res = await safeFetch(`${process.env.UPDATER_URL.replace(/\/$/, '')}/v1/update`, {
       method: 'POST',
       headers: updaterHeaders(),
       body: JSON.stringify({ version: st.latest }),
-      redirect: 'error', // updater token must not travel to a Location host
-      signal: AbortSignal.timeout(10000),
+      // Redirects refused by default: updater token must not travel to a
+      // Location host. allowPrivate: the sidecar is on the Docker LAN.
+      timeoutMs: 10000,
+      maxBytes: 64 * 1024,
+      allowPrivate: true,
     });
   } catch {
     throw fail('Could not reach the updater container. Is "nfs-pos-updater" running?', 502);
@@ -165,7 +176,7 @@ async function applyUpdate() {
 async function getProgress() {
   if (!updaterConfigured()) return { state: 'unknown' };
   try {
-    const res = await fetch(`${process.env.UPDATER_URL.replace(/\/$/, '')}/v1/status`, { headers: updaterHeaders(), redirect: 'error', signal: AbortSignal.timeout(4000) });
+    const res = await safeFetch(`${process.env.UPDATER_URL.replace(/\/$/, '')}/v1/status`, { headers: updaterHeaders(), timeoutMs: 4000, maxBytes: 64 * 1024, allowPrivate: true });
     if (!res.ok) return { state: 'unknown' };
     const { state, error, version } = await res.json();
     return { state, error, version };

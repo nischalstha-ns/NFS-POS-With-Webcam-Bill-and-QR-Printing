@@ -11,7 +11,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const rateLimit = require('express-rate-limit');
-const { requireAuth } = require('../middleware/auth');
+const { requireAuth, requireAdmin, requirePasswordConfirm } = require('../middleware/auth');
+const { audit } = require('../lib/audit');
 
 const router = express.Router();
 const KEY_FILE = path.join(require('../lib/dataDir').DATA_DIR, 'display-key');
@@ -47,6 +48,20 @@ const liveViewers = () => {
 // Till side (signed in) ------------------------------------------------------
 router.get('/link', requireAuth, (req, res) => res.json({ key: displayKey(), viewers: liveViewers() }));
 
+// Rotate the display key (audit 70): the key is a bearer credential in a
+// URL and never expired — if a display link leaks, an admin (password
+// confirmed) can kill it; every display must then open the new link.
+router.post('/link/rotate', requireAuth, requireAdmin, requirePasswordConfirm, (req, res) => {
+  const k = crypto.randomBytes(16).toString('hex');
+  fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true });
+  fs.writeFileSync(KEY_FILE, k, { mode: 0o600 });
+  try { fs.chmodSync(KEY_FILE, 0o600); } catch { /* best effort */ }
+  cachedKey = k;
+  viewers.clear();
+  audit(req, 'display.key-rotate', 'Display', null, null);
+  res.json({ key: k, viewers: 0 });
+});
+
 router.post('/state', requireAuth, (req, res) => {
   const state = req.body;
   // UPI was removed: never mirror a stale client's UPI QR to the display.
@@ -65,7 +80,12 @@ const pollLimiter = rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: t
 router.get('/state', pollLimiter, (req, res) => {
   if (!keyOk(req.query.key)) return res.status(403).json({ error: 'Invalid display link' });
   const vid = String(req.query.v || '').slice(0, 40);
-  if (vid) viewers.set(vid, Date.now());
+  if (vid) {
+    // Prune + cap (audit 70): random viewer ids each poll otherwise grew
+    // this map without bound between liveViewers() calls.
+    liveViewers();
+    if (viewers.size < 256 || viewers.has(vid)) viewers.set(vid, Date.now());
+  }
   if (Number(req.query.since) === current.seq) return res.json({ seq: current.seq, changed: false });
   res.json({ seq: current.seq, changed: true, state: current.state });
 });

@@ -11,6 +11,7 @@ const { sendRaw, findPrinterInterface, probeCharDevices, PrinterNotFoundError } 
 const verifactu = require('../lib/verifactu/service');
 
 const { getSettings } = require('../lib/settings');
+const { safeFilename } = require('../lib/http');
 const { audit } = require('../lib/audit');
 const router = express.Router();
 router.use(requireAuth);
@@ -115,7 +116,7 @@ router.get('/label/:productId', async (req, res) => {
   if (!product) return res.status(404).json({ error: 'Product not found' });
   const epl = req.query.language === 'epl';
   const opts = { product, symbol: shop?.currencySymbol || '', copies: Number(req.query.copies) || 1, size: String(req.query.size || '') };
-  res.type('text/plain; charset=utf-8').set('Content-Disposition', `attachment; filename="label-${product.barcode}.${epl ? 'epl' : 'zpl'}"`).send(epl ? buildEpl(opts) : buildZpl(opts));
+  res.type('text/plain; charset=utf-8').set('Content-Disposition', `attachment; filename="${safeFilename(`label-${product.barcode}.${epl ? 'epl' : 'zpl'}`)}"`).send(epl ? buildEpl(opts) : buildZpl(opts));
 });
 
 // POST /api/print/label — send the label straight to a USB label printer.
@@ -184,7 +185,7 @@ router.get('/:invoiceId/pdf', async (req, res) => {
         ? await buildInvoicePdf({ shop, invoice, copy, pageSize: layout.toUpperCase() })
         : await buildReceiptPdf({ shop, invoice, copy });
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="${invoice.invoiceNumber}.pdf"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename(`${invoice.invoiceNumber}.pdf`)}"`);
     res.send(pdf);
   } catch (err) {
     console.error('PDF generation failed:', err);

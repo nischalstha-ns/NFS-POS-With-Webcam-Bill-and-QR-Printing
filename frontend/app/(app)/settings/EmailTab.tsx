@@ -31,8 +31,8 @@ export function EmailTab() {
     onError: (e) => show(describeApiError(e, t("settings.email.saveFailed")), "error"),
   });
   const test = useMutation({
-    mutationFn: () => api.post("/email-reports/send-now", { kind: "daily" }),
-    onSuccess: () => show(t("settings.email.testSent"), "success"),
+    mutationFn: () => withSettingsUnlock(t("settings.email.confirmSave"), () => api.post("/email-reports/send-now", { kind: "daily" })),
+    onSuccess: (r) => { if (r) show(t("settings.email.testSent"), "success"); },
     onError: (e) => show(describeApiError(e, t("settings.email.sendFailed")), "error"),
   });
   if (!cur) return <p className="text-sm text-foreground-muted">{t("settings.email.loading")}</p>;

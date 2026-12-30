@@ -506,6 +506,9 @@ model ApiKey {
   webhookSecret String?
   lastUsedAt    DateTime?
   revoked       Boolean   @default(false)
+  // Optional expiry (audit 70): a leaked key should not live forever.
+  // Null = no expiry (existing keys keep working until the admin sets one).
+  expiresAt     DateTime?
   createdAt     DateTime  @default(now())
 }
 

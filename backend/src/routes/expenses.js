@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
-const { requireAuth, requireAdmin } = require('../middleware/auth');
+const { requireAuth, requireAdmin, isManagerOrAdmin } = require('../middleware/auth');
 const { round2 } = require('../lib/pricing');
 const { EXPENSE_CATEGORIES, normalizeCategory } = require('../lib/expenses');
 const { dayKey, dayRange, rangeFromQuery, parseEntryDate, isToday } = require('../lib/dayRange');
@@ -124,8 +124,15 @@ router.get('/', wrap(async (req, res) => {
 }));
 
 // POST /api/expenses — cashier or admin. Cashier entries are always today.
+// Large cash-out needs a manager/admin (audit 70): a cashier recording
+// small kharcha is daily work, but a five-figure drawer expense is an
+// owner decision. Non-drawer expenses are unaffected.
+const CASHIER_DRAWER_EXPENSE_LIMIT = 10000;
 router.post('/', wrap(async (req, res) => {
   const data = parseExpense(req.body);
+  if (data.paidFromDrawer && data.amount > CASHIER_DRAWER_EXPENSE_LIMIT && !isManagerOrAdmin(req.user)) {
+    throw httpError(`Drawer expenses over ${CASHIER_DRAWER_EXPENSE_LIMIT} need a manager or admin`, 403);
+  }
   const date = data.date || new Date();
   if (!isAdmin(req) && !isToday(date)) {
     throw httpError('Cashiers can only record today\'s expenses — ask an admin for a backdated entry', 403);

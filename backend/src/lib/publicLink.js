@@ -40,8 +40,10 @@ function verifyToken(kind, token) {
 
 const makeReceiptToken = (invoiceId, ttlDays = DEFAULT_TTL_DAYS) => makeToken('receipt', invoiceId, ttlDays);
 const verifyReceiptToken = (token) => verifyToken('receipt', token);
-// Customer portal links are long-lived (a year) — they're a bookmark, not a one-off share.
-const makePortalToken = (customerId) => makeToken('portal', customerId, 365);
+// Customer portal links are a bookmark, not a one-off share, but a year
+// is too long for an unrevocable bearer link (audit 70): 90 days, then
+// staff mint a fresh one from the customer screen.
+const makePortalToken = (customerId) => makeToken('portal', customerId, 90);
 const verifyPortalToken = (token) => verifyToken('portal', token);
 
 function receiptUrl(baseUrl, invoiceId) {

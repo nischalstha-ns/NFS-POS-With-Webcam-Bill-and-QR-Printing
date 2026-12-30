@@ -44,13 +44,18 @@ router.put('/', requireSettingsUnlock, async (req, res) => {
   if (parsed.data.reportFrequency) data.reportFrequency = parsed.data.reportFrequency;
   if (parsed.data.smtp) {
     const prev = decryptJson(s.smtpConfigEnc) || {};
-    data.smtpConfigEnc = encryptJson({ ...parsed.data.smtp, pass: parsed.data.smtp.pass ?? prev.pass });
+    // Host/user change without a re-entered password clears it
+    // (audit 70): the stored SMTP password must never be presented to a
+    // different server than the one it was entered for.
+    const destinationChanged = parsed.data.smtp.host !== prev.host || (parsed.data.smtp.user || '') !== (prev.user || '');
+    const pass = parsed.data.smtp.pass ?? (destinationChanged ? undefined : prev.pass);
+    data.smtpConfigEnc = encryptJson({ ...parsed.data.smtp, ...(pass ? { pass } : {}) });
   }
   await prisma.shopSettings.update({ where: { id: s.id }, data });
   res.json({ ok: true });
 });
 
-router.post('/send-now', async (req, res) => {
+router.post('/send-now', requireSettingsUnlock, async (req, res) => {
   try {
     await sendReportNow(req.body?.kind === 'weekly' ? 'weekly' : 'daily');
     res.json({ ok: true });

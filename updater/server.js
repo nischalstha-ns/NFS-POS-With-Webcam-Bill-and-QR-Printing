@@ -23,12 +23,22 @@ const VERSION_RE = /^\d+\.\d+\.\d+$/;
 
 const status = { state: 'idle', version: null, error: null, step: null };
 
+const MAX_DOCKER_RESPONSE = 16 * 1024 * 1024; // inspect/pull output is small; cap anyway (audit 70)
+
 function docker(method, path, body) {
   return new Promise((resolve, reject) => {
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const req = http.request({ socketPath: SOCKET, method, path, headers: payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {} }, (res) => {
       const chunks = [];
-      res.on('data', (c) => chunks.push(c));
+      let total = 0;
+      res.on('data', (c) => {
+        total += c.length;
+        if (total > MAX_DOCKER_RESPONSE) {
+          req.destroy(new Error('docker response too large'));
+          return;
+        }
+        chunks.push(c);
+      });
       res.on('end', () => {
         const text = Buffer.concat(chunks).toString();
         if (res.statusCode >= 400) {
@@ -40,6 +50,9 @@ function docker(method, path, body) {
       });
     });
     req.on('error', reject);
+    req.setTimeout(path.startsWith('/images/create') ? 15 * 60 * 1000 : 60 * 1000, () => {
+      req.destroy(new Error(`docker ${method} ${path.split('?')[0]} timed out`));
+    });
     if (payload) req.write(payload);
     req.end();
   });
@@ -94,6 +107,13 @@ async function replace(name, newImage) {
   await docker('DELETE', `/containers/${enc(oldName)}`).catch(() => {});
 }
 
+function compareVersions(a, b) {
+  const pa = String(a).split('.').map(Number);
+  const pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
 async function run(version) {
   Object.assign(status, { state: 'pulling', version, error: null, step: 'pulling images' });
   try {
@@ -102,6 +122,13 @@ async function run(version) {
       const info = await json('GET', `/containers/${enc(name)}/json`);
       const { repo, tag } = splitImage(info.Config.Image);
       plan.push({ name, repo, from: tag, to: version });
+    }
+    // No downgrades (audit 70): an older image may lack migrations the
+    // database already applied. Same-version re-apply stays allowed.
+    for (const p of plan) {
+      if (VERSION_RE.test(p.from) && compareVersions(version, p.from) < 0) {
+        throw new Error(`refusing to downgrade ${p.name} from ${p.from} to ${version}`);
+      }
     }
     for (const p of plan) await pull(p.repo, p.to);
     status.state = 'restarting';
@@ -122,9 +149,13 @@ async function run(version) {
 }
 
 function authed(req) {
-  const given = Buffer.from((req.headers.authorization || '').replace(/^Bearer /, ''));
-  const want = Buffer.from(TOKEN);
-  return want.length > 0 && given.length === want.length && crypto.timingSafeEqual(given, want);
+  // Minimum length + hash-then-compare (audit 70): a short token is
+  // guessable against a docker-socket-equivalent API, and comparing raw
+  // buffers leaked the token length. Launchers generate 64 hex chars.
+  if (TOKEN.length < 32) return false;
+  const given = crypto.createHash('sha256').update((req.headers.authorization || '').replace(/^Bearer\s+/i, '')).digest();
+  const want = crypto.createHash('sha256').update(TOKEN).digest();
+  return crypto.timingSafeEqual(given, want);
 }
 
 const server = http.createServer((req, res) => {
@@ -146,5 +177,7 @@ const server = http.createServer((req, res) => {
   send(404, { error: 'not found' });
 });
 
+server.headersTimeout = 30000;
+server.requestTimeout = 60000;
 if (require.main === module) server.listen(PORT, () => console.log(`updater listening on :${PORT}, managing ${TARGETS.join(', ')}`));
-module.exports = { splitImage, createBody };
+module.exports = { splitImage, createBody, compareVersions, authed };

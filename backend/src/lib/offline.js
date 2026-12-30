@@ -29,7 +29,7 @@ const datastore = require('../desktop/datastore');
 const MIGRATIONS_DIR = path.join(__dirname, '..', '..', 'prisma', 'migrations');
 const STAGED_FILE = '.restore-staged';
 const STAGED_MARKER = '.restore-staged.json';
-const ASSET_DIRS = ['signatures', 'product-images', 'payment-qr'];
+const ASSET_DIRS = ['signatures', 'product-images', 'payment-qr', 'entity-images'];
 const ASSET_FILES = ['display-key'];
 
 // Where the live database actually is. DATABASE_URL wins (Docker sets an

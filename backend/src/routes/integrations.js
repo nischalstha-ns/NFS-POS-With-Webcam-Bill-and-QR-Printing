@@ -1,4 +1,5 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
 const prisma = require('../lib/prisma');
 const { requireAuth, requireAdmin, requireSettingsUnlock } = require('../middleware/auth');
@@ -54,6 +55,16 @@ admin.put('/:id', requireSettingsUnlock, async (req, res) => {
   const { active, ...cfgPatch } = p.data;
   const prev = decryptJson(it.configEnc) || {};
   const next = { ...prev, ...Object.fromEntries(Object.entries(cfgPatch).filter(([, v]) => v !== undefined)) };
+  // Destination change must not carry stored secrets to the new host
+  // (audit 70, same class as audit 61 High 2): changing the Woo base URL
+  // or Shopify domain without re-entering credentials clears them.
+  if (cfgPatch.baseUrl !== undefined && cfgPatch.baseUrl !== prev.baseUrl && !cfgPatch.consumerSecret) {
+    delete next.consumerKey;
+    delete next.consumerSecret;
+  }
+  if (cfgPatch.shopDomain !== undefined && cfgPatch.shopDomain !== prev.shopDomain && !cfgPatch.accessToken) {
+    delete next.accessToken;
+  }
   const updated = await prisma.integration.update({
     where: { id },
     data: { ...(active !== undefined ? { active } : {}), ...(Object.keys(cfgPatch).length ? { configEnc: encryptJson(next) } : {}) },
@@ -74,9 +85,20 @@ admin.delete('/:id', requireSettingsUnlock, async (req, res) => {
 const hook = express.Router();
 // No IP-keyed limiter here: the client address comes from X-Forwarded-For, which a
 // caller can set, so a limiter on it could be aimed at a store platform's real
-// address to lock its webhooks out. The HMAC below is the gate, checked before
-// any work is done for the request.
-hook.post('/:platform/:id', async (req, res) => {
+// address to lock its webhooks out. Instead the limit is keyed by the
+// integration id in the path (audit 70) — a flood against one integration
+// cannot exhaust the database/HMAC path for the whole shop, and cannot be
+// aimed at a third party. The HMAC below is still the gate.
+const hookLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `hook:${req.params.platform}:${req.params.id}`,
+  validate: { keyGeneratorIpFallback: false },
+  message: { error: 'Too many webhook deliveries — slow down.' },
+});
+hook.post('/:platform/:id', hookLimiter, async (req, res) => {
   const id = Number(req.params.id);
   const platform = String(req.params.platform);
   // Unsigned requests are refused before any database work.

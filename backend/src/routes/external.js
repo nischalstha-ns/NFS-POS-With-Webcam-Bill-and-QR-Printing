@@ -14,7 +14,7 @@ const verifactu = require('../lib/verifactu/service');
 const { lookupWarranty } = require('../lib/warranty');
 
 const { getSettings } = require('../lib/settings');
-const { publicBaseUrl, httpError } = require('../lib/http');
+const { publicBaseUrl, httpError, safeFilename } = require('../lib/http');
 const { writeStockLevel } = require('../lib/stock');
 const { recordMovement } = require('../lib/stockMovements');
 const { ORDER_STATUS, ORDER_STATUSES } = require('../lib/statuses');
@@ -110,12 +110,19 @@ const stockSchema = z
 // in-memory pattern already used for login/password-confirm throttling
 // elsewhere in this codebase (see middleware/auth.js).
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+const IDEMPOTENCY_MAX = 10000;
 const idempotencyCache = new Map();
+const idempotencyInFlight = new Map(); // scoped key -> Promise<{status, body}>
 
 function pruneIdempotencyCache() {
   const now = Date.now();
   for (const [key, entry] of idempotencyCache) {
     if (entry.expiresAt < now) idempotencyCache.delete(key);
+  }
+  // Bounded (audit 70): evict oldest first; an unbounded cache keyed by
+  // caller-chosen strings is a memory-exhaustion vector.
+  while (idempotencyCache.size > IDEMPOTENCY_MAX) {
+    idempotencyCache.delete(idempotencyCache.keys().next().value);
   }
 }
 
@@ -132,51 +139,69 @@ router.patch('/products/:sku/stock', requireApiKey({ scope: 'stock:write' }), as
   }
   const { delta, set, idempotencyKey } = parsed.data;
 
+  // Scoped idempotency (audit 70): the cache key includes the API key and
+  // SKU, so one integration's key can never replay (or squat) another's
+  // result, and concurrent retries share one in-flight execution instead
+  // of both applying the delta.
+  const scopedKey = idempotencyKey ? `${req.apiKey.id}:${req.params.sku}:${idempotencyKey}` : null;
   pruneIdempotencyCache();
-  if (idempotencyKey && idempotencyCache.has(idempotencyKey)) {
-    const cached = idempotencyCache.get(idempotencyKey);
+  if (scopedKey && idempotencyCache.has(scopedKey)) {
+    const cached = idempotencyCache.get(scopedKey);
     return res.status(cached.status).json(cached.body);
   }
-
-  try {
-    const updated = await prisma.$transaction(async (tx) => {
-      const product = await tx.product.findUnique({ where: { sku: req.params.sku } });
-      if (!product) throw httpError('No product linked to that SKU', 404);
-
-      const nextStock = set !== undefined ? set : product.stock + delta;
-      const updated = await writeStockLevel(
-        tx,
-        product,
-        nextStock,
-        `Insufficient stock for "${product.name}" (have ${product.stock}, requested change ${delta ?? `set ${set}`})`
-      );
-      await recordMovement(tx, {
-        productId: product.id, productName: product.name, type: 'EXTERNAL',
-        previousStock: product.stock, newStock: updated.stock,
-        reason: 'External API stock update', referenceType: 'PRODUCT', referenceId: product.id,
-        userName: req.apiKey?.name ? `API: ${req.apiKey.name}` : 'External API',
-      });
-      return updated;
-    });
-
-    const body = publicProduct(updated);
-    if (idempotencyKey) {
-      idempotencyCache.set(idempotencyKey, { status: 200, body, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
-    }
-    // Broadcast the new stock level to every OTHER integration's webhook
-    // (including this same one — harmless, since a webhook receiver should
-    // treat "set stock to N" as idempotent by SKU regardless of source).
-    notifyStockChange([{ sku: updated.sku, stock: updated.stock }]);
-    res.json(body);
-  } catch (err) {
-    const status = err.status || 500;
-    if (status === 500) console.error(err);
-    const body = { error: err.message || 'Stock update failed' };
-    if (idempotencyKey && status < 500) {
-      idempotencyCache.set(idempotencyKey, { status, body, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
-    }
-    res.status(status).json(body);
+  if (scopedKey && idempotencyInFlight.has(scopedKey)) {
+    const done = await idempotencyInFlight.get(scopedKey);
+    return res.status(done.status).json(done.body);
   }
+
+  const execute = async () => {
+    try {
+      const updated = await prisma.$transaction(async (tx) => {
+        const product = await tx.product.findUnique({ where: { sku: req.params.sku } });
+        if (!product) throw httpError('No product linked to that SKU', 404);
+
+        const nextStock = set !== undefined ? set : product.stock + delta;
+        const updated = await writeStockLevel(
+          tx,
+          product,
+          nextStock,
+          `Insufficient stock for "${product.name}" (have ${product.stock}, requested change ${delta ?? `set ${set}`})`
+        );
+        await recordMovement(tx, {
+          productId: product.id, productName: product.name, type: 'EXTERNAL',
+          previousStock: product.stock, newStock: updated.stock,
+          reason: 'External API stock update', referenceType: 'PRODUCT', referenceId: product.id,
+          userName: req.apiKey?.name ? `API: ${req.apiKey.name}` : 'External API',
+        });
+        return updated;
+      });
+
+      const body = publicProduct(updated);
+      if (scopedKey) {
+        idempotencyCache.set(scopedKey, { status: 200, body, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
+        pruneIdempotencyCache();
+      }
+      notifyStockChange([{ sku: updated.sku, stock: updated.stock }]);
+      return { status: 200, body };
+    } catch (err) {
+      const status = err.status || 500;
+      if (status === 500) console.error(err);
+      const body = { error: err.message || 'Stock update failed' };
+      if (scopedKey && status < 500) {
+        idempotencyCache.set(scopedKey, { status, body, expiresAt: Date.now() + IDEMPOTENCY_TTL_MS });
+        pruneIdempotencyCache();
+      }
+      return { status, body };
+    }
+  };
+
+  const promise = execute();
+  if (scopedKey) {
+    idempotencyInFlight.set(scopedKey, promise);
+    promise.finally(() => idempotencyInFlight.delete(scopedKey));
+  }
+  const done = await promise;
+  return res.status(done.status).json(done.body);
 });
 
 // ---- Bills -----------------------------------------------------------
@@ -210,7 +235,7 @@ router.get('/bills/:ref/pdf', requireApiKey({ scope: 'bills:read' }), async (req
   const layout = req.query.layout === 'receipt' ? 'receipt' : req.query.layout === 'a4' ? 'a4' : shop?.invoiceLayout;
   const withQr = await verifactu.withQr(inv);
   const pdf = layout === 'a4' ? await buildInvoicePdf({ shop, invoice: withQr }) : await buildReceiptPdf({ shop, invoice: withQr });
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${inv.invoiceNumber}.pdf"` });
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${safeFilename(`${inv.invoiceNumber}.pdf`)}"` });
   res.send(pdf);
 });
 
