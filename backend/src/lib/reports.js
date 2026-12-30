@@ -559,8 +559,50 @@ async function inventoryExportCsv() {
   return toCsv(rows);
 }
 
+// ---------------- Admin dashboard (one call) ----------------
+// Daily / weekly / monthly revenue + profit, inventory value + low stock,
+// best sellers and staff transactions for the dashboard. Reuses the same
+// totalsFor/compare math as Reports so numbers never disagree between
+// screens. Cancelled bills never count (totalsFor rule).
+async function adminDashboard() {
+  const [daily, weekly, monthly, inventory, best, staff, recent, low] = await Promise.all([
+    compare('day'),
+    compare('week'),
+    compare('month'),
+    inventoryValuation(),
+    salesByProduct(undefined, undefined, 10),
+    salesByCashier(undefined, undefined),
+    prisma.invoice.findMany({
+      where: { status: { not: 'CANCELLED' } },
+      orderBy: { createdAt: 'desc' },
+      take: 15,
+      select: {
+        id: true, invoiceNumber: true, customerName: true, cashierName: true,
+        totalAmount: true, paymentMethod: true, status: true, createdAt: true,
+      },
+    }),
+    prisma.product.findMany({
+      where: { stock: { lte: 5 } },
+      orderBy: { stock: 'asc' },
+      take: 20,
+      select: { id: true, name: true, barcode: true, stock: true, lowStockThreshold: true, reorderPoint: true },
+    }),
+  ]);
+  // Per-product threshold wins over the flat query bound above.
+  const lowStock = low.filter((p) => p.stock <= (p.lowStockThreshold ?? p.reorderPoint ?? 5));
+  return {
+    generatedAt: new Date().toISOString(),
+    periods: { daily, weekly, monthly },
+    inventory,
+    lowStock,
+    bestSellers: best.products,
+    staffTransactions: staff.cashiers,
+    recentTransactions: recent.map((i) => ({ ...i, cashierName: i.cashierName || 'API / online' })),
+  };
+}
+
 module.exports = {
   overview, compare, gstr1, gstr1Csv, taxSummaryCsv, totalsFor, dayKey, parseRange, parseDay,
   deadStock, suggestedDiscountPct, salesByCashier, salesByProduct, paymentReconciliation,
-  inventoryValuation, inventoryExportCsv,
+  inventoryValuation, inventoryExportCsv, adminDashboard,
 };

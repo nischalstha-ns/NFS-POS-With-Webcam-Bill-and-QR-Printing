@@ -26,6 +26,11 @@ interface OfflineStatus {
   database: { file: string; bytes: number | null; integrity: string | null };
   lastBackup: { name: string; at: string } | null;
   restoreStaged: boolean;
+  system?: {
+    cpuCount: number | null; totalMemMb: number; freeMemMb: number;
+    diskFreeMb: number | null; lowResource: boolean; recommendations: string[];
+    hardware: { printerMethod: string; printerWidthMm: number };
+  };
 }
 interface Summary { shopName: string | null; users: number; products: number; invoices: number; customers: number }
 
@@ -133,6 +138,17 @@ export function OfflinePanel() {
         </div>
       )}
       <p className="mt-3 text-xs text-foreground-muted">{t(k("offline.conflictNote"))}</p>
+      {data?.system && (
+        <div className="mt-3 flex flex-wrap gap-2 text-sm">
+          <Badge tone={data.system.lowResource ? "warn" : "good"}>
+            {t(k("offline.system"))}: {data.system.cpuCount ?? "?"} CPU · {Math.round(data.system.totalMemMb / 1024 * 10) / 10} GB RAM
+            {data.system.diskFreeMb != null ? ` · ${Math.round(data.system.diskFreeMb / 1024 * 10) / 10} GB free` : ""}
+          </Badge>
+          <Badge>{data.system.hardware.printerMethod} · {data.system.hardware.printerWidthMm}mm</Badge>
+          {data.system.lowResource && <Badge tone="warn">{t(k("offline.lowResource"))}</Badge>}
+        </div>
+      )}
+      {data?.system && <p className="mt-2 text-xs text-foreground-muted">{t(k("offline.hardwareNote"))}</p>}
 
       {data?.restoreStaged && (
         <div className="mt-4 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand">

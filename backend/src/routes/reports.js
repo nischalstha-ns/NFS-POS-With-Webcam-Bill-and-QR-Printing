@@ -1,6 +1,7 @@
 const express = require('express');
 const { requireAuth, requirePerm } = require('../middleware/auth');
 const reports = require('../lib/reports');
+const { audit } = require('../lib/audit');
 
 const router = express.Router();
 router.use(requireAuth, requirePerm('reports'));
@@ -13,6 +14,8 @@ const wrap = (fn) => async (req, res) => {
     res.status(err.status || 500).json({ error: err.status ? err.message : 'Report failed' });
   }
 };
+
+router.get('/admin-dashboard', wrap(async (req, res) => res.json(await reports.adminDashboard())));
 
 router.get('/overview', wrap(async (req, res) => res.json(await reports.overview(req.query.from, req.query.to))));
 
@@ -33,6 +36,7 @@ router.get('/gstr1.csv', wrap(async (req, res) => {
   const report = await reports.gstr1(String(req.query.month));
   const section = String(req.query.section || 'b2cs');
   const csv = reports.gstr1Csv(report, section);
+  audit(req, 'export.gstr1', 'Report', null, { month: report.month, section });
   res.type('text/csv; charset=utf-8').set('Content-Disposition', `attachment; filename="gstr1-${report.month}-${section}.csv"`).send(csv);
 }));
 
@@ -46,11 +50,13 @@ router.get('/inventory-valuation', wrap(async (req, res) => res.json(await repor
 
 router.get('/inventory-export.csv', wrap(async (req, res) => {
   const csv = await reports.inventoryExportCsv();
+  audit(req, 'export.inventory', 'Report', null, { bytes: csv.length });
   res.type('text/csv; charset=utf-8').set('Content-Disposition', 'attachment; filename="inventory-export.csv"').send(csv);
 }));
 
 router.get('/tax-summary.csv', wrap(async (req, res) => {
   const csv = await reports.taxSummaryCsv(req.query.from, req.query.to);
+  audit(req, 'export.tax-summary', 'Report', null, { from: req.query.from || null, to: req.query.to || null });
   res.type('text/csv; charset=utf-8').set('Content-Disposition', 'attachment; filename="tax-summary.csv"').send(csv);
 }));
 

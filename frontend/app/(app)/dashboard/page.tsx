@@ -18,6 +18,7 @@ import { can, isFranchisor } from "@/lib/perm";
 import { formatMoney, currencySymbolOf } from "@/lib/format";
 import { useTranslation } from "@/components/I18nProvider";
 import { orderStatusLabel } from "@/lib/enumLabels";
+import { AdminOverview } from "@/components/AdminOverview";
 import type { TranslationKey } from "@/lib/i18n";
 import type { Order } from "@/lib/types";
 
@@ -124,6 +125,7 @@ export default function DashboardPage() {
         <ListCard i={8} span="lg:col-span-4" title={t("dashboard.customersWithDues")} href="/customers" empty={t("dashboard.noDues")} rows={(topDue ?? []).map((c) => ({ k: c.id, a: c.name, b: c.phone, end: <Badge tone="bad">{money(c.totalDue)}</Badge> }))} />
       </div>
 
+      {can(me, "reports") && <AdminOverview money={money} />}
       <div className="mt-4"><SalesCharts sym={sym} /></div>
     </div>
   );

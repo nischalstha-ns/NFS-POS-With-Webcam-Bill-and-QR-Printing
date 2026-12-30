@@ -40,6 +40,14 @@ label, right from the app.
 Access it at **`http://<machine>:1994`** — from the shop's own machine or any
 tablet/phone on the same network.
 
+## Documentation
+
+[Architecture](ARCHITECTURE.md) · [Installation](INSTALLATION.md) ·
+[Development](DEVELOPMENT.md) · [Deployment](DEPLOYMENT.md) ·
+[Security](SECURITY.md) · [API](API_DOCUMENTATION.md) ·
+[Database](DATABASE.md) · [Testing](TESTING.md) ·
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
 ## Minimum requirements (low-end tills)
 
 NFS-POS is built to run on an old shop PC:

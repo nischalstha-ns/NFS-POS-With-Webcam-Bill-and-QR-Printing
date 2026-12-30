@@ -25,6 +25,7 @@ const path = require('path');
 const { zipSync } = require('fflate');
 const { DATA_DIR } = require('./dataDir');
 const datastore = require('../desktop/datastore');
+const { systemCheck } = require('./systemCheck');
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', '..', 'prisma', 'migrations');
 const STAGED_FILE = '.restore-staged';
@@ -89,6 +90,7 @@ async function offlineStatus() {
     database: { file: path.basename(file), bytes: dbBytes, integrity },
     lastBackup: lastBackup(),
     restoreStaged: staged,
+    system: systemCheck({ dataDir: dataDir(), settings: shop }),
   };
 }
 
