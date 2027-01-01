@@ -58,6 +58,8 @@ const nextConfig: NextConfig = {
   // gzip/brotli for HTML/JS/CSS on the standalone server (default on;
   // stated explicitly so the PWA shell stays small on slow shop Wi-Fi).
   compress: true,
+  productionBrowserSourceMaps: false,
+  experimental: { optimizePackageImports: ["lucide-react", "recharts"] },
   ...(STORE_BUILD ? { images: { unoptimized: true } } : {}),
   async headers() {
     return [
