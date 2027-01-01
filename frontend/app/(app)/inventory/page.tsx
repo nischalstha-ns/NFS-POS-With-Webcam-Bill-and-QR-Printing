@@ -231,7 +231,12 @@ export default function InventoryPage() {
             <Button variant="secondary" className="mt-3" onClick={() => refetch()}>{t("common.retry")}</Button>
           </div>
         ) : products.length === 0 ? (
-          <p className="py-10 text-center text-sm text-foreground/50">{t("inventory.empty")}</p>
+          <div className="mx-auto max-w-xl py-10 text-center">
+            <p className="text-sm text-foreground/50">{t("inventory.empty")}</p>
+            <p role="alert" className="mt-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
+              Products missing after an update? They may still be in the old Docker volume — do NOT delete that volume. Run <code className="font-mono">bash scripts/recover-inventory.sh</code> (dry-run counts first), then <code className="font-mono">--apply</code> only if it shows products in the volume.
+            </p>
+          </div>
         ) : easy ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {sortedProducts.map((product) => (

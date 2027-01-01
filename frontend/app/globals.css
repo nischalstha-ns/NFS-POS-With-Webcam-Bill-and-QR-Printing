@@ -137,6 +137,14 @@ svg.lucide {
   filter: drop-shadow(0 0 6px var(--brand-glow));
 }
 
+/* Brand logo (/logo.png) is pure black on transparency, so it vanishes
+   on the dark canvas. Invert it to white in dark mode only. Print/label
+   previews (codes) deliberately do not use .brand-logo — paper is white
+   in both themes. */
+[data-theme="dark"] .brand-logo {
+  filter: invert(1);
+}
+
 /* ThemeToggle renders both icons; CSS (not React state) decides which one
    shows, keyed off the same [data-theme] attribute the flash-prevention
    script sets — so there's nothing for the icon to get wrong on hydration. */

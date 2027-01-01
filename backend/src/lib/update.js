@@ -16,9 +16,19 @@ const { safeFetch } = require('./ssrf');
 const REPO = process.env.UPDATE_REPO || 'nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing';
 const BRANCH = process.env.UPDATE_BRANCH || 'main';
 const IMAGE = process.env.UPDATE_IMAGE || `ghcr.io/${REPO.toLowerCase().split('/')[0]}/nfs-pos-backend`;
+const FRONTEND_IMAGE =
+  process.env.UPDATE_FRONTEND_IMAGE ||
+  (IMAGE.includes('backend') ? IMAGE.replace('backend', 'frontend') : `ghcr.io/${REPO.toLowerCase().split('/')[0]}/nfs-pos-frontend`);
+// An update replaces BOTH containers, so both published images must exist
+// before "Update now" may be offered — checking only the backend let the
+// updater pull a frontend tag that was not published yet and roll back.
+const IMAGES = [
+  { name: 'backend', image: IMAGE },
+  { name: 'frontend', image: FRONTEND_IMAGE },
+];
 const CACHE_MS = 10 * 60 * 1000;
 
-let cache = null; // { at, latest, error }
+let cache = null; // { at, latest, imagesPublished, unpublishedImages, error }
 
 function parse(v) {
   const m = /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
@@ -51,10 +61,10 @@ function updateCheckEnabled() {
   return process.env.UPDATE_CHECK_ENABLED === 'true' || !!process.env.UPDATE_CHECK_URL;
 }
 
-async function imageTagExists(version) {
+async function imageTagExists(image, version) {
   // Anonymous pull token, then a manifest HEAD. Any failure other than a clear
-  // 404 is treated as "can't tell" and the caller trusts the version number.
-  const repo = IMAGE.replace(/^ghcr\.io\//, '');
+  // 404 is treated as "can't tell" (null) and the caller trusts the version.
+  const repo = image.replace(/^ghcr\.io\//, '');
   const tokRes = await safeFetch(`https://ghcr.io/token?scope=repository:${repo}:pull`, { timeoutMs: 6000, maxBytes: 64 * 1024, requireHttps: true });
   if (!tokRes.ok) return null;
   const { token } = await tokRes.json();
@@ -72,6 +82,18 @@ async function imageTagExists(version) {
   return res.ok ? true : null;
 }
 
+// Check every image the updater will pull. imagesPublished is false only on
+// a clear 404 for at least one image; null means "couldn't tell" (offline /
+// registry error) and must not block an update the version check approved.
+async function checkImages(version, exists = imageTagExists) {
+  const results = await Promise.all(
+    IMAGES.map(async ({ name, image }) => ({ name, published: await exists(image, version).catch(() => null) })),
+  );
+  const unpublishedImages = results.filter((r) => r.published === false).map((r) => r.name);
+  const imagesPublished = unpublishedImages.length ? false : results.every((r) => r.published === true) ? true : null;
+  return { imagesPublished, unpublishedImages };
+}
+
 async function fetchLatest() {
   // Body-capped + redirect-refusing (audit 70). allowPrivate because
   // UPDATE_CHECK_URL is operator-configured (custom channel / tests on
@@ -85,11 +107,16 @@ async function fetchLatest() {
   if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
   const latest = (await res.json()).version;
   if (!parse(latest)) throw new Error('could not read the latest version');
+  // Honest state: a newer version whose images are not published yet is
+  // still reported as the latest version (never hidden behind "you're on
+  // the latest"); getStatus/applyUpdate disable updating until both the
+  // backend and frontend image tags exist.
+  let imagesPublished = null;
+  let unpublishedImages = [];
   if (updaterConfigured() && !process.env.UPDATE_CHECK_URL && compareVersions(latest, pkg.version) > 0) {
-    const published = await imageTagExists(latest).catch(() => null);
-    if (published === false) return pkg.version; // announced but image not built yet
+    ({ imagesPublished, unpublishedImages } = await checkImages(latest));
   }
-  return latest;
+  return { latest, imagesPublished, unpublishedImages };
 }
 
 async function getStatus({ force = false } = {}) {
@@ -98,6 +125,8 @@ async function getStatus({ force = false } = {}) {
       current: pkg.version,
       latest: null,
       updateAvailable: false,
+      imagesPublished: null,
+      unpublishedImages: [],
       canUpdate: updaterConfigured(),
       edition: STORE_EDITION ? 'store' : 'self-hosted',
       checkedAt: null,
@@ -108,20 +137,32 @@ async function getStatus({ force = false } = {}) {
   }
   if (force || !cache || Date.now() - cache.at > CACHE_MS) {
     try {
-      cache = { at: Date.now(), latest: await fetchLatest(), error: null };
+      cache = { at: Date.now(), ...(await fetchLatest()), error: null };
     } catch (err) {
       // Offline shops are the norm for this app — never an error state, just
       // "couldn't check". Keep the previous answer if we had one.
-      cache = { at: Date.now(), latest: cache?.latest ?? null, error: err.message };
+      cache = {
+        at: Date.now(),
+        latest: cache?.latest ?? null,
+        imagesPublished: cache?.imagesPublished ?? null,
+        unpublishedImages: cache?.unpublishedImages ?? [],
+        error: err.message,
+      };
     }
   }
-  const { latest, error } = cache;
+  const { latest, error, imagesPublished, unpublishedImages } = cache;
   return {
     current: pkg.version,
     latest,
     // Store installs are updated by the Microsoft Store, never from inside the app.
     updateAvailable: !STORE_EDITION && !!latest && compareVersions(latest, pkg.version) > 0,
-    canUpdate: updaterConfigured(),
+    // false = newer version announced but at least one image tag is not on
+    // GHCR yet; null = couldn't tell. The UI shows the version with the
+    // Update button disabled instead of claiming "latest" or offering a
+    // pull that is guaranteed to fail/roll back.
+    imagesPublished,
+    unpublishedImages,
+    canUpdate: updaterConfigured() && imagesPublished !== false,
     edition: STORE_EDITION ? 'store' : 'self-hosted',
     checkedAt: new Date(cache.at).toISOString(),
     checkEnabled: true,
@@ -146,6 +187,12 @@ async function applyUpdate() {
   if (!updaterConfigured()) throw fail(STORE_EDITION ? 'Updates for this edition are delivered by the Microsoft Store.' : 'This install has no updater. Update the app the way you installed it.', 501);
   const st = await getStatus({ force: true });
   if (!st.updateAvailable) throw fail('You are already on the latest version', 409);
+  if (st.imagesPublished === false) {
+    throw fail(
+      `Version ${st.latest} is announced but its ${st.unpublishedImages.join(' and ')} image is not published yet. Try again in a few minutes.`,
+      409,
+    );
+  }
 
   let res;
   try {
@@ -185,4 +232,4 @@ async function getProgress() {
   }
 }
 
-module.exports = { getStatus, applyUpdate, getProgress, compareVersions, updateCheckEnabled, updaterConfigured };
+module.exports = { getStatus, applyUpdate, getProgress, compareVersions, updateCheckEnabled, updaterConfigured, checkImages, IMAGES };

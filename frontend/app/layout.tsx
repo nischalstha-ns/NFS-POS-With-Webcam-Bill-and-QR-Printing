@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:1994";
 const description =
-  "NFS-POS is a free, open-source, offline-first Point of Sale and inventory management system for small retail shops. No subscription, no internet required.";
+  "NFS-POS is a free, open-source, offline-first Point of Sale and inventory system for small retail shops in Nepal — PAN/VAT-format bills in Rs (format only, not IRD-approved) with eSewa, FonePay and QR payments. No subscription, no internet required; real billing runs locally on the shop computer.";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -60,12 +60,7 @@ const structuredData = {
   offers: {
     "@type": "Offer",
     price: "0",
-    priceCurrency: "USD",
-  },
-  publisher: {
-    "@type": "Organization",
-    name: "NFS-POS Infotech Private Limited",
-    url: "https://www.nfs-pos.com",
+    priceCurrency: "NPR",
   },
 };
 

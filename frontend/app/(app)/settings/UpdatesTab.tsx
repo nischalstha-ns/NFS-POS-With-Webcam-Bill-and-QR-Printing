@@ -124,7 +124,19 @@ export function UpdatesTab() {
             <ArrowUpCircle className="h-4 w-4 text-brand" aria-hidden="true" />
             {t("settings.updates.available", { version: data.latest ?? "" })}
           </p>
-          {data.canUpdate ? (
+          {data.imagesPublished === false ? (
+            <div>
+              {/* Honest state: the version exists, its images don't yet.
+                  Keep the button visible but disabled — never offer a pull
+                  that is guaranteed to fail, and never claim "latest". */}
+              <Button onClick={update} disabled aria-disabled="true">
+                {t("settings.updates.updateNow")}
+              </Button>
+              <p role="status" className="mt-2 text-xs text-foreground-muted">
+                {t("settings.updates.notPublishedYet", { version: data.latest ?? "" })}
+              </p>
+            </div>
+          ) : data.canUpdate ? (
             <div>
               <Button onClick={update}>{t("settings.updates.updateNow")}</Button>
               <p className="mt-2 text-xs text-foreground-muted">

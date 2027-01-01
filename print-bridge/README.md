@@ -52,23 +52,51 @@ Treat it like a password.
 Enter the bridge URL and token in NFS-POS (Codes → printer settings), or set
 them for the backend with environment variables:
 
-| NFS-POS backend runs… | `PRINT_BRIDGE_URL` |
+| Setup | `PRINT_BRIDGE_URL` |
 | --- | --- |
-| in Docker on the same device | `http://host.docker.internal:1995` |
-| natively on the same device | `http://127.0.0.1:1995` |
+| Linux, bridge via the compose profile (below) | `http://print-bridge:1995` |
+| Windows/macOS, bridge native + backend in Docker on the same device | `http://host.docker.internal:1995` |
+| backend and bridge both native on the same device | `http://127.0.0.1:1995` |
+
+Set them in the `.env` next to `docker-compose.yml` (see `.env.example`);
+compose passes `PRINT_BRIDGE_URL`/`PRINT_BRIDGE_TOKEN` through to the
+backend and maps `host.docker.internal` via `extra_hosts: host-gateway`.
+Leaving them empty keeps the in-app Codes → printer settings in charge;
+env values win over the UI when set.
+
+### Linux: optional compose profile
+
+On Linux the bridge can run as an optional compose service instead of a
+native process. It stays on the internal Docker network (no published
+port) and talks to the host's CUPS through the bind-mounted `/run/cups`
+socket, so it sees the printers installed on the device:
 
 ```sh
-PRINT_BRIDGE_URL=http://host.docker.internal:1995
-PRINT_BRIDGE_TOKEN=<the token printed at bridge startup>
+# in .env first:
+#   PRINT_BRIDGE_URL=http://print-bridge:1995
+#   PRINT_BRIDGE_TOKEN=<output of: openssl rand -hex 32>
+docker compose --profile print-bridge up -d
 ```
+
+### Windows: run the bridge natively (no profile)
+
+The compose profile is **Linux-only** — Docker Desktop on Windows has no
+CUPS socket to share. On Windows, run `start.bat` natively on the shop PC
+(it uses PowerShell/`Out-Printer` against the real Windows printers),
+keep that window open, and set
+`PRINT_BRIDGE_URL=http://host.docker.internal:1995` plus the bridge token
+in `.env` (or enter both in Codes → printer settings). macOS is the same
+shape with `./start.sh`.
 
 Notes:
 
-- On Linux, `host.docker.internal` needs Docker's `host-gateway` mapping
-  (the NFS-POS compose files already set `extra_hosts` for this). The bridge
-  itself only listens on `127.0.0.1`; Docker reaches it through the host
-  gateway. If your Docker setup cannot route to the host loopback, see
-  `BRIDGE_HOST` below and read the warning carefully.
+- A native bridge listens on `127.0.0.1` only. Docker Desktop
+  (Windows/macOS) routes `host.docker.internal` to the host loopback, so
+  the native setup above works there. On **Linux**, `host-gateway` is the
+  Docker bridge IP, not loopback, so a native loopback-only bridge is
+  *not* reachable from the backend container — use the compose profile
+  above, or start the native bridge with `BRIDGE_HOST=0.0.0.0` and read
+  the warning below carefully (token + host firewall then matter).
 - If the bridge is not running, NFS-POS shows "bridge not connected" and
   falls back to PDF download / browser print. It never invents printers.
 

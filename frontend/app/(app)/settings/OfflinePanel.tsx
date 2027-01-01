@@ -149,6 +149,15 @@ export function OfflinePanel() {
         </div>
       )}
       {data?.system && <p className="mt-2 text-xs text-foreground-muted">{t(k("offline.hardwareNote"))}</p>}
+      <div className="mt-4 rounded-lg border border-border p-3 text-sm">
+        <p className="font-semibold">Hardware check — test on the shop device</p>
+        <ul className="mt-1 list-disc pl-5 text-foreground-muted">
+          <li>Printer: print a test bill + one label — NOT TESTED until done on shop printer</li>
+          <li>USB/Bluetooth scanner: scan a barcode into POS — NOT TESTED until done</li>
+          <li>Camera/webcam + mobile scanner: pair phone, scan bill QR — NOT TESTED until done</li>
+          <li>Network/storage: shown above from the server; keep data/ folder backed up</li>
+        </ul>
+      </div>
 
       {data?.restoreStaged && (
         <div className="mt-4 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand">

@@ -54,12 +54,25 @@ services:
       # unset = container runs as root, the historical behaviour).
       NFS_POS_UID: "${NFS_POS_UID:-0}"
       NFS_POS_GID: "${NFS_POS_GID:-0}"
+      # Print bridge (print-bridge/README.md): passthrough only — empty by
+      # default so the Codes > printer settings in the app stay in charge.
+      # Set both in .env to pin them server-side (env wins over the UI):
+      #   Linux profile below:  PRINT_BRIDGE_URL=http://print-bridge:1995
+      #   Windows/macOS native: PRINT_BRIDGE_URL=http://host.docker.internal:1995
+      PRINT_BRIDGE_URL: "${PRINT_BRIDGE_URL:-}"
+      PRINT_BRIDGE_TOKEN: "${PRINT_BRIDGE_TOKEN:-}"
     # The backend is intentionally NOT published to the host. It's reachable
     # only over the internal Docker network via the frontend's /api proxy,
     # which keeps the API off the LAN and shrinks the attack surface. To hit
     # it directly for debugging, temporarily add `ports: ["4000:4000"]`.
     expose:
       - "4000"
+    # Lets the backend reach a print bridge running natively on the host
+    # (Windows/macOS start.bat/start.sh, or Linux with BRIDGE_HOST set —
+    # see print-bridge/README.md for the loopback caveat on Linux) as
+    # host.docker.internal. Harmless when no bridge is used.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     # Visible data folder: the SQLite database, session secret, product
     # photos and payment QRs live in ./data in this project folder, so you
     # can see, copy and back them up without digging into Docker volumes.
@@ -160,6 +173,42 @@ services:
       - ALL
     cap_add:
       - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+
+  # Optional print bridge, LINUX ONLY, off by default:
+  #   docker compose --profile print-bridge up -d
+  # Runs print-bridge/ in a container on the internal network (no published
+  # port) and talks to the host's CUPS through its socket, so it discovers
+  # the printers installed on this Linux device. Set in .env first:
+  #   PRINT_BRIDGE_URL=http://print-bridge:1995
+  #   PRINT_BRIDGE_TOKEN=<openssl rand -hex 32>   (same value both sides)
+  # Windows: do NOT use this profile (no CUPS socket in Docker Desktop) —
+  # run print-bridge/start.bat natively on Windows instead and point
+  # PRINT_BRIDGE_URL at http://host.docker.internal:1995. Same on macOS
+  # with start.sh. See print-bridge/README.md.
+  print-bridge:
+    build:
+      context: ./print-bridge
+    image: nfs-pos-print-bridge:latest
+    container_name: nfs-pos-print-bridge
+    restart: unless-stopped
+    profiles:
+      - print-bridge
+    mem_limit: 128m
+    environment:
+      # 0.0.0.0 inside the container only: reachable from the backend over
+      # the internal Docker network, never published to the LAN. The token
+      # is still required on every request.
+      BRIDGE_HOST: "0.0.0.0"
+      BRIDGE_PORT: "1995"
+      BRIDGE_TOKEN: "${PRINT_BRIDGE_TOKEN:-}"
+    volumes:
+      # Host CUPS socket (read-only): lpstat/lp inside the container submit
+      # to the host cupsd, which owns the real USB/network printers.
+      - /run/cups:/run/cups:ro
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
 

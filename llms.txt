@@ -1,6 +1,6 @@
 # NFS-POS
 
-> Self-hosted retail point-of-sale by NFS-POS: barcode checkout, inventory, returns, customer credit, configurable currencies and GST. A scoped REST API and MCP endpoint let an online store read SKU-linked stock and send click-and-collect orders or bills. Requires the shop to run its own instance.
+> Self-hosted retail point-of-sale for Nepal shops: barcode checkout, inventory, returns, customer credit (udharo), PAN/VAT-format bills in Rs (format only, not IRD-approved or CBMS-connected) and Cash/Card/eSewa/FonePay/QR payments. A scoped REST API and MCP endpoint let an online store read SKU-linked stock and send click-and-collect orders or bills. Real billing runs locally on the shop computer (localhost:1994); the Vercel-hosted copy is a preview shell only. Built on the open-source NodeDR POS by Raktim Ranjit, AGPL-3.0.
 
 ## Integrate
 - [AI integration prompt](https://github.com/nischalstha-ns/NFS-POS-With-Webcam-Bill-and-QR-Printing/blob/main/prompts/AI_INTEGRATION_PROMPT.md)

@@ -162,7 +162,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </a>
       <header className="sticky top-0 z-30 flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface/95 px-4 py-3 backdrop-blur-md lg:hidden">
         <div className="flex items-center gap-2">
-          <Image src="/logo.png" alt="" width={28} height={28} className="h-7 w-7 shrink-0 object-contain" aria-hidden="true" />
+          <Image src="/logo.png" alt="" width={28} height={28} className="brand-logo h-7 w-7 shrink-0 object-contain" aria-hidden="true" />
           <span className="truncate font-semibold text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>
         <div className="flex items-center gap-1">
@@ -210,7 +210,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       >
         <div className="flex shrink-0 items-center gap-2.5 border-b border-border-subtle px-5 py-5">
           <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand-soft">
-            <Image src="/logo.png" alt="" width={22} height={22} className="h-[22px] w-[22px] object-contain" aria-hidden="true" />
+            <Image src="/logo.png" alt="" width={22} height={22} className="brand-logo h-[22px] w-[22px] object-contain" aria-hidden="true" />
           </span>
           <span className="truncate font-semibold tracking-tight text-foreground">{shop?.shopName || "NFS-POS"}</span>
         </div>

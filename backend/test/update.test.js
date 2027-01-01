@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { startServer, client } = require('./helpers');
-const { compareVersions } = require('../src/lib/update');
+const { compareVersions, checkImages, IMAGES } = require('../src/lib/update');
 
 const PW = 'correct-horse-battery';
 
@@ -11,6 +11,28 @@ test('compareVersions orders semver numerically', () => {
   assert.ok(compareVersions('1.2.0', '1.2.0') === 0);
   assert.ok(compareVersions('v1.2.1', '1.3.0') < 0);
   assert.equal(compareVersions('garbage', '1.0.0'), 0);
+});
+
+test('checkImages: both backend and frontend images must be published', async () => {
+  assert.deepEqual(IMAGES.map((i) => i.name), ['backend', 'frontend']);
+  assert.match(IMAGES[0].image, /backend/);
+  assert.match(IMAGES[1].image, /frontend/);
+  const seen = [];
+  const both = await checkImages('9.9.9', async (image) => { seen.push(image); return true; });
+  assert.equal(seen.length, 2, 'checks both images, not just the backend');
+  assert.deepEqual(both, { imagesPublished: true, unpublishedImages: [] });
+
+  const frontendMissing = await checkImages('9.9.9', async (image) => !image.includes('frontend'));
+  assert.deepEqual(frontendMissing, { imagesPublished: false, unpublishedImages: ['frontend'] });
+
+  const backendMissing = await checkImages('9.9.9', async (image) => !image.includes('backend'));
+  assert.deepEqual(backendMissing, { imagesPublished: false, unpublishedImages: ['backend'] });
+
+  // Registry unreachable = "can't tell" (null), never a hard block.
+  const unknown = await checkImages('9.9.9', async () => null);
+  assert.deepEqual(unknown, { imagesPublished: null, unpublishedImages: [] });
+  const threw = await checkImages('9.9.9', async () => { throw new Error('offline'); });
+  assert.deepEqual(threw, { imagesPublished: null, unpublishedImages: [] });
 });
 
 async function adminOn(srv) {
@@ -75,6 +97,8 @@ test('update API: newer version -> banner data, apply sends that exact version w
     assert.equal(st.updateAvailable, true);
     assert.equal(st.latest, '99.0.0');
     assert.equal(st.canUpdate, true);
+    assert.equal(st.imagesPublished, null, 'custom check URL: image state unknown, not faked');
+    assert.deepEqual(st.unpublishedImages, []);
     const r = await admin.post('/api/update/apply', { confirmPassword: PW });
     assert.equal(r.status, 202, JSON.stringify(r.data));
     assert.deepEqual(seen, [{ method: 'POST', url: '/v1/update', auth: 'Bearer test-updater-token-0123456789abcdef', body: '{"version":"99.0.0"}' }]);

@@ -68,6 +68,15 @@ export function NepalBillingTab({ settings }: { settings: ShopSettings }) {
                 {t("settings.nepalBilling.panNotSet")}
               </p>
             )}
+            <div className="mt-3 rounded-lg border border-border p-3 text-sm">
+              <p className="font-semibold">Setup checklist</p>
+              <ul className="mt-1 list-disc pl-5 text-foreground-muted">
+                <li>{panOk ? "✓" : "○"} 9-digit PAN saved above</li>
+                <li>○ Shop name, address and phone saved in Company settings</li>
+                <li>○ Print one real bill and check PAN shows on the receipt</li>
+                <li>○ PAN/VAT here is format only — not IRD-approved, CBMS not connected</li>
+              </ul>
+            </div>
             {pan && (
               <p className={`mt-1 text-xs ${panOk ? "text-success" : "text-warning"}`}>
                 {panOk ? t("settings.nepalBilling.panValid") : t("settings.nepalBilling.panInvalid")}

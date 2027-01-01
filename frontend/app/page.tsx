@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Image from "next/image";
 import Link from "next/link";
 import {
   WifiOff,
@@ -13,10 +14,11 @@ import { BrandFooter } from "@/components/BrandFooter";
 import { HomeAuthRedirect } from "@/components/HomeAuthRedirect";
 import { QuickstartCommand } from "@/components/QuickstartCommand";
 import { ReceiptHero } from "@/components/ReceiptHero";
+import { VercelShellNotice } from "@/components/VercelShellNotice";
 
-const title = "Free POS Software – Offline, Open Source, No Subscription";
+const title = "Free POS Software for Nepal Shops – Offline, Open Source, No Subscription";
 const description =
-  "nfs-pos is free, open-source point-of-sale software for small retail shops. Runs fully offline, self-hosted on your own machine, no subscription or per-sale fees, with GST-ready billing for India.";
+  "nfs-pos is free, open-source point-of-sale software for small retail shops. Runs fully offline, self-hosted on your own machine, no subscription or per-sale fees, with Nepal PAN/VAT bill format and eSewa, FonePay and QR payments.";
 
 export const metadata: Metadata = {
   title,
@@ -41,8 +43,8 @@ const FEATURES = [
   },
   {
     icon: Receipt,
-    title: "GST-ready billing for India",
-    body: "GST-inclusive MRP pricing, per-product HSN/SAC codes, and CGST/SGST breakup on every printed or PDF receipt.",
+    title: "Nepal PAN/VAT billing",
+    body: "Bills in the Nepal PAN/VAT format with BS and AD dates and amount in words, plus Cash, Card, eSewa, FonePay and QR payments. Format only — not IRD-approved or CBMS-connected.",
   },
   {
     icon: ScanBarcode,
@@ -66,13 +68,13 @@ const COMPARISON_ROWS: [string, string, string][] = [
   ["Works without internet", "Yes, fully offline", "Usually requires a live connection"],
   ["Where your data lives", "On your own machine", "Vendor's cloud servers"],
   ["Source code", "Open source (AGPL-3.0), auditable", "Closed source"],
-  ["GST-inclusive Indian pricing", "Built in by default", "Varies, often an add-on"],
+  ["Nepal payments (eSewa/FonePay/QR)", "Built in by default", "Varies, often an add-on"],
 ];
 
 const FAQS = [
   {
     q: "Is nfs-pos really free, with no subscription or hidden fees?",
-    a: "Yes. It's AGPL-3.0-licensed and open source — no subscription, no per-transaction fee, and no paid tier. You self-host it on hardware you already own or a low-cost VPS, so there's no ongoing software cost.",
+    a: "Yes. It's AGPL-3.0-licensed and open source — no subscription, no per-transaction fee, and no paid tier. You self-host it on the shop computer you already own, so there's no ongoing software cost and real billing stays local to the shop.",
   },
   {
     q: "Does this free POS software work without internet?",
@@ -83,8 +85,8 @@ const FAQS = [
     a: "Your data never leaves your premises unless you choose to host it elsewhere yourself. Because the code is open source, you (or anyone) can audit exactly how it handles passwords, pricing, and customer records, rather than trusting a closed-source cloud vendor.",
   },
   {
-    q: "Does nfs-pos support GST billing for Indian retailers?",
-    a: "Yes. Pricing is GST-inclusive by default, matching India's Legal Metrology MRP rules, with per-product HSN/SAC codes and a CGST/SGST breakup shown on every receipt.",
+    q: "Does nfs-pos support Nepal PAN/VAT billing and payments?",
+    a: "Yes. Bills follow the Nepal PAN/VAT format with fiscal-year numbering, BS and AD dates and amount in words, and checkout accepts Cash, Card, eSewa, FonePay and QR. The format is not IRD-approved and CBMS is not connected.",
   },
   {
     q: "What do I need to run this free POS system?",
@@ -111,15 +113,26 @@ export default function HomePage() {
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }}
       />
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-20 px-4 py-12 sm:py-16">
+        <VercelShellNotice serverDetected={process.env.VERCEL === "1"} />
         <section className="flex flex-col items-center gap-10 lg:flex-row lg:items-center lg:gap-14">
           <div className="flex flex-col items-center gap-6 text-center lg:items-start lg:text-left">
+            <Image
+              src="/logo.png"
+              alt="NFS-POS"
+              width={72}
+              height={72}
+              className="brand-logo h-[72px] w-[72px] object-contain"
+              priority
+            />
             <h1 className="max-w-xl text-3xl font-bold tracking-tight text-foreground sm:text-5xl">
               Free POS software that works completely offline
             </h1>
             <p className="max-w-lg text-balance text-base text-foreground/70 sm:text-lg">
               nfs-pos is open-source point-of-sale and inventory software for small retail
-              shops. Self-hosted on your own machine, with no subscription, no per-sale fee, and
-              no internet connection required to make a sale.
+              shops in Nepal. Self-hosted on the shop computer, with no subscription, no
+              per-sale fee, and no internet required to make a sale — PAN/VAT-format bills in
+              Rs with Cash, Card, eSewa, FonePay and QR payments (format only, not
+              IRD-approved or CBMS-connected).
             </p>
             <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
               <Link

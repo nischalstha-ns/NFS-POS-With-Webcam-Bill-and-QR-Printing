@@ -8,8 +8,13 @@ export interface UpdateStatus {
   current: string;
   latest: string | null;
   updateAvailable: boolean;
-  // false on installs that have no updater container (e.g. the macOS app).
+  // false on installs that have no updater container (e.g. the macOS app),
+  // and while a newer version's images are not published yet.
   canUpdate: boolean;
+  // false = newer version announced but backend/frontend image tag missing
+  // on GHCR; null = couldn't tell (offline / check disabled / custom channel).
+  imagesPublished?: boolean | null;
+  unpublishedImages?: string[];
   checkedAt: string | null;
   checkEnabled?: boolean;
   checkError: string | null;

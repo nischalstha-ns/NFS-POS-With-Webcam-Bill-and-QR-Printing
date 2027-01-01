@@ -39,6 +39,14 @@ import {
 } from "@/lib/phaseB";
 import { ErrorState, LoadingState, MoneyField, NoteField, PageShell, isNotFound, usePhaseBT } from "@/components/phaseB/shared";
 
+interface ShiftMovementRow {
+  id: number;
+  type: "IN" | "OUT" | string;
+  amount: number;
+  note?: string | null;
+  createdAt?: string | null;
+}
+
 interface ShiftRow {
   id: number;
   userName?: string | null;
@@ -54,6 +62,9 @@ interface ShiftRow {
   // live totals on /current
   bills?: number;
   salesByMethod?: Record<string, number>;
+  cashIn?: number;
+  cashOut?: number;
+  movements?: ShiftMovementRow[];
 }
 
 interface DaySummary {
@@ -166,6 +177,42 @@ export default function DayEndPage() {
     }
     setOpeningError(undefined);
     openMut.mutate(n);
+  }
+
+  // ---- cash in / cash out (POST /shifts/movement) ---------------------------
+  const [movementType, setMovementType] = useState<"IN" | "OUT">("IN");
+  const [movementAmount, setMovementAmount] = useState("");
+  const [movementNote, setMovementNote] = useState("");
+  const [movementError, setMovementError] = useState<string | undefined>();
+  const movementRef = useRef<HTMLInputElement>(null);
+
+  const movementMut = useMutation({
+    mutationFn: (body: { type: "IN" | "OUT"; amount: number; note?: string }) =>
+      api.post("/shifts/movement", body),
+    onSuccess: () => {
+      show(tt("dayEnd.movementSaved"), "success");
+      setMovementAmount("");
+      setMovementNote("");
+      qc.invalidateQueries({ queryKey: ["phaseB"] });
+      movementRef.current?.focus();
+    },
+    onError: (err) => show(describeApiError(err), "error"),
+  });
+
+  function submitMovement(e: React.FormEvent) {
+    e.preventDefault();
+    const n = Number(movementAmount);
+    if (movementAmount.trim() === "" || !Number.isFinite(n) || n <= 0) {
+      setMovementError(tt("phaseB.errAmountPositive"));
+      movementRef.current?.focus();
+      return;
+    }
+    setMovementError(undefined);
+    movementMut.mutate({
+      type: movementType,
+      amount: n,
+      note: movementNote.trim() || undefined,
+    });
   }
 
   // ---- counted cash draft (auto-save, survives refresh/power cut) ----------
@@ -332,6 +379,80 @@ export default function DayEndPage() {
               ))}
             </div>
           </section>
+
+          <Card className="p-6">
+            <h2 className={`font-semibold text-foreground ${easy ? "text-xl" : "text-lg"}`}>
+              {tt("dayEnd.cashMovement")}
+            </h2>
+            <p className="mt-1 max-w-xl text-sm text-foreground/60">{tt("dayEnd.cashMovementHint")}</p>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <StatCard label={tt("dayEnd.cashIn")} value={formatMoney(num(shift.cashIn), sym)} />
+              <StatCard label={tt("dayEnd.cashOut")} value={formatMoney(num(shift.cashOut), sym)} />
+            </div>
+            <form onSubmit={submitMovement} noValidate className="mt-5 flex flex-col gap-4">
+              <div className="flex flex-wrap gap-3" role="group" aria-label={tt("dayEnd.cashMovement")}>
+                <Button
+                  type="button"
+                  variant={movementType === "IN" ? "primary" : "secondary"}
+                  aria-pressed={movementType === "IN"}
+                  onClick={() => setMovementType("IN")}
+                  className={bigBtn}
+                >
+                  {tt("dayEnd.cashIn")}
+                </Button>
+                <Button
+                  type="button"
+                  variant={movementType === "OUT" ? "primary" : "secondary"}
+                  aria-pressed={movementType === "OUT"}
+                  onClick={() => setMovementType("OUT")}
+                  className={bigBtn}
+                >
+                  {tt("dayEnd.cashOut")}
+                </Button>
+              </div>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <MoneyField
+                  label={tt("dayEnd.movementAmount")}
+                  value={movementAmount}
+                  onChange={setMovementAmount}
+                  error={movementError}
+                  inputRef={movementRef}
+                />
+                <NoteField label={tt("dayEnd.movementNote")} value={movementNote} onChange={setMovementNote} />
+              </div>
+              <div>
+                <Button type="submit" disabled={movementMut.isPending} className={bigBtn}>
+                  {tt("dayEnd.movementSave")}
+                </Button>
+              </div>
+            </form>
+            <h3 className="mt-6 text-base font-semibold text-foreground">{tt("dayEnd.movements")}</h3>
+            {!shift.movements || shift.movements.length === 0 ? (
+              <p className="py-4 text-sm text-foreground/50">{tt("dayEnd.movementsEmpty")}</p>
+            ) : (
+              <ul className="mt-2 divide-y divide-border">
+                {[...shift.movements].reverse().map((m) => (
+                  <li key={m.id} className="flex flex-wrap items-center gap-2 py-2.5 text-sm">
+                    <Badge tone={m.type === "IN" ? "good" : "warn"}>
+                      {m.type === "IN" ? tt("dayEnd.cashIn") : tt("dayEnd.cashOut")}
+                    </Badge>
+                    <span className="text-foreground/60">
+                      {m.createdAt
+                        ? new Date(m.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                        : "—"}
+                    </span>
+                    {m.note && <span className="min-w-0 flex-1 truncate text-foreground/70">{m.note}</span>}
+                    <span
+                      className={`ml-auto font-semibold tabular-nums ${m.type === "IN" ? "text-success" : "text-warning"}`}
+                    >
+                      {m.type === "IN" ? "+" : "−"}
+                      {formatMoney(num(m.amount), sym)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
 
           <Card className="p-6">
             <form onSubmit={submitClose} noValidate className="flex flex-col gap-4">
